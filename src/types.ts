@@ -1,0 +1,310 @@
+/** The public surface: the names and shapes AG Grid documents, for the part gridstart supports. */
+import type { Column } from './columns';
+import type { GridApi } from './api';
+import type { ColumnGroup } from './groups';
+import type { RowNode } from './node';
+
+export type { Column, ColumnGroup, GridApi, RowNode };
+export type IRowNode<T = any> = RowNode<T>;
+
+export interface GridCommon<T = any, C = any> { api: GridApi<T>; context: C }
+export type SortDirection = 'asc' | 'desc' | null;
+export type ColKey<T = any> = string | ColDef<T> | Column<T>;
+
+export interface ValueParams<T = any> extends GridCommon<T> {
+  node: RowNode<T> | null;
+  data: T | undefined;
+  column: Column<T>;
+  colDef: ColDef<T>;
+}
+export interface ValueGetterParams<T = any> extends ValueParams<T> { data: T; getValue(colId: string): any }
+export interface ValueFormatterParams<T = any, V = any> extends ValueParams<T> { value: V }
+export interface ValueSetterParams<T = any, V = any> extends ValueParams<T> { data: T; oldValue: V; newValue: V }
+export interface KeyCreatorParams<T = any, V = any> extends ValueParams<T> { value: V }
+export interface CellClassParams<T = any, V = any> extends ValueParams<T> { value: V; rowIndex: number }
+export interface ICellRendererParams<T = any, V = any> extends GridCommon<T> {
+  value: V;
+  valueFormatted: string | null;
+  data: T | undefined;
+  node: RowNode<T>;
+  colDef: ColDef<T>;
+  column: Column<T>;
+  eGridCell: HTMLElement;
+  eParentOfValue: HTMLElement;
+  getValue(): V;
+  setValue(value: V): void;
+  formatValue(value: V): string;
+  refreshCell(): void;
+  [extra: string]: any;
+}
+export interface ICellRendererComp<T = any> {
+  init?(params: ICellRendererParams<T>): void;
+  getGui(): HTMLElement;
+  refresh(params: ICellRendererParams<T>): boolean;
+  destroy?(): void;
+}
+export type ICellRendererFunc<T = any> = (params: ICellRendererParams<T>) => HTMLElement | string | number | null | undefined;
+export type CellRenderer<T = any> = string | ICellRendererFunc<T> | (new () => ICellRendererComp<T>);
+export type CellStyle = Record<string, string | number>;
+
+/** What `avg` and `count` produce: a value that knows how many rows are behind it. */
+export interface IAggFuncResult { value: number | null; count?: number; toString(): string; toNumber(): number | null }
+export interface IAggFuncParams<T = any, V = any> extends GridCommon<T> {
+  values: (V | null)[];
+  column: Column<T>;
+  /** While pivoting, the column the total is for. */
+  pivotResultColumn?: Column<T>;
+  colDef: ColDef<T>;
+  rowNode: RowNode<T>;
+  data: any;
+  aggregatedChildren: RowNode<T>[];
+}
+export type IAggFunc<T = any, V = any> = (params: IAggFuncParams<T, V>) => any;
+export type Comparator<T = any> = (valueA: any, valueB: any, nodeA: RowNode<T>, nodeB: RowNode<T>, isDescending: boolean) => number;
+
+export interface ColDef<T = any, V = any> {
+  colId?: string;
+  field?: string;
+  type?: string | string[];
+  cellDataType?: boolean | string;
+  headerName?: string;
+  headerClass?: string | string[] | ((params: any) => string | string[] | undefined);
+  headerTooltip?: string;
+  context?: any;
+
+  valueGetter?: (params: ValueGetterParams<T>) => V;
+  valueFormatter?: (params: ValueFormatterParams<T, V>) => string;
+  valueSetter?: (params: ValueSetterParams<T, V>) => boolean;
+  keyCreator?: (params: KeyCreatorParams<T, V>) => string;
+  equals?: (a: V, b: V) => boolean;
+  refData?: Record<string, string>;
+
+  cellRenderer?: CellRenderer<T>;
+  cellRendererParams?: any;
+  cellClass?: string | string[] | ((params: CellClassParams<T, V>) => string | string[] | null | undefined);
+  cellClassRules?: Record<string, (params: CellClassParams<T, V>) => boolean>;
+  cellStyle?: CellStyle | ((params: CellClassParams<T, V>) => CellStyle | null | undefined);
+
+  hide?: boolean | null;
+  initialHide?: boolean;
+  width?: number;
+  initialWidth?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  flex?: number | null;
+  initialFlex?: number;
+  suppressSizeToFit?: boolean;
+
+  sortable?: boolean;
+  sort?: SortDirection;
+  initialSort?: SortDirection;
+  sortIndex?: number | null;
+  initialSortIndex?: number;
+  sortingOrder?: SortDirection[];
+  comparator?: Comparator<T> | { default?: Comparator<T> };
+
+  filter?: boolean | string;
+  filterParams?: any;
+  filterValueGetter?: (params: ValueGetterParams<T>) => any;
+
+  rowGroup?: boolean | null;
+  initialRowGroup?: boolean;
+  rowGroupIndex?: number | null;
+  initialRowGroupIndex?: number;
+  aggFunc?: string | IAggFunc<T, V> | null;
+  initialAggFunc?: string | IAggFunc<T, V>;
+
+  pivot?: boolean | null;
+  initialPivot?: boolean;
+  pivotIndex?: number | null;
+  initialPivotIndex?: number;
+  /** Orders this column's pivot groups by their keys; without it they are in the order of their header names. */
+  pivotComparator?: (keyA: string, keyB: string) => number;
+  pivotSort?: SortDirection;
+  initialPivotSort?: SortDirection;
+  /** On pivot result columns, set by the grid: the keys and the column totalled. */
+  pivotKeys?: string[];
+  /** What it is totalled with when it is made a value column without saying how; "sum" by default. */
+  defaultAggFunc?: string;
+  /** On a total's column: the ids of the columns it is over. */
+  pivotTotalColumnIds?: string[];
+  pivotValueColumn?: Column<T>;
+  /** Shows the column only while its group is open, or only while it is closed. */
+  columnGroupShow?: 'open' | 'closed';
+
+  /** From before `rowSelection` was an object; without effect next to one. */
+  checkboxSelection?: boolean | CheckboxCallback<T>;
+  showDisabledCheckboxes?: boolean;
+  headerCheckboxSelection?: boolean | ((params: GridCommon<T> & { column: Column<T>; colDef: ColDef<T> }) => boolean);
+  headerCheckboxSelectionFilteredOnly?: boolean;
+  headerCheckboxSelectionCurrentPageOnly?: boolean;
+
+  onCellClicked?: (event: any) => void;
+  onCellDoubleClicked?: (event: any) => void;
+  onCellValueChanged?: (event: any) => void;
+}
+export interface ColGroupDef<T = any> {
+  headerName?: string;
+  groupId?: string;
+  children: (ColDef<T> | ColGroupDef<T>)[];
+  headerClass?: string | string[] | ((params: any) => string | string[] | undefined);
+  headerTooltip?: string;
+  openByDefault?: boolean;
+  columnGroupShow?: 'open' | 'closed';
+  /** On pivot result groups, set by the grid. */
+  pivotKeys?: string[];
+}
+
+export interface ColumnStateParams {
+  hide?: boolean | null;
+  width?: number | null;
+  flex?: number | null;
+  sort?: SortDirection;
+  sortIndex?: number | null;
+  aggFunc?: string | IAggFunc | null;
+  rowGroup?: boolean | null;
+  rowGroupIndex?: number | null;
+  pivot?: boolean | null;
+  pivotIndex?: number | null;
+  pivotSort?: SortDirection;
+}
+export interface ColumnState extends ColumnStateParams { colId: string }
+export interface ApplyColumnStateParams { state?: ColumnState[]; applyOrder?: boolean; defaultState?: ColumnStateParams }
+
+export interface SimpleFilterModel {
+  filterType?: string;
+  type?: string | null;
+  filter?: any;
+  filterTo?: any;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+}
+export interface CombinedFilterModel { filterType?: string; operator: 'AND' | 'OR'; conditions: SimpleFilterModel[] }
+export type ColumnFilterModel = SimpleFilterModel | CombinedFilterModel;
+export type FilterModel = Record<string, ColumnFilterModel>;
+
+export interface RowDataTransaction<T = any> { add?: T[] | null; addIndex?: number | null; remove?: T[] | null; update?: T[] | null }
+export interface RowNodeTransaction<T = any> { add: RowNode<T>[]; remove: RowNode<T>[]; update: RowNode<T>[] }
+
+export type CheckboxCallback<T = any> = (params: ValueParams<T> & { node: RowNode<T> }) => boolean;
+export type SelectAllMode = 'all' | 'filtered' | 'currentPage';
+export type SelectionSource = 'api' | 'apiSelectAll' | 'apiSelectAllFiltered' | 'apiSelectAllCurrentPage' | 'checkboxSelected' | 'rowClicked' | 'rowDataChanged'
+  | 'rowGroupChanged' | 'selectableChanged' | 'spaceKey' | 'keyboardSelectAll' | 'uiSelectAll' | 'uiSelectAllFiltered' | 'uiSelectAllCurrentPage';
+interface CommonRowSelection<T> {
+  /** Clicking a row selects it, Ctrl-clicking deselects it, or both. */
+  enableClickSelection?: boolean | 'enableSelection' | 'enableDeselection';
+  /** Clicks add to the selection without Ctrl. */
+  enableSelectionWithoutKeys?: boolean;
+  checkboxes?: boolean | CheckboxCallback<T>;
+  checkboxLocation?: 'selectionColumn' | 'autoGroupColumn';
+  hideDisabledCheckboxes?: boolean;
+  isRowSelectable?: (node: RowNode<T>) => boolean;
+}
+export interface SingleRowSelectionOptions<T = any> extends CommonRowSelection<T> { mode: 'singleRow' }
+export interface MultiRowSelectionOptions<T = any> extends CommonRowSelection<T> {
+  mode: 'multiRow';
+  /** Whether selecting a group selects just that line, all rows in it, or those that pass the filter. */
+  groupSelects?: 'self' | 'descendants' | 'filteredDescendants';
+  selectAll?: SelectAllMode;
+  headerCheckbox?: boolean;
+  /** Only matters next to cell selection; without it Ctrl+A selects rows anyway. */
+  ctrlASelectsRows?: boolean;
+}
+export type RowSelectionOptions<T = any> = SingleRowSelectionOptions<T> | MultiRowSelectionOptions<T>;
+
+export interface GridEvent<T = any> extends GridCommon<T> { type: string; [extra: string]: any }
+export type GridListener<T = any> = (event: GridEvent<T>) => void;
+export interface RowClassParams<T = any> extends GridCommon<T> { data: T | undefined; node: RowNode<T>; rowIndex: number }
+
+export const EVENTS = [
+  'gridReady', 'firstDataRendered', 'gridPreDestroyed', 'gridSizeChanged', 'viewportChanged', 'bodyScroll',
+  'modelUpdated', 'rowDataUpdated', 'asyncTransactionsFlushed', 'sortChanged', 'filterChanged',
+  'rowSelected', 'selectionChanged', 'rowGroupOpened', 'expandOrCollapseAll', 'columnRowGroupChanged', 'columnValueChanged',
+  'columnPivotChanged', 'columnPivotModeChanged', 'pivotMaxColumnsExceeded', 'columnGroupOpened',
+  'newColumnsLoaded', 'displayedColumnsChanged', 'columnMoved', 'columnVisible', 'columnResized', 'columnHeaderClicked',
+  'cellClicked', 'cellDoubleClicked', 'cellValueChanged', 'rowClicked', 'rowDoubleClicked',
+] as const;
+export type EventName = (typeof EVENTS)[number];
+type Handlers<T> = { [E in EventName as `on${Capitalize<E>}`]?: GridListener<T> };
+
+export interface GridOptions<T = any> extends Handlers<T> {
+  columnDefs?: (ColDef<T> | ColGroupDef<T>)[] | null;
+  defaultColDef?: ColDef<T>;
+  defaultColGroupDef?: Partial<ColGroupDef<T>>;
+  columnTypes?: Record<string, ColDef<T>>;
+  autoGroupColumnDef?: ColDef<T>;
+  maintainColumnOrder?: boolean;
+  suppressFieldDotNotation?: boolean;
+  components?: Record<string, any>;
+  context?: any;
+  gridId?: string;
+
+  rowData?: T[] | null;
+  getRowId?: (params: GridCommon<T> & { data: T; level: number; parentKeys?: string[] }) => string;
+  resetRowDataOnUpdate?: boolean;
+  suppressMaintainUnsortedOrder?: boolean;
+  /** How long async transactions wait for company. Left out, they are applied once per frame. */
+  asyncTransactionWaitMillis?: number;
+  rowModelType?: 'clientSide';
+
+  accentedSort?: boolean;
+  sortingOrder?: SortDirection[];
+  suppressMultiSort?: boolean;
+  alwaysMultiSort?: boolean;
+  multiSortKey?: 'ctrl';
+  isExternalFilterPresent?: (params: GridCommon<T>) => boolean;
+  doesExternalFilterPass?: (node: RowNode<T>) => boolean;
+
+  rowSelection?: RowSelectionOptions<T> | 'single' | 'multiple';
+  selectionColumnDef?: ColDef<T>;
+  /** Next to the older `rowSelection` strings. */
+  rowMultiSelectWithClick?: boolean;
+  suppressRowClickSelection?: boolean;
+  suppressRowDeselection?: boolean;
+  groupSelectsChildren?: boolean;
+  groupSelectsFiltered?: boolean;
+  isRowSelectable?: (node: RowNode<T>) => boolean;
+  /** Lets people mark the text in cells with the mouse. */
+  enableCellTextSelection?: boolean;
+  suppressCellFocus?: boolean;
+
+  groupDefaultExpanded?: number;
+  /** Grouping by a column hides it and ungrouping shows it again, unless this says not to. */
+  suppressGroupChangesColumnVisibility?: boolean | 'suppressHideOnGroup' | 'suppressShowOnUngroup';
+  groupDisplayType?: 'singleColumn';
+  aggFuncs?: Record<string, IAggFunc<T>>;
+  suppressAggFuncInHeader?: boolean;
+
+  pivotMode?: boolean;
+  pivotDefaultExpanded?: number;
+  pivotMaxGeneratedColumns?: number;
+  pivotRowTotals?: 'before' | 'after';
+  pivotColumnGroupTotals?: 'before' | 'after';
+  suppressExpandablePivotGroups?: boolean;
+  enableStrictPivotColumnOrder?: boolean;
+  removePivotHeaderRowWhenSingleValueColumn?: boolean;
+  /** Both change the definition they are given. */
+  processPivotResultColDef?: (colDef: ColDef<T>) => void;
+  processPivotResultColGroupDef?: (colGroupDef: ColGroupDef<T>) => void;
+
+  rowHeight?: number;
+  headerHeight?: number;
+  /** Gives every column cells, not only those in view. */
+  suppressColumnVirtualisation?: boolean;
+  groupHeaderHeight?: number;
+  /** Leaves out header rows without a single group in them, rather than keeping one for each level there is. */
+  hidePaddedHeaderRows?: boolean;
+  pivotHeaderHeight?: number;
+  pivotGroupHeaderHeight?: number;
+  rowBuffer?: number;
+  domLayout?: 'normal' | 'autoHeight';
+  loading?: boolean;
+  suppressNoRowsOverlay?: boolean;
+  suppressScrollOnNewData?: boolean;
+  rowClass?: string | string[];
+  getRowClass?: (params: RowClassParams<T>) => string | string[] | undefined;
+  rowClassRules?: Record<string, (params: RowClassParams<T>) => boolean>;
+  rowStyle?: CellStyle;
+  getRowStyle?: (params: RowClassParams<T>) => CellStyle | undefined;
+  styleNonce?: string;
+}

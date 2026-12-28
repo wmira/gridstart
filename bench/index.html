@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>gridstart, live</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 13px system-ui, sans-serif; color: #222; background: #fff }
+  #grid { width: 1500px; height: 868px }
+  .live { display: flex; flex-direction: column; height: 100vh }
+  .live #grid { width: auto; height: auto; flex: 1; min-height: 0; margin: 0 12px 12px }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 12px }
+  #bar output { font-variant-numeric: tabular-nums }
+</style>
+<div id="grid"></div>
+<script type="module" src="/page.js"></script>

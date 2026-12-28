@@ -1,0 +1,6 @@
+node_modules/
+.tools/
+bench/dist/
+.env
+.env.*
+test/parity/dist/

@@ -1,0 +1,1086 @@
+/// gridcore: the incremental grid core, same algorithm as engine/ts/engine.ts.
+///
+/// Index: a blocked sorted list of the rows that pass the filter, keyed by (leaf group, key, row).
+/// One changed row costs two binary searches and two short memmoves, and each group's rows are
+/// contiguous and in display order. Without grouping every row is in group 0, the root.
+///
+/// Groups: a tree whose nodes keep a row count, running aggregates and the number of lines they
+/// show. A node's id is always higher than its parent's.
+///
+/// `gc_flush` answers with a patch list for the painter; engine/types.ts describes it.
+namespace gridcore
+
+/// "No row", and the absolute position that hides a slot.
+pub const NONE: u32 = 0xffff_ffff
+/// Entries per index block, and how full a rebuild packs them.
+pub const B: u64 = 512
+pub const FILL: u64 = 256
+pub const MERGE_BELOW: u32 = 64
+
+/// Aggregate kinds.
+pub const NO_AGG: u32 = 0
+pub const SUM: u32 = 1
+pub const AVG: u32 = 2
+pub const MIN: u32 = 3
+pub const MAX: u32 = 4
+pub const COUNT: u32 = 5
+
+/// What a changed column means for its row: refile it, or also look up its group again.
+pub const REFILE: u8 = 1
+pub const REGROUP: u8 = 2
+
+@derive(Copy)
+pub struct Entry { key: f64, leaf: u32, row: u32 }
+
+@derive(Copy, Eq, std.Hash)
+pub struct KidKey { parent: u32, code: u64 }
+
+pub struct Grid {
+    n: u64
+    cols: u64
+    max_view: u64
+    data: Vec<f64>
+
+    sort_col: u64
+    sort_at: u64
+    dir: f64
+    filter_col: u64
+    filter_at: u64
+    filter_min: f64
+    roles: Vec<u8>
+
+    in_index: Vec<u8>
+    key: Vec<f64>
+    row_leaf: Vec<u32>
+    dirty_flag: Vec<u8>
+    dirty: Vec<u32>
+
+    b_rows: Vec<u32>
+    b_keys: Vec<f64>
+    b_len: Vec<u32>
+    order: Vec<u32>
+    free: Vec<u32>
+
+    group_cols: Vec<u32>
+    open_levels: u32
+    agg_cols: Vec<u32>
+    agg_kinds: Vec<u32>
+    agg_of: Vec<u32>
+    parent: Vec<u32>
+    code: Vec<f64>
+    level: Vec<u32>
+    open: Vec<u8>
+    size: Vec<u32>
+    inner: Vec<u32>
+    lines: Vec<u32>
+    node_key: Vec<f64>
+    acc: Vec<f64>
+    low: Vec<f64>
+    kids: Vec<Vec<u32>>
+    kid_of: Map<KidKey, u32>
+    touched_flag: Vec<u8>
+    touched: Vec<u32>
+    rescan_flag: Vec<u8>
+    rescan: Vec<u32>
+    moved_flag: Vec<u8>
+    resort_flag: Vec<u8>
+    resort: Vec<u32>
+
+    first: u32
+    count: u64
+    win: Vec<u32>
+    skip: u64
+    id_slot: Vec<u32>
+    slot_id: Vec<u32>
+    slot_pos: Vec<u32>
+    slot_dirty: Vec<u32>
+    slot_seen: Vec<u32>
+    slot_node: Vec<u32>
+    slot_state: Vec<u32>
+    slot_size: Vec<u32>
+    slot_agg: Vec<f64>
+    free_slots: Vec<u32>
+    epoch: u32
+    n_moves: u64
+    n_heads: u64
+    n_cells: u64
+}
+
+pub fn Grid.new(n: u64, cols: u64, max_view: u64, blocks: u64) -> Grid {
+    let g = Grid {
+        n, cols, max_view,
+        data: Vec.filled(n * cols, 0.0),
+        sort_col: 0, sort_at: 0, dir: 1.0, filter_col: 0, filter_at: 0, filter_min: 0.0,
+        roles: Vec.filled(cols, 0),
+        in_index: Vec.filled(n, 0),
+        key: Vec.filled(n, 0.0),
+        row_leaf: Vec.filled(n, 0),
+        dirty_flag: Vec.filled(n, 0),
+        dirty: Vec.with_capacity(n),
+        b_rows: Vec.filled(blocks * B, 0),
+        b_keys: Vec.filled(blocks * B, 0.0),
+        b_len: Vec.filled(blocks, 0),
+        order: Vec.with_capacity(blocks),
+        free: Vec.with_capacity(blocks),
+        group_cols: [], open_levels: 0, agg_cols: [], agg_kinds: [],
+        agg_of: Vec.filled(cols, NONE),
+        parent: [], code: [], level: [], open: [], size: [], inner: [], lines: [], node_key: [],
+        acc: [], low: [], kids: [], kid_of: Map.new(),
+        touched_flag: [], touched: [], rescan_flag: [], rescan: [],
+        moved_flag: [], resort_flag: [], resort: [],
+        first: 0, count: 0, skip: 0,
+        win: Vec.with_capacity(max_view),
+        id_slot: Vec.filled(n, NONE),
+        slot_id: Vec.filled(max_view, NONE),
+        slot_pos: Vec.filled(max_view, NONE),
+        slot_dirty: Vec.filled(max_view, 0),
+        slot_seen: Vec.filled(max_view, 0),
+        slot_node: Vec.filled(max_view, NONE),
+        slot_state: Vec.filled(max_view, 0),
+        slot_size: Vec.filled(max_view, 0),
+        slot_agg: Vec.filled(max_view * cols, 0.0),
+        free_slots: Vec.with_capacity(max_view),
+        epoch: 0, n_moves: 0, n_heads: 0, n_cells: 0,
+    }
+    let _ = g.add_node(0, 0.0, 0, 1)
+    g
+}
+
+// ── blocked sorted list ────────────────────────────────────────────────────────────────────────
+
+/// Position in `order` of the last block whose first entry is <= (leaf, k, row), or 0.
+pub fn Grid.find_block(g: Grid, leaf: u32, k: f64, row: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = g.order.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        let base = g.order[mid].to_u64() * B
+        let r = g.b_rows[base]
+        let q = g.row_leaf[r.to_u64()]
+        let mk = g.b_keys[base]
+        if q < leaf || (q == leaf && (mk < k || (mk == k && r <= row))) { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// First offset in block `b` whose entry is >= (leaf, k, row).
+pub fn Grid.lower_bound(g: Grid, b: u64, leaf: u32, k: f64, row: u32) -> u64 {
+    let base = b * B
+    let lo: u64 = 0
+    let hi = g.b_len[b].to_u64()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let r = g.b_rows[base + mid]
+        let q = g.row_leaf[r.to_u64()]
+        let mk = g.b_keys[base + mid]
+        if q < leaf || (q == leaf && (mk < k || (mk == k && r < row))) { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+pub fn Grid.insert(mut g: Grid, leaf: u32, k: f64, row: u32) {
+    if g.order.len() == 0 {
+        let b = g.free[g.free.len() - 1]
+        g.free.truncate(g.free.len() - 1)
+        g.order.push(b)
+        g.b_len[b.to_u64()] = 1
+        g.b_rows[b.to_u64() * B] = row
+        g.b_keys[b.to_u64() * B] = k
+        return
+    }
+    let o = g.find_block(leaf, k, row)
+    if g.b_len[g.order[o].to_u64()].to_u64() == B {
+        if g.free.len() == 0 { g.compact() } else { g.split(o) }
+        o = g.find_block(leaf, k, row)
+    }
+    let b = g.order[o].to_u64()
+    let at = g.lower_bound(b, leaf, k, row)
+    let base = b * B
+    let len = g.b_len[b].to_u64()
+    g.b_rows.copy_within(base + at + 1, base + at, len - at)
+    g.b_keys.copy_within(base + at + 1, base + at, len - at)
+    g.b_rows[base + at] = row
+    g.b_keys[base + at] = k
+    g.b_len[b] += 1
+}
+
+pub fn Grid.remove(mut g: Grid, leaf: u32, k: f64, row: u32) {
+    let o = g.find_block(leaf, k, row)
+    let b = g.order[o].to_u64()
+    let at = g.lower_bound(b, leaf, k, row)
+    let base = b * B
+    let len = g.b_len[b].to_u64()
+    assert at < len && g.b_rows[base + at] == row
+    g.b_rows.copy_within(base + at, base + at + 1, len - at - 1)
+    g.b_keys.copy_within(base + at, base + at + 1, len - at - 1)
+    g.b_len[b] -= 1
+    if g.b_len[b] < MERGE_BELOW { g.shrink(o) }
+}
+
+/// Drops an empty block, or folds a small one into its neighbour when they fit half a block.
+pub fn Grid.shrink(mut g: Grid, o: u64) {
+    if g.b_len[g.order[o].to_u64()] == 0 {
+        g.drop_block(o)
+        return
+    }
+    if g.order.len() < 2 { return }
+    let left = if o + 1 < g.order.len() { o } else { o - 1 }
+    let a = g.order[left].to_u64()
+    let c = g.order[left + 1].to_u64()
+    let la = g.b_len[a].to_u64()
+    let lc = g.b_len[c].to_u64()
+    if la + lc > FILL { return }
+    g.b_rows.copy_within(a * B + la, c * B, lc)
+    g.b_keys.copy_within(a * B + la, c * B, lc)
+    g.b_len[a] += g.b_len[c]
+    g.drop_block(left + 1)
+}
+
+pub fn Grid.drop_block(mut g: Grid, o: u64) {
+    let b = g.order[o]
+    g.b_len[b.to_u64()] = 0
+    g.free.push(b)
+    let last = g.order.len() - 1
+    g.order.copy_within(o, o + 1, last - o)
+    g.order.truncate(last)
+}
+
+pub fn Grid.split(mut g: Grid, o: u64) {
+    let b = g.order[o].to_u64()
+    let c = g.free[g.free.len() - 1]
+    g.free.truncate(g.free.len() - 1)
+    let half = B / 2
+    g.b_rows.copy_within(c.to_u64() * B, b * B + half, B - half)
+    g.b_keys.copy_within(c.to_u64() * B, b * B + half, B - half)
+    g.b_len[b] = 256
+    g.b_len[c.to_u64()] = 256
+    let len = g.order.len()
+    g.order.push(c)
+    g.order.copy_within(o + 2, o + 1, len - o - 1)
+    g.order[o + 1] = c
+}
+
+/// Repacks the blocks in order, without sorting, when they are too sparse to split.
+pub fn Grid.compact(mut g: Grid) {
+    let sorted: Vec<Entry> = Vec.with_capacity(g.size[0].to_u64())
+    for o in 0..g.order.len() {
+        let b = g.order[o].to_u64()
+        for j in 0..g.b_len[b].to_u64() {
+            sorted.push(Entry { key: g.b_keys[b * B + j], leaf: 0, row: g.b_rows[b * B + j] })
+        }
+    }
+    g.pack(sorted)
+}
+
+pub fn Grid.pack(mut g: Grid, sorted: Vec<Entry>) {
+    let m = sorted.len()
+    g.order.clear()
+    g.free.clear()
+    let nb: u64 = 0
+    let i: u64 = 0
+    while i < m {
+        let len = if m - i < FILL { m - i } else { FILL }
+        for j in 0..len {
+            let e = sorted[i + j]
+            g.b_rows[nb * B + j] = e.row
+            g.b_keys[nb * B + j] = e.key
+        }
+        g.b_len[nb] = len.to_u32()
+        g.order.push(nb.to_u32())
+        nb += 1
+        i += len
+    }
+    let b = g.b_len.len()
+    while b > nb {
+        b -= 1
+        g.free.push(b.to_u32())
+    }
+}
+
+// ── rows to index ──────────────────────────────────────────────────────────────────────────────
+
+pub fn by_place(a: Entry, b: Entry) -> Ordering {
+    if a.leaf < b.leaf { return .Less }
+    if a.leaf > b.leaf { return .Greater }
+    if a.key < b.key { return .Less }
+    if a.key > b.key { return .Greater }
+    if a.row < b.row { return .Less }
+    if a.row > b.row { return .Greater }
+    .Equal
+}
+
+pub fn Grid.set_roles(mut g: Grid) {
+    for c in 0..g.cols { g.roles[c] = 0 }
+    g.roles[g.sort_col] |= REFILE
+    g.roles[g.filter_col] |= REFILE
+    for i in 0..g.group_cols.len() { g.roles[g.group_cols[i].to_u64()] |= REGROUP }
+}
+
+/// Everything from scratch: first load, a new sort, filter or grouping, or a flush that touched
+/// most rows.
+pub fn Grid.rebuild(mut g: Grid) {
+    g.clear_totals()
+    let rows: Vec<Entry> = Vec.with_capacity(g.n)
+    for row in 0..g.n {
+        let pass = g.data[g.filter_at + row] > g.filter_min
+        g.in_index[row] = if pass { 1 } else { 0 }
+        if pass {
+            let k = g.dir * g.data[g.sort_at + row]
+            let leaf = g.leaf_for(row)
+            g.key[row] = k
+            g.row_leaf[row] = leaf
+            rows.push(Entry { key: k, leaf, row: row.to_u32() })
+        }
+    }
+    rows.sort_by(by_place)
+    for i in 0..g.dirty.len() { g.dirty_flag[g.dirty[i].to_u64()] = 0 }
+    g.dirty.clear()
+    g.pack(rows)
+    g.total_up(rows)
+}
+
+pub fn Grid.reindex(mut g: Grid) {
+    let nd = g.dirty.len()
+    if nd == 0 { return }
+    if nd * 4 > g.n {
+        g.rebuild()
+        return
+    }
+    for i in 0..nd {
+        let id = g.dirty[i]
+        let row = id.to_u64()
+        let flag = g.dirty_flag[row]
+        g.dirty_flag[row] = 0
+        let pass = g.data[g.filter_at + row] > g.filter_min
+        let k = g.dir * g.data[g.sort_at + row]
+        let was = g.in_index[row] == 1
+        if !was && !pass { continue }
+        let old = g.row_leaf[row]
+        let leaf = if pass && (!was || flag & REGROUP != 0) { g.leaf_for(row) } else { old }
+        let stays = was && pass && leaf == old
+        let old_key = g.key[row]
+        if stays && k == old_key { continue }
+        if was { g.remove(old, old_key, id) }
+        if was && !stays { g.leave(old, row) }
+        if pass {
+            g.row_leaf[row] = leaf
+            g.key[row] = k
+            g.insert(leaf, k, id)
+            if !stays { g.join(leaf, row) }
+        }
+        g.in_index[row] = if pass { 1 } else { 0 }
+    }
+    g.dirty.clear()
+}
+
+// ── group tree ─────────────────────────────────────────────────────────────────────────────────
+
+pub fn Grid.reset_tree(mut g: Grid) {
+    g.parent.clear()
+    g.code.clear()
+    g.level.clear()
+    g.open.clear()
+    g.size.clear()
+    g.inner.clear()
+    g.lines.clear()
+    g.node_key.clear()
+    g.acc.clear()
+    g.low.clear()
+    g.kids.clear()
+    g.kid_of = Map.new()
+    g.touched_flag.clear()
+    g.touched.clear()
+    g.rescan_flag.clear()
+    g.rescan.clear()
+    g.moved_flag.clear()
+    g.resort_flag.clear()
+    g.resort.clear()
+    g.id_slot.truncate(g.n)
+    let _ = g.add_node(0, 0.0, 0, 1)
+}
+
+pub fn Grid.add_node(mut g: Grid, parent: u32, code: f64, level: u32, open: u8) -> u32 {
+    let id = g.parent.len()
+    g.parent.push(parent)
+    g.code.push(code)
+    g.level.push(level)
+    g.open.push(open)
+    g.size.push(0)
+    g.inner.push(0)
+    g.lines.push(0)
+    g.node_key.push(0.0)
+    g.touched_flag.push(0)
+    g.rescan_flag.push(0)
+    g.moved_flag.push(0)
+    g.resort_flag.push(0)
+    g.kids.push([])
+    g.id_slot.push(NONE)
+    for a in 0..g.agg_kinds.len() {
+        g.acc.push(start_of(g.agg_kinds[a]))
+        g.low.push(0.0)
+    }
+    id.to_u32()
+}
+
+/// The leaf group for a row's current group values, made on first sight.
+pub fn Grid.leaf_for(mut g: Grid, row: u64) -> u32 {
+    let node: u32 = 0
+    for l in 0..g.group_cols.len() {
+        // adding zero folds -0 into 0, which are one group
+        let code = g.data[g.group_cols[l].to_u64() * g.n + row] + 0.0
+        let k = KidKey { parent: node, code: code.to_bits() }
+        let known = g.kid_of.lookup(k)
+        if known is .Some(kid) {
+            node = kid
+        } else {
+            let kid = g.add_node(node, code, l.to_u32(), if l < g.open_levels.to_u64() { 1 } else { 0 })
+            g.kid_of.insert(k, kid)
+            g.kids[node.to_u64()].push(kid)
+            g.mark_moved(kid)
+            node = kid
+        }
+    }
+    node
+}
+
+/// Whether the node's lines are data rows rather than groups.
+@inline
+pub fn Grid.holds_rows(g: Grid, node: u32) -> bool {
+    let depth = g.group_cols.len()
+    depth == 0 || (node != 0 && g.level[node.to_u64()].to_u64() + 1 == depth)
+}
+
+@inline
+pub fn start_of(kind: u32) -> f64 {
+    if kind == MIN { return std.f64.INFINITY }
+    if kind == MAX { return std.f64.NEG_INFINITY }
+    0.0
+}
+
+pub fn Grid.clear_aggs(mut g: Grid, node: u64) {
+    let width = g.agg_kinds.len()
+    for a in 0..width {
+        g.acc[node * width + a] = start_of(g.agg_kinds[a])
+        g.low[node * width + a] = 0.0
+    }
+}
+
+/// Neumaier summation: adding and later subtracting a value leaves no drift behind.
+@inline
+pub fn Grid.add_to(mut g: Grid, at: u64, v: f64) {
+    let s = g.acc[at]
+    let t = s + v
+    g.low[at] += if s.abs() >= v.abs() { s - t + v } else { v - t + s }
+    g.acc[at] = t
+}
+
+@inline
+pub fn Grid.touch(mut g: Grid, node: u32) {
+    if g.touched_flag[node.to_u64()] != 0 { return }
+    g.touched_flag[node.to_u64()] = 1
+    g.touched.push(node)
+}
+
+pub fn Grid.mark_rescan(mut g: Grid, node: u32) {
+    if g.rescan_flag[node.to_u64()] != 0 { return }
+    g.rescan_flag[node.to_u64()] = 1
+    g.rescan.push(node)
+}
+
+pub fn Grid.mark_moved(mut g: Grid, node: u32) {
+    g.moved_flag[node.to_u64()] = 1
+    let p = g.parent[node.to_u64()]
+    if g.resort_flag[p.to_u64()] != 0 { return }
+    g.resort_flag[p.to_u64()] = 1
+    g.resort.push(p)
+}
+
+/// One aggregated value changed on a row that is counted in `leaf`.
+pub fn Grid.change(mut g: Grid, leaf: u32, a: u64, old: f64, v: f64) {
+    let kind = g.agg_kinds[a]
+    let width = g.agg_kinds.len()
+    let node = leaf
+    while node != 0 {
+        let at = node.to_u64() * width + a
+        g.touch(node)
+        if kind == SUM || kind == AVG {
+            g.add_to(at, v)
+            g.add_to(at, -old)
+        } else if kind == MIN {
+            if v <= g.acc[at] { g.acc[at] = v } else if old == g.acc[at] { g.mark_rescan(node) }
+        } else if kind == MAX {
+            if v >= g.acc[at] { g.acc[at] = v } else if old == g.acc[at] { g.mark_rescan(node) }
+        }
+        node = g.parent[node.to_u64()]
+    }
+}
+
+pub fn Grid.join(mut g: Grid, leaf: u32, row: u64) {
+    let width = g.agg_kinds.len()
+    let node = leaf
+    while node != 0 {
+        g.touch(node)
+        g.size[node.to_u64()] += 1
+        for a in 0..width {
+            let v = g.data[g.agg_cols[a].to_u64() * g.n + row]
+            g.merge(node.to_u64() * width + a, g.agg_kinds[a], v, 0.0)
+        }
+        node = g.parent[node.to_u64()]
+    }
+    g.size[0] += 1
+    g.touch(0)
+}
+
+pub fn Grid.leave(mut g: Grid, leaf: u32, row: u64) {
+    let width = g.agg_kinds.len()
+    let node = leaf
+    while node != 0 {
+        g.touch(node)
+        g.size[node.to_u64()] -= 1
+        if g.size[node.to_u64()] == 0 {
+            g.clear_aggs(node.to_u64())
+        } else {
+            for a in 0..width {
+                let v = g.data[g.agg_cols[a].to_u64() * g.n + row]
+                let at = node.to_u64() * width + a
+                let kind = g.agg_kinds[a]
+                if kind == SUM || kind == AVG { g.add_to(at, -v) } else if kind != COUNT && v == g.acc[at] { g.mark_rescan(node) }
+            }
+        }
+        node = g.parent[node.to_u64()]
+    }
+    g.size[0] -= 1
+    g.touch(0)
+}
+
+/// Adds a value, or another node's total, to an aggregate.
+@inline
+pub fn Grid.merge(mut g: Grid, at: u64, kind: u32, v: f64, low: f64) {
+    if kind == SUM || kind == AVG {
+        g.add_to(at, v)
+        g.low[at] += low
+    } else if kind == MIN {
+        if v < g.acc[at] { g.acc[at] = v }
+    } else if kind == MAX {
+        if v > g.acc[at] { g.acc[at] = v }
+    }
+}
+
+pub fn Grid.agg_value(g: Grid, node: u64, a: u64) -> f64 {
+    let kind = g.agg_kinds[a]
+    if kind == COUNT { return g.size[node].to_f64() }
+    let at = node * g.agg_kinds.len() + a
+    let v = g.acc[at] + g.low[at]
+    if kind == AVG { v / g.size[node].to_f64() } else { v }
+}
+
+/// What the node sorts by among its siblings; ties, and unsorted groups, go by group key.
+pub fn Grid.sort_key(g: Grid, node: u64) -> f64 {
+    let a = g.agg_of[g.sort_col]
+    if a == NONE || g.size[node] == 0 { return 0.0 }
+    g.dir * g.agg_value(node, a.to_u64())
+}
+
+pub fn Grid.before(g: Grid, a: u32, b: u32) -> Ordering {
+    let ka = g.node_key[a.to_u64()]
+    let kb = g.node_key[b.to_u64()]
+    if ka < kb { return .Less }
+    if ka > kb { return .Greater }
+    let ca = g.code[a.to_u64()]
+    let cb = g.code[b.to_u64()]
+    if ca < cb { return .Less }
+    if ca > cb { return .Greater }
+    .Equal
+}
+
+/// Recomputes the lines a node shows and hands the difference to its parent.
+pub fn Grid.recount_lines(mut g: Grid, node: u64) {
+    let v: u32 = if g.size[node] == 0 { 0 } else if g.open[node] != 0 { 1 + g.inner[node] } else { 1 }
+    let p = g.parent[node].to_u64()
+    g.inner[p] = g.inner[p] + v - g.lines[node]
+    g.lines[node] = v
+}
+
+/// Brings extremes, line counts and sibling order up to date with this flush's changes.
+pub fn Grid.settle_groups(mut g: Grid) {
+    let depth = g.group_cols.len()
+    let l = depth
+    while l > 0 {
+        l -= 1
+        for i in 0..g.rescan.len() {
+            let node = g.rescan[i]
+            if g.level[node.to_u64()].to_u64() == l { g.rescan_node(node) }
+        }
+    }
+    for i in 0..g.rescan.len() { g.rescan_flag[g.rescan[i].to_u64()] = 0 }
+    g.rescan.clear()
+
+    // children before parents, so a parent sees its final `inner`
+    l = depth
+    while l > 0 {
+        l -= 1
+        for i in 0..g.touched.len() {
+            let id = g.touched[i]
+            let node = id.to_u64()
+            if node == 0 || g.level[node].to_u64() != l { continue }
+            if l + 1 == depth { g.inner[node] = g.size[node] }
+            g.recount_lines(node)
+            let k = g.sort_key(node)
+            if k == g.node_key[node] { continue }
+            g.node_key[node] = k
+            g.mark_moved(id)
+        }
+    }
+    if depth == 0 { g.inner[0] = g.size[0] }
+    for i in 0..g.touched.len() { g.touched_flag[g.touched[i].to_u64()] = 0 }
+    g.touched.clear()
+
+    for i in 0..g.resort.len() {
+        let node = g.resort[i].to_u64()
+        g.resort_kids(node)
+        g.resort_flag[node] = 0
+    }
+    g.resort.clear()
+}
+
+/// Takes the moved children out, sorts just those, and merges them back from the end.
+pub fn Grid.resort_kids(mut g: Grid, node: u64) {
+    let kids: Vec<u32> = std.mem.replace(mut g.kids[node], [])
+    let moved: Vec<u32> = []
+    let keep: u64 = 0
+    for i in 0..kids.len() {
+        let kid = kids[i]
+        if g.moved_flag[kid.to_u64()] != 0 {
+            moved.push(kid)
+        } else {
+            kids[keep] = kid
+            keep += 1
+        }
+    }
+    moved.sort_by { a, b => g.before(a, b) }
+    let at = kids.len()
+    let m = moved.len()
+    while m > 0 {
+        at -= 1
+        if keep > 0 && g.before(kids[keep - 1], moved[m - 1]) is .Greater {
+            keep -= 1
+            kids[at] = kids[keep]
+        } else {
+            m -= 1
+            kids[at] = moved[m]
+        }
+    }
+    for i in 0..moved.len() { g.moved_flag[moved[i].to_u64()] = 0 }
+    g.kids[node] = move kids
+}
+
+/// Min and max lost their extreme: read it again from the node's rows or child groups.
+pub fn Grid.rescan_node(mut g: Grid, id: u32) {
+    let node = id.to_u64()
+    let width = g.agg_kinds.len()
+    let base = node * width
+    for a in 0..width {
+        let kind = g.agg_kinds[a]
+        if kind == MIN || kind == MAX { g.acc[base + a] = start_of(kind) }
+    }
+    if g.size[node] == 0 { return }
+    if !g.holds_rows(id) {
+        for i in 0..g.kids[node].len() {
+            let kid = g.kids[node][i].to_u64()
+            for a in 0..width {
+                let kind = g.agg_kinds[a]
+                if kind == MIN || kind == MAX { g.merge(base + a, kind, g.acc[kid * width + a], 0.0) }
+            }
+        }
+        return
+    }
+    let o = g.find_block(id, std.f64.NEG_INFINITY, 0)
+    let at = g.lower_bound(g.order[o].to_u64(), id, std.f64.NEG_INFINITY, 0)
+    let left = g.size[node].to_u64()
+    while left > 0 {
+        let b = g.order[o].to_u64()
+        let len = g.b_len[b].to_u64()
+        while at < len && left > 0 {
+            let row = g.b_rows[b * B + at].to_u64()
+            for a in 0..width {
+                let kind = g.agg_kinds[a]
+                if kind == MIN || kind == MAX { g.merge(base + a, kind, g.data[g.agg_cols[a].to_u64() * g.n + row], 0.0) }
+            }
+            at += 1
+            left -= 1
+        }
+        o += 1
+        at = 0
+    }
+}
+
+pub fn Grid.clear_totals(mut g: Grid) {
+    for node in 0..g.parent.len() {
+        g.size[node] = 0
+        g.inner[node] = 0
+        g.lines[node] = 0
+        g.clear_aggs(node)
+    }
+}
+
+/// Totals the leaf groups from their rows, then rolls every level up and sorts it.
+pub fn Grid.total_up(mut g: Grid, rows: Vec<Entry>) {
+    let width = g.agg_kinds.len()
+    for i in 0..rows.len() {
+        let e = rows[i]
+        let leaf = e.leaf.to_u64()
+        g.size[leaf] += 1
+        for a in 0..width {
+            let v = g.data[g.agg_cols[a].to_u64() * g.n + e.row.to_u64()]
+            g.merge(leaf * width + a, g.agg_kinds[a], v, 0.0)
+        }
+    }
+    let node = g.parent.len()
+    while node > 1 {
+        node -= 1
+        let p = g.parent[node].to_u64()
+        if g.holds_rows(node.to_u32()) { g.inner[node] = g.size[node] }
+        g.lines[node] = 0
+        g.recount_lines(node)
+        g.size[p] += g.size[node]
+        g.node_key[node] = g.sort_key(node)
+        if p != 0 && g.size[node] != 0 {
+            for a in 0..width {
+                g.merge(p * width + a, g.agg_kinds[a], g.acc[node * width + a], g.low[node * width + a])
+            }
+        }
+    }
+    if g.group_cols.len() == 0 { g.inner[0] = g.size[0] }
+    for i in 0..g.parent.len() {
+        let kids: Vec<u32> = std.mem.replace(mut g.kids[i], [])
+        kids.sort_by { a, b => g.before(a, b) }
+        g.kids[i] = move kids
+        g.touched_flag[i] = 0
+        g.rescan_flag[i] = 0
+        g.moved_flag[i] = 0
+        g.resort_flag[i] = 0
+    }
+    g.touched.clear()
+    g.rescan.clear()
+    g.resort.clear()
+}
+
+// ── viewport ───────────────────────────────────────────────────────────────────────────────────
+
+/// Appends the lines below `node` to the window, after passing over `skip` of them.
+pub fn Grid.walk(mut g: Grid, node: u32) {
+    if g.holds_rows(node) {
+        g.walk_rows(node)
+        return
+    }
+    for i in 0..g.kids[node.to_u64()].len() {
+        if g.win.len() >= g.count { return }
+        let kid = g.kids[node.to_u64()][i]
+        let lines = g.lines[kid.to_u64()].to_u64()
+        if lines <= g.skip {
+            g.skip -= lines
+            continue
+        }
+        if g.skip == 0 { g.win.push(g.n.to_u32() + kid) } else { g.skip -= 1 }
+        if g.open[kid.to_u64()] != 0 { g.walk(kid) }
+    }
+}
+
+pub fn Grid.walk_rows(mut g: Grid, node: u32) {
+    let size = g.size[node.to_u64()].to_u64()
+    if g.skip >= size {
+        g.skip -= size
+        return
+    }
+    let left = size - g.skip
+    if left > g.count - g.win.len() { left = g.count - g.win.len() }
+    if left == 0 { return }
+    let o = g.find_block(node, std.f64.NEG_INFINITY, 0)
+    let at = g.lower_bound(g.order[o].to_u64(), node, std.f64.NEG_INFINITY, 0) + g.skip
+    g.skip = 0
+    while at >= g.b_len[g.order[o].to_u64()].to_u64() {
+        at -= g.b_len[g.order[o].to_u64()].to_u64()
+        o += 1
+    }
+    while left > 0 {
+        let b = g.order[o].to_u64()
+        let len = g.b_len[b].to_u64()
+        while at < len && left > 0 {
+            g.win.push(g.b_rows[b * B + at])
+            at += 1
+            left -= 1
+        }
+        o += 1
+        at = 0
+    }
+}
+
+@inline
+pub fn Grid.place(mut g: Grid, slot: u32, pos: u32, mut moves: [u32]) {
+    if g.slot_pos[slot.to_u64()] == pos { return }
+    g.slot_pos[slot.to_u64()] = pos
+    moves[2 * g.n_moves] = slot
+    moves[2 * g.n_moves + 1] = pos
+    g.n_moves += 1
+}
+
+/// Tells the painter when a slot turns into another kind of row, or its group row changed.
+pub fn Grid.head(mut g: Grid, slot: u32, id: u32, mut heads: [u32], mut head_keys: [f64]) {
+    let s = slot.to_u64()
+    let grouped = id.to_u64() >= g.n
+    let node: u32 = if grouped { id - g.n.to_u32() } else { NONE }
+    let state: u32 = if grouped { g.level[node.to_u64()] | (g.open[node.to_u64()].to_u32() << 8) } else { g.group_cols.len().to_u32() }
+    let size: u32 = if grouped { g.size[node.to_u64()] } else { 0 }
+    if g.slot_node[s] == node && g.slot_state[s] == state && g.slot_size[s] == size { return }
+    g.slot_node[s] = node
+    g.slot_state[s] = state
+    g.slot_size[s] = size
+    let at = 4 * g.n_heads
+    heads[at] = slot
+    heads[at + 1] = node
+    heads[at + 2] = state
+    heads[at + 3] = size
+    head_keys[g.n_heads] = if grouped { g.code[node.to_u64()] } else { 0.0 }
+    g.n_heads += 1
+}
+
+pub fn Grid.emit_cells(mut g: Grid, slot: u32, row: u32, mask: u32, mut cells: [u32], mut vals: [f64]) {
+    let c: u32 = 0
+    while c.to_u64() < g.cols {
+        if mask & (1 << c) != 0 {
+            cells[g.n_cells] = (slot << 8) | c
+            vals[g.n_cells] = g.data[c.to_u64() * g.n + row.to_u64()]
+            g.n_cells += 1
+        }
+        c += 1
+    }
+}
+
+/// A new group row gets every cell, blanks included; a kept one only the aggregates that differ.
+pub fn Grid.emit_group(mut g: Grid, slot: u32, node: u32, all: bool, mut cells: [u32], mut vals: [f64]) {
+    if all {
+        for c in 0..g.cols {
+            if g.agg_of[c] != NONE { continue }
+            cells[g.n_cells] = (slot << 8) | c.to_u32()
+            vals[g.n_cells] = std.f64.NAN
+            g.n_cells += 1
+        }
+    }
+    for a in 0..g.agg_kinds.len() {
+        let v = g.agg_value(node.to_u64(), a)
+        let at = slot.to_u64() * g.cols + a
+        if !all && v == g.slot_agg[at] { continue }
+        g.slot_agg[at] = v
+        cells[g.n_cells] = (slot << 8) | g.agg_cols[a]
+        vals[g.n_cells] = v
+        g.n_cells += 1
+    }
+}
+
+/// Fills the patch list; `n_moves`, `n_heads` and `n_cells` say how far.
+pub fn Grid.paint(mut g: Grid, mut moves: [u32], mut heads: [u32], mut head_keys: [f64], mut cells: [u32], mut vals: [f64]) {
+    g.win.clear()
+    g.skip = g.first.to_u64()
+    g.walk(0)
+    g.epoch = g.epoch.wrapping_add(1)
+    let epoch = g.epoch
+    let w = g.win.len()
+    let n = g.n.to_u32()
+    g.n_moves = 0
+    g.n_heads = 0
+    g.n_cells = 0
+    let pos = g.first
+    for p in 0..w {
+        let id = g.win[p]
+        let slot = g.id_slot[id.to_u64()]
+        if slot != NONE {
+            let s = slot.to_u64()
+            g.slot_seen[s] = epoch
+            g.place(slot, pos, mut moves)
+            g.head(slot, id, mut heads, mut head_keys)
+            let mask = g.slot_dirty[s]
+            if id >= n { g.emit_group(slot, id - n, false, mut cells, mut vals) } else if mask != 0 { g.emit_cells(slot, id, mask, mut cells, mut vals) }
+            g.slot_dirty[s] = 0
+        }
+        pos += 1
+    }
+    g.free_slots.clear()
+    let s = g.max_view
+    while s > 0 {
+        s -= 1
+        if g.slot_seen[s] == epoch { continue }
+        let id = g.slot_id[s]
+        if id != NONE { g.id_slot[id.to_u64()] = NONE }
+        g.slot_id[s] = NONE
+        g.slot_dirty[s] = 0
+        g.free_slots.push(s.to_u32())
+    }
+    let all: u32 = if g.cols == 32 { 0xffff_ffff } else { (1 << g.cols.to_u32()) - 1 }
+    let nf = g.free_slots.len()
+    pos = g.first
+    for p in 0..w {
+        let id = g.win[p]
+        if g.id_slot[id.to_u64()] == NONE {
+            nf -= 1
+            let slot = g.free_slots[nf]
+            g.id_slot[id.to_u64()] = slot
+            g.slot_id[slot.to_u64()] = id
+            g.place(slot, pos, mut moves)
+            g.head(slot, id, mut heads, mut head_keys)
+            if id >= n { g.emit_group(slot, id - n, true, mut cells, mut vals) } else { g.emit_cells(slot, id, all, mut cells, mut vals) }
+        }
+        pos += 1
+    }
+    while nf > 0 {
+        nf -= 1
+        let slot = g.free_slots[nf]
+        if g.slot_pos[slot.to_u64()] != NONE { g.place(slot, NONE, mut moves) }
+    }
+}
+
+pub fn Grid.tick(mut g: Grid, rows: [u32], cols: [u32], vals: [f64]) {
+    for i in 0..rows.len() {
+        let id = rows[i]
+        let row = id.to_u64()
+        let col = cols[i].to_u64()
+        let v = vals[i]
+        let at = col * g.n + row
+        let old = g.data[at]
+        if old == v { continue }
+        g.data[at] = v
+        let s = g.id_slot[row]
+        if s != NONE { g.slot_dirty[s.to_u64()] |= 1 << cols[i] }
+        let a = g.agg_of[col]
+        if a != NONE && g.in_index[row] == 1 { g.change(g.row_leaf[row], a.to_u64(), old, v) }
+        let role = g.roles[col]
+        if role != 0 {
+            if g.dirty_flag[row] == 0 { g.dirty.push(id) }
+            g.dirty_flag[row] |= role
+        }
+    }
+}
+
+pub fn Grid.configure_groups(mut g: Grid, cols: [u32], aggs: [u32], open_levels: u32) {
+    g.group_cols.clear()
+    g.agg_cols.clear()
+    g.agg_kinds.clear()
+    g.open_levels = open_levels
+    for i in 0..cols.len() { g.group_cols.push(cols[i]) }
+    for c in 0..g.cols {
+        g.agg_of[c] = NONE
+        if cols.len() > 0 && aggs[c] != NO_AGG {
+            g.agg_of[c] = g.agg_cols.len().to_u32()
+            g.agg_cols.push(c.to_u32())
+            g.agg_kinds.push(aggs[c])
+        }
+    }
+    // node ids start over, so no slot may still claim an old one
+    for s in 0..g.max_view {
+        let id = g.slot_id[s]
+        if id != NONE { g.id_slot[id.to_u64()] = NONE }
+        g.slot_id[s] = NONE
+        g.slot_dirty[s] = 0
+        g.slot_node[s] = NONE - 1
+    }
+    g.set_roles()
+    g.reset_tree()
+    g.rebuild()
+}
+
+// ── exports ────────────────────────────────────────────────────────────────────────────────────
+
+@export("gc_new")
+pub fn gc_new(rows: u32, cols: u32, max_view: u32, blocks: u32) -> u64 {
+    std.hot.box_new(Grid.new(rows.to_u64(), cols.to_u64(), max_view.to_u64(), blocks.to_u64()))
+}
+
+@export("gc_load")
+pub fn gc_load(h: u64, col: u32, xs: [f64]) {
+    std.hot.with_box_mut(h) { mut g: Grid =>
+        let at = col.to_u64() * g.n
+        for i in 0..xs.len() { g.data[at + i] = xs[i] }
+    }
+}
+
+@export("gc_configure")
+pub fn gc_configure(h: u64, sort_col: u32, dir: f64, filter_col: u32, filter_min: f64) {
+    std.hot.with_box_mut(h) { mut g: Grid =>
+        g.sort_col = sort_col.to_u64()
+        g.sort_at = g.sort_col * g.n
+        g.dir = dir
+        g.filter_col = filter_col.to_u64()
+        g.filter_at = g.filter_col * g.n
+        g.filter_min = filter_min
+        g.set_roles()
+        g.rebuild()
+    }
+}
+
+@export("gc_groups")
+pub fn gc_groups(h: u64, cols: [u32], aggs: [u32], open_levels: u32) {
+    std.hot.with_box_mut(h) { mut g: Grid => g.configure_groups(cols, aggs, open_levels) }
+}
+
+@export("gc_expand")
+pub fn gc_expand(h: u64, node: u32, open: u32) {
+    std.hot.with_box_mut(h) { mut g: Grid =>
+        g.open[node.to_u64()] = if open != 0 { 1 } else { 0 }
+        let at = node.to_u64()
+        while at != 0 {
+            g.recount_lines(at)
+            at = g.parent[at].to_u64()
+        }
+    }
+}
+
+@export("gc_viewport")
+pub fn gc_viewport(h: u64, first: u32, count: u32) {
+    std.hot.with_box_mut(h) { mut g: Grid =>
+        g.first = first
+        g.count = if count.to_u64() < g.max_view { count.to_u64() } else { g.max_view }
+    }
+}
+
+@export("gc_tick")
+pub fn gc_tick(h: u64, rows: [u32], cols: [u32], vals: [f64]) {
+    std.hot.with_box_mut(h) { mut g: Grid => g.tick(rows, cols, vals) }
+}
+
+/// `counts` receives: moves, heads, cells, lines on display.
+@export("gc_flush")
+pub fn gc_flush(h: u64, mut moves: [u32], mut heads: [u32], mut head_keys: [f64], mut cells: [u32], mut vals: [f64], mut counts: [u32]) {
+    // taken out rather than borrowed: the box callback may not write the caller's slices
+    let g: Grid = std.hot.box_take(h)
+    g.reindex()
+    g.settle_groups()
+    g.paint(mut moves, mut heads, mut head_keys, mut cells, mut vals)
+    counts[0] = g.n_moves.to_u32()
+    counts[1] = g.n_heads.to_u32()
+    counts[2] = g.n_cells.to_u32()
+    counts[3] = g.inner[0]
+    std.hot.box_put(h, move g)
+}
+
+/// Keeps the exports alive: a cdylib only links what its entry reaches.
+@export("gc_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 0x424c_4431 {
+        let h = gc_new(1, 1, 1, 16)
+        let f: [f64; 1] = [0.0]
+        let u: [u32; 1] = [0]
+        let m: [u32; 4] = [0, 0, 0, 0]
+        let d: [u32; 4] = [0, 0, 0, 0]
+        let q: [f64; 1] = [0.0]
+        let c: [u32; 1] = [0]
+        let v: [f64; 1] = [0.0]
+        let k: [u32; 4] = [0, 0, 0, 0]
+        gc_load(h, 0, f)
+        gc_configure(h, 0, 1.0, 0, 0.0)
+        gc_groups(h, u, u, 0)
+        gc_expand(h, 0, 1)
+        gc_viewport(h, 0, 1)
+        gc_tick(h, u, u, f)
+        gc_flush(h, mut m, mut d, mut q, mut c, mut v, mut k)
+    }
+    0
+}

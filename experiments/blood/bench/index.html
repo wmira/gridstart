@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>gridstart ticking benchmark</title>
+<style>
+  body { margin: 0; font: 13px system-ui, sans-serif }
+  #grid { width: 1500px; height: 868px }
+  .gs-host { overflow: auto; position: relative; border: 1px solid #ddd; box-sizing: border-box }
+  .gs-body { position: relative }
+  .gs-row { position: absolute; left: 0; top: 0; width: 100%; border-bottom: 1px solid #eee; box-sizing: border-box; contain: strict }
+  .gs-cell { position: absolute; top: 0; padding: 0 8px; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .gs-toggle { position: absolute; left: 0; top: 0; height: 100%; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer }
+  .gs-toggle::before { content: '▸'; display: inline-block; width: 16px }
+  .gs-toggle[aria-expanded=true]::before { content: '▾' }
+  .gs-toggle:focus-visible { outline: 2px solid #06c; outline-offset: -2px }
+  .gs-group { background: #f5f6f8 }
+  .head { position: sticky; top: 0; z-index: 1; display: flex; background: #fff; border-bottom: 1px solid #bbb; font-weight: 600 }
+  .head span { flex: 1 1 0; min-width: 0; padding: 6px 8px; box-sizing: border-box; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .head span:first-child { text-align: left }
+  .live { display: flex; flex-direction: column; height: 100vh; color: #222; background: #fff }
+  .live #grid { width: auto; height: auto; flex: 1; min-height: 0 }
+  .live .gs-cell { font-variant-numeric: tabular-nums; text-align: right }
+  .live .gs-cell:first-child { text-align: left }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 12px }
+  #bar output { font-variant-numeric: tabular-nums }
+</style>
+<div id="grid"></div>
+<script type="module" src="/main.js"></script>

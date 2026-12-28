@@ -1,0 +1,9 @@
+/// gridcore: incremental sort/filter/viewport engine. Freestanding wasm32, no host imports.
+Package {
+    name: "gridcore"
+    src: "."
+    entry: "gridcore.root"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["gc_*"] }
+}

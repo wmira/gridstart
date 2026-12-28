@@ -1,0 +1,143 @@
+# gridstart
+
+Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 43 KB gzipped.
+
+```ts
+import { createGrid } from 'gridstart';
+
+const api = createGrid(document.getElementById('grid')!, {
+  columnDefs: [
+    { field: 'sector', rowGroup: true, hide: true },
+    { field: 'symbol' },
+    { field: 'price', aggFunc: 'avg', sort: 'desc', valueFormatter: (p) => Number(p.value).toFixed(2) },
+  ],
+  rowData,
+  getRowId: (p) => p.data.symbol,
+});
+feed.onBatch((rows) => api.applyTransactionAsync({ update: rows }));
+```
+
+Written from AG Grid's public documentation, its MIT-licensed Community edition, and what Enterprise can be
+seen to do when it runs. No Enterprise source is used or read, and none may be.
+
+## What works
+
+- **Columns**: `field` (with dots), `valueGetter`, `valueFormatter`, `valueSetter`, `refData`, `defaultColDef`,
+  `columnTypes`, `cellRenderer` (function or class), `cellClass`, `cellClassRules`, `cellStyle`, `width`, `flex`,
+  `hide`, column state, moving and resizing through the API.
+- **Rows**: `rowData`, `getRowId`, `applyTransaction`, `applyTransactionAsync`, `setDataValue`, row classes and styles.
+- **Sorting**: click a header, shift-click for more columns, Enter on a focused header, custom comparators.
+- **Filtering**: text, number and date filter models with AND/OR, and external filters. API only, no filter UI.
+- **Grouping**: `rowGroup`, `aggFunc` (`sum`, `avg`, `min`, `max`, `count`, `first`, `last` or your own), expand and
+  collapse, sorting by a total. Totals and group order stay live as rows tick or change group.
+- **Pivoting**: `pivotMode` with any number of `pivot` and value columns. Result columns appear and go as keys do,
+  and their totals tick like any other. Sorting by a result column, `pivotComparator`, `pivotSort`, row totals and
+  group totals, `pivotDefaultExpanded`, `pivotMaxGeneratedColumns`, `enableStrictPivotColumnOrder`,
+  `processPivotResultColDef` and `processPivotResultColGroupDef`, column state, with AG Grid's column ids.
+- **Row selection**: `rowSelection` as an object or the older strings, by checkbox, click, Shift, Ctrl, Space, Ctrl+A
+  and API. `isRowSelectable`, header checkbox with `selectAll`, `selectionColumnDef`, `checkboxLocation`, and
+  `groupSelects`: `self`, `descendants` or `filteredDescendants`. Survives ticks, sorting, filtering and new row data.
+- **Column groups**: nested `children` in the column definitions, `columnGroupShow`, `openByDefault`, group state.
+- **Wide grids**: only columns in view have cells, unless `suppressColumnVirtualisation` is set.
+- **Events**: the ones listed in `src/types.ts`, delivered later and in AG Grid's order.
+
+Unsupported options and column properties log one warning each, so a page says what it is missing.
+
+## Not there yet
+
+Cell range selection, clipboard, moving between cells with the arrow keys, set filters, filter UI, editing, pinned columns and rows, dragging columns to move or resize,
+the tool panel and drag zones for pivoting, `setPivotResultColumns`, `groupAggFiltering`,
+`marryChildren`, per-row heights, row animation, pagination, tree data, master/detail, other row models, other group
+display types, string expressions, framework wrappers, a published build.
+
+Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
+their rows stay in memory until the grouping changes, and so do pivot keys until the pivot columns change.
+
+## Different on purpose
+
+- One listener that throws does not stop the others.
+- `asyncTransactionWaitMillis` left unset applies batches once per frame, not every 50 ms. A set value is honoured.
+- A filter model set before any rows arrive applies at once; AG Grid queues it.
+- `getColumnGroupState` lists the groups you defined, without the nameless ones AG Grid adds to fill up its header.
+- A row whose cell was edited in place is filtered again at the next sort. AG Grid waits for the next filter.
+- When a cell edit changes whether a row can be selected, the header checkbox and the groups follow at once.
+- A Shift-click that ends with nothing selected raises `selectionChanged` too, so checkboxes never show an old state.
+- `checkboxSelection` and `headerCheckboxSelection` in a column do nothing next to a `rowSelection` object.
+- Sorting by the checkbox column orders rows, not groups.
+- The group column always comes first, after the checkboxes; AG Grid can move it.
+
+Compared with Enterprise:
+
+- After a change of row groups, the groups keep their places. AG Grid's change places once a row next joins one.
+- After a cell edited in place, the next transaction puts all groups in order. AG Grid does so only for the groups it reaches.
+- `setSelected(true, true)` on a group that stands for its rows leaves those rows selected; in AG Grid nothing is.
+- With `filteredDescendants`, a plain click on a partly selected group selects it. AG Grid leaves nothing selected.
+- Removing all row groups drops the groups from the selection, and changing them raises `selectionChanged` where the
+  selection changed. AG Grid keeps groups that are gone.
+- Changing the pivot columns works with no row groups and a filter that lets nothing through. AG Grid ignores it.
+- Value column headers follow `pivotMode` at once, and `expandAll` raises `modelUpdated` once, not twice.
+- A filter on a value column goes by rows or by totals as things are now. AG Grid decides when the filter is set.
+- `filter: true` means a text, number or date filter. In Enterprise it means the set filter, which is not there yet.
+
+## Working on it
+
+```
+npm install
+npm test             # engine, then page code in headless Chrome; about ten seconds
+node test/parity/enterprise.mjs   # against Enterprise; needs AG_GRID_LICENSE in .env, and skips itself without
+npm run typecheck
+npm run live         # the grid with a running feed, at the address it prints
+npm run bench        # under a minute; --only, --rates, --reps and --ms narrow or repeat it
+```
+
+Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global `tsc` for the typecheck.
+
+| Path | What |
+|---|---|
+| `src/engine.ts` | Rows, sorting, filtering, groups and totals, kept up to date step by step. Knows nothing of the DOM |
+| `src/grid.ts`, `src/api.ts` | Options, transactions, events, column state, and the public API |
+| `src/pivot.ts`, `src/groups.ts` | The columns a pivot makes, and column groups |
+| `src/view.ts`, `src/css.ts` | Draws the rows in view, touching only cells that changed |
+| `test/engine.ts` | Random edits against a naive model |
+| `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
+| `bench/` | The ticking page and its runner |
+| `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
+
+`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection` or `selectGroups` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots` or `entSelection`, and `ONLY=17` for one run.
+
+## Benchmark
+
+100,000 rows, 20 columns, sorted and filtered, with whole-row updates through `applyTransactionAsync`. Every grid
+runs the same page code; `ag-tuned` adds `deltaSort` and turns row animation off. Headless Chrome, 50,000
+ticks a second, median of three runs:
+
+| | fps | main thread busy | tick to screen, median |
+|---|---|---|---|
+| AG Grid Community, defaults | 34 | 72% | 139 ms |
+| AG Grid Community, tuned | 48 | 56% | 85 ms |
+| gridstart | 60 | 28% | 11 ms |
+| gridstart, two group levels with 17 totals | 60 | 33% | 12 ms |
+| gridstart, 25 groups pivoted into 32 columns | 60 | 30% | 12 ms |
+
+Part of the difference in tick to screen is AG Grid's 50 ms batch window. The feed itself takes about 10%.
+
+The same with every other row selected (`--only gridstart,gridstart+select` and so on), a separate run, median of three:
+
+| | fps | main thread busy | tick to screen, median |
+|---|---|---|---|
+| AG Grid Community, tuned | 49 | 56% | 85 ms |
+| AG Grid Community, tuned, 50,000 rows selected | 38 | 67% | 121 ms |
+| gridstart | 59 | 29% | 11 ms |
+| gridstart, 50,000 rows selected | 60 | 31% | 12 ms |
+| gridstart, two group levels, 50,000 rows selected | 60 | 35% | 12 ms |
+
+How long the page is blocked by a pivot into 20 columns by 3 values, one run of `node bench/rebuild.mjs`:
+
+| | 100,000 rows | 1,000,000 rows |
+|---|---|---|
+| First pivot | 35 ms | 270 ms |
+| Other row groups | 49 ms | 384 ms |
+| New filter | 47 ms | 360 ms |
+| 1,000 changed rows | 2.6 ms | 3.2 ms |
+| Sort by a result column | 2.3 ms | 2.2 ms |

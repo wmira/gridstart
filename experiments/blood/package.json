@@ -1,0 +1,13 @@
+{
+  "name": "gridstart-blood-experiment",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:wasm": "bash scripts/build-wasm.sh",
+    "test": "bun test/crosscheck.ts",
+    "test:all": "bun test/crosscheck.ts all",
+    "live": "node bench/server.mjs",
+    "micro": "bun build ./test/micro.ts --target node --outfile bench/dist/micro.mjs && node bench/dist/micro.mjs",
+    "bench": "node bench/run.mjs"
+  }
+}

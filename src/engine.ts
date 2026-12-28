@@ -1,0 +1,1514 @@
+/**
+ * The incremental grid core: which rows show, in what order, in which groups, with what totals.
+ * It knows rows as small integers and reads their values through accessors, only for the columns
+ * that sort, group or total. Nothing here touches the DOM.
+ *
+ * Index: a blocked sorted list of the rows that pass the filter, ordered by (leaf group, key, sort
+ * chain, source order). A changed row costs two binary searches and two short memmoves. Rows are
+ * always looked up under the values they were filed with, never under their current ones.
+ *
+ * Groups: a tree whose nodes keep a row count, running totals and the number of lines they show. A
+ * node's number is always higher than its parent's, and siblings are created in first-seen order.
+ *
+ * Pivoting: rows are filed by cell, where a leaf group meets a path of pivot keys, instead of by leaf
+ * group. A cell links to the one with a key less and to the same one a group up, so a changed value
+ * follows the links and adds itself to each total it is part of, without looking anything up.
+ */
+
+/** Rows per index block, and how full a rebuild packs them. */
+const B = 512;
+const FILL = 256;
+const MERGE_BELOW = 64;
+
+const STAY = 1;
+const MOVE = 2;
+
+export type Compare = (a: any, b: any, rowA: number, rowB: number) => number;
+
+export interface SortSpec {
+  value(row: number): any;
+  dir: 1 | -1;
+  /** Custom order, ascending. For groups the rows are -1. */
+  compare: Compare | null;
+  /** Which total orders group rows, or -1. */
+  agg: number;
+  /** The pivot column that total is in, or -1 for all of the group. */
+  column?: number;
+  /** Reads what orders a group row, where that is not one of the engine's own totals. */
+  total?(node: number): any;
+  /** Group levels whose own key this sorts. */
+  levels: number[];
+}
+
+/** Totals a group from its rows' values in source order, or from its child groups' totals; in one pivot column, or -1. */
+export type AggFunc = (values: any[], node: number, children: number[], column: any) => any;
+
+export interface AggSpec {
+  kind: 'sum' | 'avg' | 'min' | 'max' | 'count' | AggFunc;
+  value(row: number): any;
+}
+
+export interface GroupSpec {
+  value(row: number): any;
+  key(value: any, row: number): string;
+}
+
+interface Block { rows: Int32Array; keys: Float64Array; n: number }
+
+/** Ascending; missing values first. */
+export function compareValues(a: any, b: any): number {
+  if (a === b) return 0;
+  if (a == null) return b == null ? 0 : -1;
+  if (b == null) return 1;
+  if (typeof a === 'object' && typeof a.toNumber === 'function') a = a.toNumber();
+  if (typeof b === 'object' && typeof b.toNumber === 'function') b = b.toNumber();
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** A number that never disagrees with `compareValues`; equal keys still need it. */
+function keyOf(v: any): number {
+  switch (typeof v) {
+    case 'number': return Number.isNaN(v) ? -Infinity : v;
+    case 'string': return ((v.charCodeAt(0) || 0) * 65536 + (v.charCodeAt(1) || 0)) * 65536 + (v.charCodeAt(2) || 0);
+    case 'boolean': return v ? 1 : 0;
+    case 'bigint': return Number(v);
+  }
+  if (v == null) return -Infinity;
+  if (v instanceof Date) { const t = v.getTime(); return Number.isNaN(t) ? -Infinity : t; }
+  return 0;
+}
+
+const grown = <T extends Uint8Array | Uint32Array | Int32Array | Float64Array>(old: T, len: number): T => {
+  const xs = new (old.constructor as new (len: number) => T)(len);
+  xs.set(old as any);
+  return xs;
+};
+const toNum = (v: any): number => (typeof v === 'number' ? v : v instanceof Date ? v.getTime() : typeof v === 'bigint' ? Number(v) : NaN);
+
+/** Running totals for things numbered from 0: how many rows each has, and a value per aggregate. */
+class Totals {
+  size = new Uint32Array(0);
+  /** Totals to read again, as number * aggregates + aggregate. */
+  readonly rescan: number[] = [];
+  private aggs: AggSpec[] = [];
+  private cap = 0;
+  /** Per total: sum or extreme, the sum's lost low-order bits, and how many values are in it. */
+  private acc = new Float64Array(0);
+  private low = new Float64Array(0);
+  private cnt = new Uint32Array(0);
+  private flag = new Uint8Array(0);
+  private custom: any[] = [];
+
+  /** Other aggregates; everything has to be cleared afterwards. */
+  setAggs(aggs: AggSpec[]): void { this.aggs = aggs; this.fit(this.cap); }
+
+  fit(cap: number): void {
+    const n = cap * this.aggs.length;
+    this.cap = cap;
+    if (this.size.length < cap) this.size = grown(this.size, cap);
+    if (this.acc.length >= n) return;
+    this.acc = grown(this.acc, n);
+    this.low = grown(this.low, n);
+    this.cnt = grown(this.cnt, n);
+    this.flag = grown(this.flag, n);
+  }
+
+  clear(id: number): void {
+    this.size[id] = 0;
+    for (let a = 0; a < this.aggs.length; a++) {
+      this.clearAgg(id, a);
+      this.flag[id * this.aggs.length + a] = 0;
+    }
+  }
+
+  clearAgg(id: number, a: number): void {
+    const at = id * this.aggs.length + a;
+    const { kind } = this.aggs[a];
+    this.acc[at] = kind === 'min' ? Infinity : kind === 'max' ? -Infinity : 0;
+    this.low[at] = 0;
+    this.cnt[at] = 0;
+    if (typeof kind === 'function') this.custom[at] = undefined;
+  }
+
+  /** Hands over the totals to read again, sources before what is made of them. */
+  takeRescans(read: (id: number, a: number) => void): void {
+    const { rescan, flag } = this;
+    if (rescan.length === 0) return;
+    rescan.sort((x, y) => y - x);
+    const w = this.aggs.length;
+    for (const at of rescan) {
+      flag[at] = 0;
+      read(Math.floor(at / w), at % w);
+    }
+    rescan.length = 0;
+  }
+
+  private again(at: number): void {
+    if (this.flag[at] !== 0) return;
+    this.flag[at] = 1;
+    this.rescan.push(at);
+  }
+
+  /** Neumaier summation: adding and later subtracting a value leaves no drift behind. */
+  private addTo(at: number, v: number): void {
+    const s = this.acc[at];
+    const t = s + v;
+    this.low[at] += Math.abs(s) >= Math.abs(v) ? s - t + v : v - t + s;
+    this.acc[at] = t;
+  }
+
+  private include(at: number, kind: AggSpec['kind'], v: number): void {
+    this.cnt[at]++;
+    if (kind === 'sum' || kind === 'avg') {
+      if (Number.isFinite(v)) this.addTo(at, v);
+      else this.again(at);
+    } else if (kind === 'min') { if (v < this.acc[at]) this.acc[at] = v; }
+    else if (kind === 'max') { if (v > this.acc[at]) this.acc[at] = v; }
+  }
+
+  private exclude(at: number, kind: AggSpec['kind'], v: number): void {
+    this.cnt[at]--;
+    if (kind === 'sum' || kind === 'avg') {
+      // an infinity cannot be subtracted back out
+      if (Number.isFinite(v)) this.addTo(at, -v);
+      else this.again(at);
+    } else if ((kind === 'min' || kind === 'max') && v === this.acc[at]) this.again(at);
+  }
+
+  change(id: number, a: number, old: number, v: number): void {
+    const at = id * this.aggs.length + a;
+    const { kind } = this.aggs[a];
+    if (v === v) this.include(at, kind, v);
+    if (old === old) this.exclude(at, kind, old);
+    if (typeof kind === 'function') this.again(at);
+  }
+
+  join(id: number, row: number, filed: Float64Array[]): void {
+    const { aggs } = this;
+    this.size[id]++;
+    for (let a = 0; a < aggs.length; a++) {
+      const at = id * aggs.length + a;
+      const v = filed[a][row];
+      if (typeof aggs[a].kind === 'function') this.again(at);
+      else if (v === v) this.include(at, aggs[a].kind, v);
+    }
+  }
+
+  leave(id: number, row: number, filed: Float64Array[]): void {
+    const { aggs } = this;
+    this.size[id]--;
+    for (let a = 0; a < aggs.length; a++) {
+      const at = id * aggs.length + a;
+      const v = filed[a][row];
+      if (typeof aggs[a].kind === 'function') this.again(at);
+      else if (v === v) this.exclude(at, aggs[a].kind, v);
+    }
+  }
+
+  /** Adds a value during a full count; NaN is no value. */
+  collect(id: number, a: number, v: number): void {
+    if (v !== v) return;
+    const at = id * this.aggs.length + a;
+    const { kind } = this.aggs[a];
+    this.cnt[at]++;
+    if (kind === 'sum' || kind === 'avg') {
+      if (Number.isFinite(v)) this.addTo(at, v);
+      else this.low[at] += v;
+    } else if (kind === 'min') { if (v < this.acc[at]) this.acc[at] = v; }
+    else if (kind === 'max') { if (v > this.acc[at]) this.acc[at] = v; }
+  }
+
+  /** Adds another total, of this store or one with the same aggregates. */
+  absorb(id: number, a: number, other: Totals, from: number): void {
+    const at = id * this.aggs.length + a;
+    const src = from * this.aggs.length + a;
+    if (other.cnt[src] === 0) return;
+    const { kind } = this.aggs[a];
+    const v = other.acc[src];
+    this.cnt[at] += other.cnt[src];
+    if (kind === 'sum' || kind === 'avg') {
+      this.addTo(at, v);
+      this.low[at] += other.low[src];
+    } else if (kind === 'min') { if (v < this.acc[at]) this.acc[at] = v; }
+    else if (kind === 'max') { if (v > this.acc[at]) this.acc[at] = v; }
+  }
+
+  setCustom(id: number, a: number, value: any): void { this.custom[id * this.aggs.length + a] = value; }
+
+  value(id: number, a: number): any {
+    const { kind } = this.aggs[a];
+    const at = id * this.aggs.length + a;
+    if (typeof kind === 'function') return this.custom[at];
+    if (kind === 'count') return this.size[id];
+    if (this.cnt[at] === 0) return null;
+    const v = this.acc[at] + this.low[at];
+    return kind === 'avg' ? v / this.cnt[at] : v;
+  }
+
+  count(id: number, a: number): number { return this.cnt[id * this.aggs.length + a]; }
+}
+
+export class Engine {
+  /** Lines on display: rows in open groups, plus group rows. */
+  displayed = 0;
+  /** Goes up whenever a row's data or a group's totals changed. */
+  rowVersion = new Uint32Array(0);
+  nodeVersion = new Uint32Array(0);
+  /** Goes up whenever pivot columns may have come or gone. */
+  columnsVersion = 0;
+  /** Groups that lost their last row, for whoever keeps something about them to look at and empty. */
+  readonly gone: number[] = [];
+  /** Asked about every new group: whether it is open, or undefined to go by its level. */
+  onGroup: ((node: number) => boolean | undefined) | null = null;
+
+  private sorts: SortSpec[] = [];
+  /** What the index is sorted by. Rows nobody sees stay in source order. */
+  private rowSorts: SortSpec[] = [];
+  private groups: GroupSpec[] = [];
+  private aggs: AggSpec[] = [];
+  private pivots: GroupSpec[] = [];
+  /** Pivot mode: groups are the lowest lines there are, and without groups the grand total is the only one. */
+  private rowsHidden = false;
+  private pass: ((row: number) => boolean) | null = null;
+  /** Which of the lowest groups show, going by their totals. What it hides still counts in the totals above. */
+  private passTotals: ((node: number) => boolean) | null = null;
+  /** Without groups in pivot mode, whether to show the grand total, which there is even without rows. */
+  showRoot = false;
+  private openLevels = 0;
+  private stale = false;
+  private staleTree = true;
+  private staleCells = false;
+  /** Only the order of the groups is out of date. */
+  private staleOrder = false;
+  /** Groups are to be numbered as their first rows come in source order, not as they came to be. */
+  private recount = false;
+
+  // per row: whether it exists, is in the index, and what it was filed under
+  private cap = 0;
+  private top = 0;
+  private freeRows: number[] = [];
+  private nRows = 0;
+  private live = new Uint8Array(0);
+  private inIndex = new Uint8Array(0);
+  private key = new Float64Array(0);
+  private ord = new Float64Array(0);
+  /** The bucket a row is in: its leaf group, or while pivoting its cell. */
+  private rowLeaf = new Uint32Array(0);
+  /** Whether a row counts as one of its group's, which it does even when the filter hides it. */
+  private member = new Uint8Array(0);
+  private filed: any[][] = [];
+  private filedAgg: Float64Array[] = [];
+  private dirtyFlag = new Uint8Array(0);
+  private dirty: number[] = [];
+  private nMoving = 0;
+
+  private blocks: Block[] = [];
+  private pool: Block[] = [];
+
+  // group tree; node 0 is the root
+  private nNodes = 0;
+  private nodeCap = 0;
+  private parent = new Uint32Array(0);
+  private level = new Uint8Array(0);
+  private open = new Uint8Array(0);
+  private nodes = new Totals();
+  /** Lines below the node's own when open, and lines it shows in all. */
+  /** Rows of a group that are left after `passTotals`. */
+  private kept = new Uint32Array(0);
+  private inner = new Uint32Array(0);
+  private lines = new Uint32Array(0);
+  private groupKey: string[] = [];
+  private groupValue: any[] = [];
+  private filedNode: any[][] = [];
+  private kids: number[][] = [];
+  private kidOf: Map<string, number>[] = [];
+  /** A group whose rows have all gone stays in the tree, dead, until its key comes back. */
+  private alive = new Uint8Array(0);
+  /** Which of its siblings came first; 0 is not known yet. */
+  private born = new Float64Array(0);
+  private births = 0;
+  private nameless = 0;
+  /** How many live groups, or on the lowest level rows, a group has. */
+  private held = new Uint32Array(0);
+  private emptied: number[] = [];
+  /** Whether a row left since the last flush, shown or not. */
+  private left = false;
+  private touchedFlag = new Uint8Array(0);
+  private touched: number[] = [];
+  private movedFlag = new Uint8Array(0);
+  /** Groups whose totals changed by edits made in place, which wait with their rows to be sorted. */
+  private late = new Set<number>();
+  private resortFlag = new Uint8Array(0);
+  private resort: number[] = [];
+
+  // pivot cells: the group, the cell with one key less, the same cell a group up, and the pivot column
+  private nCells = 0;
+  private cellCap = 0;
+  private cells = new Totals();
+  private cellGroup = new Uint32Array(0);
+  private cellIn = new Int32Array(0);
+  private cellUp = new Int32Array(0);
+  private cellColumn = new Uint32Array(0);
+  private groupCells: (Map<string, number> | undefined)[] = [];
+  private cellCells: Map<string, number>[] = [];
+  private cellKey: string[] = [];
+  private cellValues: any[] = [];
+
+  private win = new Int32Array(64);
+  private nWin = 0;
+  private want = 0;
+  private skip = 0;
+
+  // ── rows ─────────────────────────────────────────────────────────────────────────────────────
+
+  get rowCount(): number { return this.nRows; }
+
+  /** A new row at a position in source order; its number may be a removed row's. */
+  addRow(order: number): number {
+    const row = this.freeRows.pop() ?? this.top++;
+    if (row >= this.cap) {
+      const cap = (this.cap = Math.max(1024, this.cap * 2));
+      this.live = grown(this.live, cap);
+      this.inIndex = grown(this.inIndex, cap);
+      this.key = grown(this.key, cap);
+      this.ord = grown(this.ord, cap);
+      this.rowLeaf = grown(this.rowLeaf, cap);
+      this.member = grown(this.member, cap);
+      this.dirtyFlag = grown(this.dirtyFlag, cap);
+      this.rowVersion = grown(this.rowVersion, cap);
+      this.filedAgg = this.filedAgg.map((xs) => grown(xs, cap));
+    }
+    this.live[row] = 1;
+    this.ord[row] = order;
+    this.nRows++;
+    this.touchRow(row);
+    return row;
+  }
+
+  removeRow(row: number): void {
+    if (this.inIndex[row] === 1 && !this.stale) {
+      this.unfile(row);
+      if (!this.stale) this.leave(this.rowLeaf[row], row);
+    }
+    if (this.member[row] === 1 && !this.stale) this.lose(this.groupOf(this.rowLeaf[row]));
+    this.left = true;
+    this.member[row] = 0;
+    this.inIndex[row] = 0;
+    this.live[row] = 0;
+    for (const xs of this.filed) xs[row] = undefined;
+    this.nRows--;
+    this.rowVersion[row]++;
+    this.freeRows.push(row);
+  }
+
+  /**
+   * The row's data changed. With `stay` it keeps its place, group and filter result, and only
+   * totals follow; the next plain `touchRow` or rebuild puts it where it belongs.
+   */
+  touchRow(row: number, stay = false): void {
+    this.rowVersion[row]++;
+    const flag = this.dirtyFlag[row];
+    if (flag === 0) this.dirty.push(row);
+    if (!stay && flag !== MOVE) this.nMoving++;
+    this.dirtyFlag[row] = stay && flag !== MOVE ? STAY : MOVE;
+  }
+
+  /** Lets groups go where totals changed by edits in place put them. */
+  placeGroups(): void {
+    for (const node of this.late) if (node < this.nNodes) this.touch(node);
+    this.late.clear();
+  }
+
+  orderOf(row: number): number { return this.ord[row]; }
+
+  /** Moves a row in source order. */
+  setOrder(row: number, order: number): void {
+    if (this.ord[row] === order) return;
+    this.ord[row] = order;
+    this.stale = true;
+  }
+
+  // ── configuration ────────────────────────────────────────────────────────────────────────────
+
+  setSorts(sorts: SortSpec[]): void {
+    this.sorts = sorts;
+    if (this.rowsHidden) this.staleOrder = true;
+    else this.stale = true;
+  }
+
+  /** Call again when the filter would answer differently for unchanged rows. */
+  setFilter(pass: ((row: number) => boolean) | null, passTotals: ((node: number) => boolean) | null = null): void {
+    this.pass = pass;
+    this.passTotals = passTotals;
+    this.stale = true;
+  }
+
+  /** Groups above `openLevels` start expanded. Existing groups survive unless `reset`. */
+  setGroups(groups: GroupSpec[], aggs: AggSpec[], openLevels: number, reset: boolean): void {
+    this.groups = groups;
+    this.openLevels = openLevels;
+    this.aggs = aggs;
+    if (reset) this.staleTree = true;
+    this.stale = true;
+  }
+
+  /** Pivot columns by these keys. With `rowsHidden`, rows only show up in totals. Groups stay as they are. */
+  setPivots(pivots: GroupSpec[], rowsHidden: boolean): void {
+    this.pivots = pivots;
+    this.rowsHidden = rowsHidden;
+    this.staleCells = this.stale = true;
+  }
+
+  /** Reads every value again. With `recount` groups without a sort go by where their first row is. */
+  invalidate(recount = false): void {
+    this.stale = true;
+    if (recount) this.recount = true;
+  }
+
+  // ── bringing it up to date ───────────────────────────────────────────────────────────────────
+
+  get pending(): boolean { return this.stale || this.staleOrder || this.left || this.dirty.length > 0 || this.touched.length > 0; }
+
+  flush(): void {
+    const editsOnly = !this.stale && !this.staleOrder && !this.left && this.nMoving === 0 && this.dirty.length > 0;
+    this.left = false;
+    if (!this.stale && this.nMoving * 4 > this.nRows) this.stale = true;
+    if (!this.stale && this.staleOrder) this.reorder();
+    if (!this.stale) this.refile();
+    // refiling gives up when a comparator contradicts itself
+    if (this.stale) this.rebuild();
+    this.bury();
+    this.settleGroups(editsOnly);
+    this.countLines();
+  }
+
+  /** Without groups to show, pivot mode shows the grand total. */
+  private get rootOnly(): boolean { return this.rowsHidden && this.groups.length === 0; }
+  private countLines(): void { this.displayed = this.rootOnly ? Number(this.showRoot) : this.inner[0]; }
+
+  private reorder(): void {
+    this.staleOrder = false;
+    this.late.clear();
+    this.filedNode = this.sorts.map(() => []);
+    for (let node = 1; node < this.nNodes; node++) this.fileNode(node);
+    for (let node = 0; node < this.nNodes; node++) if (this.kids[node].length > 1) this.kids[node].sort((a, b) => this.before(a, b));
+  }
+
+  private refile(): void {
+    const { dirtyFlag, live, inIndex, rowLeaf, member, key, filed, filedAgg, rowSorts: sorts, aggs } = this;
+    for (const row of this.inTurn(this.dirty)) {
+      const stay = dirtyFlag[row] === STAY;
+      dirtyFlag[row] = 0;
+      if (live[row] === 0) continue;
+      const was = inIndex[row] === 1;
+      if (stay) {
+        if (was) this.retotal(rowLeaf[row], row);
+        continue;
+      }
+      const pass = this.pass === null || this.pass(row);
+      const old = rowLeaf[row];
+      const leaf = this.bucketFor(row);
+      if (member[row] === 0 || this.groupOf(old) !== this.groupOf(leaf)) {
+        this.held[this.groupOf(leaf)]++;
+        if (member[row] === 1) this.lose(this.groupOf(old));
+        member[row] = 1;
+      }
+      if (!pass) {
+        if (was) {
+          this.unfile(row);
+          if (this.stale) return;
+          this.leave(old, row);
+          inIndex[row] = 0;
+        }
+        rowLeaf[row] = leaf;
+        continue;
+      }
+      const stays = was && leaf === old;
+      let moved = !stays;
+      for (let j = 0; j < sorts.length && !moved; j++) moved = filed[j][row] !== sorts[j].value(row);
+      if (moved) {
+        if (was) this.unfile(row);
+        if (this.stale) return;
+        if (was && !stays) this.leave(old, row);
+        for (let j = 0; j < sorts.length; j++) filed[j][row] = sorts[j].value(row);
+        key[row] = this.primary(row);
+        rowLeaf[row] = leaf;
+        this.insert(leaf, key[row], row);
+        inIndex[row] = 1;
+      }
+      if (stays) this.retotal(leaf, row);
+      else {
+        for (let a = 0; a < aggs.length; a++) filedAgg[a][row] = toNum(aggs[a].value(row));
+        this.join(leaf, row);
+      }
+    }
+    this.dirty.length = 0;
+    this.nMoving = 0;
+  }
+
+  /** Changed rows with the new ones last, which is how groups come to be in one go. */
+  private inTurn(rows: number[]): number[] {
+    const { member } = this;
+    if (this.groups.length === 0 || !rows.some((row) => member[row] === 0)) return rows;
+    return [...rows.filter((row) => member[row] === 1), ...rows.filter((row) => member[row] === 0)];
+  }
+
+  /** Hands a row's new values to the totals of the group it stays in. */
+  private retotal(leaf: number, row: number): void {
+    const { aggs, filedAgg } = this;
+    for (let a = 0; a < aggs.length; a++) {
+      const v = toNum(aggs[a].value(row));
+      const o = filedAgg[a][row];
+      if (typeof aggs[a].kind !== 'function' && (v === o || (v !== v && o !== o))) continue;
+      filedAgg[a][row] = v;
+      this.change(leaf, a, o, v);
+    }
+  }
+
+  /** Everything from scratch: first load, a new sort, filter or grouping, or most rows changed. */
+  private rebuild(): void {
+    const { live, inIndex, key, rowLeaf, ord, aggs, dirtyFlag, dirty } = this;
+    const sorts = (this.rowSorts = this.rowsHidden ? [] : this.sorts);
+    this.nodes.setAggs(aggs);
+    this.cells.setAggs(aggs);
+    if (this.staleTree) this.resetTree();
+    if (this.staleTree || this.staleCells) this.resetCells();
+    const recount = this.recount || this.staleTree;
+    const news = recount || this.groups.length === 0 ? [] : this.inTurn(dirty).slice();
+    if (recount) this.born.fill(0);
+    this.nameless = 0;
+    this.staleTree = this.staleCells = this.staleOrder = this.recount = false;
+    this.late.clear();
+    this.stale = false;
+    for (const row of dirty) dirtyFlag[row] = 0;
+    dirty.length = 0;
+    this.nMoving = 0;
+    this.filed.length = 0;
+    for (const s of sorts) {
+      const xs = new Array(this.top);
+      for (let row = 0; row < this.top; row++) xs[row] = live[row] === 1 ? s.value(row) : undefined;
+      this.filed.push(xs);
+    }
+    this.filedAgg = aggs.map((a) => {
+      const xs = new Float64Array(this.cap);
+      for (let row = 0; row < this.top; row++) if (live[row] === 1) xs[row] = toNum(a.value(row));
+      return xs;
+    });
+    // groups are numbered as they are first seen, so walk the rows in source order
+    let inOrder = true;
+    const all = new Int32Array(this.nRows);
+    for (let row = 0, m = 0; row < this.top; row++) {
+      if (live[row] === 0) continue;
+      if (m > 0 && ord[row] < ord[all[m - 1]]) inOrder = false;
+      all[m++] = row;
+    }
+    if (!inOrder) all.sort((a, b) => ord[a] - ord[b]);
+    this.clearTotals();
+    const rows = new Int32Array(this.nRows);
+    let m = 0;
+    this.naming = false;
+    for (const row of all) {
+      const leaf = this.bucketFor(row);
+      if (recount) this.name(this.groupOf(leaf));
+      const pass = this.pass === null || this.pass(row);
+      inIndex[row] = pass ? 1 : 0;
+      rowLeaf[row] = leaf;
+      if (!pass) continue;
+      key[row] = this.primary(row);
+      rows[m++] = row;
+    }
+    this.naming = true;
+    if (this.nameless > 0 && !recount) for (const xs of [news, all]) for (const row of xs) if (live[row] === 1) this.name(this.groupOf(rowLeaf[row]));
+    this.recountMembers(all);
+    let sorted = rows.subarray(0, m);
+    if (sorts.length === 0) sorted = this.byBucket(sorted);
+    else sorted.sort((a, b) => rowLeaf[a] - rowLeaf[b] || (key[a] < key[b] ? -1 : key[a] > key[b] ? 1 : this.tie(a, b) || ord[a] - ord[b]));
+    this.pack(sorted);
+    this.totalUp(sorted);
+  }
+
+  /** Rows in source order, put together by bucket. */
+  private byBucket(rows: Int32Array) {
+    const { rowLeaf } = this;
+    const at = new Uint32Array((this.pivots.length > 0 ? this.nCells : this.nNodes) + 1);
+    for (const row of rows) at[rowLeaf[row] + 1]++;
+    for (let i = 1; i < at.length; i++) at[i] += at[i - 1];
+    const out = new Int32Array(rows.length);
+    for (const row of rows) out[at[rowLeaf[row]]++] = row;
+    return out;
+  }
+
+  /** The first sort value as a number, 0 when only a comparator can order it. */
+  private primary(row: number): number {
+    const s = this.rowSorts[0];
+    return s === undefined || s.compare !== null ? 0 : s.dir * keyOf(this.filed[0][row]);
+  }
+
+  /** Orders two rows whose primary keys are equal by the values they were filed with. */
+  private tie(a: number, b: number, sorts = this.rowSorts, filed = this.filed): number {
+    for (let j = 0; j < sorts.length; j++) {
+      const { compare, dir } = sorts[j];
+      const x = filed[j][a];
+      const y = filed[j][b];
+      const c = compare === null ? compareValues(x, y) : Number(compare(x, y, a, b)) || 0;
+      if (c !== 0) return c * dir;
+    }
+    return 0;
+  }
+
+  // ── blocked sorted list ──────────────────────────────────────────────────────────────────────
+
+  private block(): Block {
+    const b = this.pool.pop() ?? { rows: new Int32Array(B), keys: new Float64Array(B), n: 0 };
+    b.n = 0;
+    return b;
+  }
+
+  private pack(sorted: Int32Array): void {
+    this.pool.push(...this.blocks.splice(0));
+    for (let i = 0; i < sorted.length; i += FILL) {
+      const b = this.block();
+      b.n = Math.min(FILL, sorted.length - i);
+      for (let j = 0; j < b.n; j++) {
+        const row = sorted[i + j];
+        b.rows[j] = row;
+        b.keys[j] = this.key[row];
+      }
+      this.blocks.push(b);
+    }
+    if (this.pool.length > this.blocks.length + 16) this.pool.length = this.blocks.length + 16;
+  }
+
+  /** Whether the entry sorts before (leaf, k, row), or is that row. */
+  private atOrBefore(b: Block, j: number, leaf: number, k: number, row: number): boolean {
+    const r = b.rows[j];
+    const g = this.rowLeaf[r];
+    if (g !== leaf) return g < leaf;
+    const mk = b.keys[j];
+    if (mk !== k) return mk < k;
+    if (r === row) return true;
+    const t = this.tie(r, row);
+    return t !== 0 ? t < 0 : this.ord[r] < this.ord[row];
+  }
+
+  /** The last block that starts at or before the place, or 0. */
+  private findBlock(leaf: number, k: number, row: number): number {
+    let lo = 0;
+    let hi = this.blocks.length;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >>> 1;
+      if (this.atOrBefore(this.blocks[mid], 0, leaf, k, row)) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  /** How many entries of the block are at or before the place. */
+  private rank(b: Block, leaf: number, k: number, row: number): number {
+    let lo = 0;
+    let hi = b.n;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.atOrBefore(b, mid, leaf, k, row)) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  private insert(leaf: number, k: number, row: number): void {
+    const { blocks } = this;
+    if (blocks.length === 0) blocks.push(this.block());
+    let o = this.findBlock(leaf, k, row);
+    if (blocks[o].n === B) {
+      this.split(o);
+      o = this.findBlock(leaf, k, row);
+    }
+    const b = blocks[o];
+    const at = this.rank(b, leaf, k, row);
+    b.rows.copyWithin(at + 1, at, b.n);
+    b.keys.copyWithin(at + 1, at, b.n);
+    b.rows[at] = row;
+    b.keys[at] = k;
+    b.n++;
+  }
+
+  /** Takes a row out of the index. If it is not where its values say, asks for a rebuild instead. */
+  private unfile(row: number): void {
+    const leaf = this.rowLeaf[row];
+    const k = this.key[row];
+    const { blocks } = this;
+    const o = blocks.length > 0 ? this.findBlock(leaf, k, row) : -1;
+    const at = o < 0 ? -1 : this.rank(blocks[o], leaf, k, row) - 1;
+    if (at < 0 || blocks[o].rows[at] !== row) {
+      this.stale = true;
+      return;
+    }
+    const b = blocks[o];
+    b.rows.copyWithin(at, at + 1, b.n);
+    b.keys.copyWithin(at, at + 1, b.n);
+    b.n--;
+    if (b.n < MERGE_BELOW) this.shrink(o);
+  }
+
+  /** Drops an empty block, or folds a small one into its neighbour when they fit half a block. */
+  private shrink(o: number): void {
+    const { blocks } = this;
+    if (blocks[o].n === 0) {
+      this.pool.push(...blocks.splice(o, 1));
+      return;
+    }
+    const left = o + 1 < blocks.length ? o : o - 1;
+    if (left < 0) return;
+    const a = blocks[left];
+    const c = blocks[left + 1];
+    if (a.n + c.n > FILL) return;
+    a.rows.set(c.rows.subarray(0, c.n), a.n);
+    a.keys.set(c.keys.subarray(0, c.n), a.n);
+    a.n += c.n;
+    this.pool.push(...blocks.splice(left + 1, 1));
+  }
+
+  private split(o: number): void {
+    const b = this.blocks[o];
+    const c = this.block();
+    const half = B >>> 1;
+    c.rows.set(b.rows.subarray(half));
+    c.keys.set(b.keys.subarray(half));
+    c.n = B - half;
+    b.n = half;
+    this.blocks.splice(o + 1, 0, c);
+  }
+
+  /** Where a leaf group's rows start: calls back with each run of them. */
+  private eachRun(leaf: number, skip: number, take: number, run: (rows: Int32Array, from: number, to: number) => void): void {
+    const { blocks, rowLeaf } = this;
+    if (take <= 0) return;
+    let lo = 0;
+    let hi = blocks.length;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >>> 1;
+      if (rowLeaf[blocks[mid].rows[0]] < leaf) lo = mid;
+      else hi = mid;
+    }
+    let o = lo;
+    let at = 0;
+    for (let end = blocks[o].n; at < end; ) {
+      const mid = (at + end) >>> 1;
+      if (rowLeaf[blocks[o].rows[mid]] < leaf) at = mid + 1;
+      else end = mid;
+    }
+    at += skip;
+    while (at >= blocks[o].n) at -= blocks[o++].n;
+    for (; take > 0; o++, at = 0) {
+      const to = Math.min(blocks[o].n, at + take);
+      take -= to - at;
+      run(blocks[o].rows, at, to);
+    }
+  }
+
+  // ── group tree ───────────────────────────────────────────────────────────────────────────────
+
+  private resetTree(): void {
+    this.nNodes = 0;
+    this.nodeCap = 0;
+    this.kids = [];
+    this.kidOf = [];
+    this.groupKey = [];
+    this.groupValue = [];
+    this.gone.length = this.emptied.length = 0;
+    this.births = 0;
+    this.touched = [];
+    this.nodes.rescan.length = 0;
+    this.resort = [];
+    this.addNode(0, '', undefined, 0, 1);
+  }
+
+  private addNode(parent: number, key: string, value: any, level: number, open: number): number {
+    const id = this.nNodes++;
+    if (id === this.nodeCap) this.growNodes();
+    this.parent[id] = parent;
+    this.level[id] = level;
+    this.open[id] = open;
+    this.alive[id] = 1;
+    this.held[id] = 0;
+    this.inner[id] = this.lines[id] = 0;
+    this.touchedFlag[id] = this.movedFlag[id] = this.resortFlag[id] = 0;
+    this.nodeVersion[id]++;
+    this.groupKey[id] = key;
+    this.groupValue[id] = value;
+    this.nodes.clear(id);
+    this.kids.push([]);
+    this.kidOf.push(new Map());
+    return id;
+  }
+
+  private growNodes(): void {
+    const cap = (this.nodeCap = Math.max(64, this.nodeCap * 2));
+    const grow = <T extends Uint8Array | Uint32Array>(old: T): T => (old.length >= cap ? old : grown(old, cap));
+    this.nodes.fit(cap);
+    this.parent = grow(this.parent);
+    this.level = grow(this.level);
+    this.open = grow(this.open);
+    this.alive = grow(this.alive);
+    this.held = grow(this.held);
+    if (this.born.length < cap) this.born = grown(this.born, cap);
+    this.kept = grow(this.kept);
+    this.inner = grow(this.inner);
+    this.lines = grow(this.lines);
+    this.nodeVersion = grow(this.nodeVersion);
+    this.touchedFlag = grow(this.touchedFlag);
+    this.movedFlag = grow(this.movedFlag);
+    this.resortFlag = grow(this.resortFlag);
+  }
+
+  /** The leaf group for a row's current group values, made on first sight. */
+  private leafFor(row: number): number {
+    const { groups } = this;
+    let node = 0;
+    for (let l = 0; l < groups.length; l++) {
+      const value = groups[l].value(row);
+      const key = groups[l].key(value, row);
+      let kid = this.kidOf[node].get(key);
+      if (kid === undefined || this.alive[kid] === 0) {
+        if (kid === undefined) {
+          kid = this.addNode(node, key, value, l, 0);
+          this.kidOf[node].set(key, kid);
+          this.kids[node].push(kid);
+        } else {
+          // the same key after a time without: a new group in an old place
+          this.alive[kid] = 1;
+          this.groupValue[kid] = value;
+          this.nodeVersion[kid]++;
+        }
+        this.open[kid] = this.onGroup?.(kid) ?? l < this.openLevels ? 1 : 0;
+        this.held[node]++;
+        this.born[kid] = this.naming ? ++this.births : 0;
+        if (!this.naming) this.nameless++;
+        this.fileNode(kid);
+        this.markMoved(kid);
+      }
+      node = kid;
+    }
+    return node;
+  }
+  /** Off while walking all rows, where the order of the walk may not be the order groups came in. */
+  private naming = true;
+
+  private name(group: number): void {
+    for (let node = group; node !== 0 && this.born[node] === 0; node = this.parent[node]) this.born[node] = ++this.births;
+  }
+
+  private lose(group: number): void {
+    if (group !== 0 && --this.held[group] === 0) this.emptied.push(group);
+  }
+
+  /** Ends groups that have no rows left, and with them those they were the last of. */
+  private bury(): void {
+    for (const group of this.emptied)
+      for (let node = group; node !== 0 && this.held[node] === 0 && this.alive[node] === 1; node = this.parent[node]) {
+        this.alive[node] = 0;
+        this.gone.push(node);
+        this.held[this.parent[node]]--;
+      }
+    this.emptied.length = 0;
+  }
+
+  private recountMembers(rows: Int32Array): void {
+    const { held, alive, parent, level, rowLeaf, member } = this;
+    held.fill(0);
+    this.emptied.length = 0;
+    for (const row of rows) {
+      member[row] = 1;
+      held[this.groupOf(rowLeaf[row])]++;
+    }
+    for (let l = this.groups.length - 1; l >= 0; l--)
+      for (let node = 1; node < this.nNodes; node++) {
+        if (level[node] !== l || alive[node] === 0) continue;
+        if (held[node] > 0) held[parent[node]]++;
+        else {
+          alive[node] = 0;
+          this.gone.push(node);
+        }
+      }
+  }
+
+  /** The order of groups nothing sorts: as they came, those of rows without a value last. */
+  private byBirth(a: number, b: number): number {
+    return Number(this.groupKey[a] === '') - Number(this.groupKey[b] === '') || this.born[a] - this.born[b];
+  }
+
+  /** Whether the node's children are data rows rather than groups. */
+  private holdsRows(node: number): boolean {
+    const depth = this.groups.length;
+    return depth === 0 || (node !== 0 && this.level[node] === depth - 1);
+  }
+
+  private touch(node: number): void {
+    if (this.touchedFlag[node] !== 0) return;
+    this.touchedFlag[node] = 1;
+    this.touched.push(node);
+  }
+
+  private markMoved(node: number): void {
+    this.movedFlag[node] = 1;
+    const p = this.parent[node];
+    if (this.resortFlag[p] !== 0) return;
+    this.resortFlag[p] = 1;
+    this.resort.push(p);
+  }
+
+  /** One total's value changed on a row that stays in its bucket; NaN is no value. */
+  private change(bucket: number, a: number, old: number, v: number): void {
+    const { nodes, cells, cellIn, cellUp } = this;
+    let group = bucket;
+    if (this.pivots.length > 0) {
+      group = this.cellGroup[bucket];
+      for (let c = bucket; c >= 0; c = cellIn[c]) for (let d = c; d >= 0; d = cellUp[d]) cells.change(d, a, old, v);
+    }
+    for (let node = group; node !== 0; node = this.parent[node]) {
+      this.touch(node);
+      nodes.change(node, a, old, v);
+    }
+    if (!this.rowsHidden) return;
+    this.touch(0);
+    nodes.change(0, a, old, v);
+  }
+
+  private join(bucket: number, row: number): void {
+    const { nodes, cells, cellIn, cellUp, filedAgg } = this;
+    let group = bucket;
+    if (this.pivots.length > 0) {
+      group = this.cellGroup[bucket];
+      for (let c = bucket; c >= 0; c = cellIn[c])
+        for (let d = c; d >= 0; d = cellUp[d]) {
+          cells.join(d, row, filedAgg);
+          if (cells.size[d] === 1 && this.cellGroup[d] === 0) this.columnsVersion++;
+        }
+    }
+    for (let node = group; node !== 0; node = this.parent[node]) {
+      this.touch(node);
+      nodes.join(node, row, filedAgg);
+    }
+    this.touch(0);
+    if (this.rowsHidden) nodes.join(0, row, filedAgg);
+    else nodes.size[0]++;
+  }
+
+  private leave(bucket: number, row: number): void {
+    const { nodes, cells, cellIn, cellUp, filedAgg } = this;
+    let group = bucket;
+    if (this.pivots.length > 0) {
+      group = this.cellGroup[bucket];
+      for (let c = bucket; c >= 0; c = cellIn[c])
+        for (let d = c; d >= 0; d = cellUp[d]) {
+          cells.leave(d, row, filedAgg);
+          if (cells.size[d] === 0 && this.cellGroup[d] === 0) this.columnsVersion++;
+        }
+    }
+    for (let node = group; node !== 0; node = this.parent[node]) {
+      this.touch(node);
+      nodes.leave(node, row, filedAgg);
+    }
+    this.touch(0);
+    if (this.rowsHidden) nodes.leave(0, row, filedAgg);
+    else nodes.size[0]--;
+  }
+
+  /** A group's total: a number, null without values, or whatever a custom function returned. */
+  aggValue(node: number, a: number): any { return this.nodes.value(node, a); }
+  /** How many values are in the total. */
+  aggCount(node: number, a: number): number { return this.nodes.count(node, a); }
+
+  // ── pivot cells ──────────────────────────────────────────────────────────────────────────────
+  // A cell is where a group meets a path of pivot keys. The root's own cells double as the list of
+  // pivot columns: a column's number is its root cell's, and it exists while that cell has rows.
+
+  private resetCells(): void {
+    this.nCells = 0;
+    this.groupCells = [];
+    this.cellCells = [];
+    this.cellKey = [];
+    this.cellValues = [];
+    this.cells.rescan.length = 0;
+    this.columnsVersion++;
+  }
+
+  private addCell(group: number, inside: number, key: string, value: any): number {
+    // the same cell one group up comes first, so that a cell's number is always higher than its sources' targets
+    let up = -1;
+    if (group !== 0) {
+      const p = this.parent[group];
+      const above = inside < 0 ? -1 : this.cellUp[inside];
+      up = this.cellsIn(p, above).get(key) ?? this.addCell(p, above, key, value);
+    }
+    const id = this.nCells++;
+    if (id === this.cellCap) this.growCells();
+    this.cellGroup[id] = group;
+    this.cellIn[id] = inside;
+    this.cellUp[id] = up;
+    this.cellColumn[id] = up < 0 ? id : this.cellColumn[up];
+    this.cells.clear(id);
+    this.cellCells.push(new Map());
+    if (up < 0) {
+      this.cellKey[id] = key;
+      this.cellValues[id] = value;
+    }
+    this.cellsIn(group, inside).set(key, id);
+    return id;
+  }
+
+  private growCells(): void {
+    const cap = (this.cellCap = Math.max(64, this.cellCap * 2));
+    this.cellGroup = grown(this.cellGroup, cap);
+    this.cellColumn = grown(this.cellColumn, cap);
+    this.cellIn = grown(this.cellIn, cap);
+    this.cellUp = grown(this.cellUp, cap);
+    this.cells.fit(cap);
+  }
+
+  /** Cells by their last key: a group's first level, or the next level inside a cell. */
+  private cellsIn(group: number, inside: number): Map<string, number> {
+    return inside < 0 ? (this.groupCells[group] ??= new Map()) : this.cellCells[inside];
+  }
+
+  /** Where a row is filed: its leaf group, or while pivoting its cell in that group. */
+  private bucketFor(row: number): number {
+    const { pivots } = this;
+    const group = this.groups.length > 0 ? this.leafFor(row) : 0;
+    if (pivots.length === 0) return group;
+    let cell = -1;
+    for (const p of pivots) {
+      const value = p.value(row);
+      const key = p.key(value, row);
+      cell = this.cellsIn(group, cell).get(key) ?? this.addCell(group, cell, key, value);
+    }
+    return cell;
+  }
+
+  private groupOf(bucket: number): number { return this.pivots.length > 0 ? this.cellGroup[bucket] : bucket; }
+
+  /** A group's cell in a pivot column, or -1 when it never had one. */
+  private cellOf(node: number, column: number): number {
+    if (node === 0) return column;
+    const inside = this.cellIn[column];
+    const at = inside < 0 ? -1 : this.cellOf(node, inside);
+    if (inside >= 0 && at < 0) return -1;
+    return (at < 0 ? this.groupCells[node] : this.cellCells[at])?.get(this.cellKey[column]) ?? -1;
+  }
+
+  /** The pivot columns with rows inside another one, or on the first level for -1, as first seen. */
+  columnsIn(column: number): number[] {
+    return this.pivots.length === 0 ? [] : [...this.cellsIn(0, column).values()].filter((c) => this.cells.size[c] > 0);
+  }
+  keyOfColumn(column: number): string { return this.cellKey[column]; }
+  valueOfColumn(column: number): any { return this.cellValues[column]; }
+  /**
+   * A group's total in a pivot column. Where they share no rows there is none, unless a custom function
+   * says otherwise: those run when asked for, over the child groups' values, empty ones included.
+   */
+  cellValue(node: number, column: number, a: number): any {
+    const { kind } = this.aggs[a];
+    if (typeof kind === 'function' && !this.holdsRows(node)) {
+      const kids = this.kids[node].filter((kid) => this.nodes.size[kid] > 0).sort((x, y) => this.byBirth(x, y));
+      return kind(kids.map((kid) => this.cellValue(kid, column, a)), node, kids.map((kid) => -1 - kid), column);
+    }
+    const c = this.cellOf(node, column);
+    if (c < 0 || this.cells.size[c] === 0) return typeof kind === 'function' ? kind([], node, [], column) : null;
+    let v = this.cells.value(c, a);
+    if (v === undefined && typeof kind === 'function') {
+      const rows: number[] = [];
+      this.collectCell(c, rows);
+      rows.sort((x, y) => this.ord[x] - this.ord[y]);
+      v = kind(rows.map(this.aggs[a].value), node, rows, column);
+      this.cells.setCustom(c, a, v);
+    }
+    return v;
+  }
+  /** Runs a custom function over a group's values in several pivot columns. */
+  totalOver(node: number, columns: number[], as: number[], total: any): any {
+    return (this.aggs[as[0]].kind as AggFunc)(columns.flatMap((column) => as.map((a) => this.cellValue(node, column, a))), node, [], total);
+  }
+  /** The total of several values under the same keys, all of the same built-in kind. */
+  cellAcross(node: number, column: number, as: number[]): any {
+    const { kind } = this.aggs[as[0]];
+    let v: any = null;
+    let n = 0;
+    for (const a of as) {
+      const x = this.cellValue(node, column, a);
+      if (x === null) continue;
+      const count = kind === 'avg' ? this.cellCount(node, column, a) : 1;
+      if (v === null) v = kind === 'avg' ? x * count : x;
+      else if (kind === 'min' || kind === 'max') { if (compareValues(x, v) * (kind === 'min' ? 1 : -1) < 0) v = x; }
+      else v += x * count;
+      n += count;
+    }
+    return kind === 'avg' && v !== null ? v / n : v;
+  }
+  cellCount(node: number, column: number, a: number): number {
+    const c = this.cellOf(node, column);
+    return c < 0 ? 0 : this.cells.count(c, a);
+  }
+
+  // ── group order and totals ───────────────────────────────────────────────────────────────────
+
+  /** Files what a group sorts by among its siblings. True if it changed. */
+  private fileNode(node: number): boolean {
+    let changed = false;
+    this.sorts.forEach((s, j) => {
+      const v = s.agg >= 0 ? (this.nodes.size[node] === 0 ? null : s.total ? s.total(node) : (s.column ?? -1) >= 0 ? this.cellValue(node, s.column!, s.agg) : this.aggValue(node, s.agg)) : s.levels.includes(this.level[node]) ? this.groupValue[node] : null;
+      const xs = (this.filedNode[j] ??= []);
+      if (xs[node] !== v) changed = true;
+      xs[node] = v;
+    });
+    return changed;
+  }
+
+  private before(a: number, b: number): number {
+    const { sorts, filedNode } = this;
+    for (let j = 0; j < sorts.length; j++) {
+      const { compare, dir } = sorts[j];
+      const x = filedNode[j][a];
+      const y = filedNode[j][b];
+      const c = compare === null ? compareValues(x, y) : x == null && y == null ? 0 : Number(compare(x, y, -1 - a, -1 - b)) || 0;
+      if (c !== 0) return c * dir;
+    }
+    return this.byBirth(a, b);
+  }
+
+  private keep(node: number): void {
+    let n = 0;
+    if (!this.holdsRows(node)) for (const kid of this.kids[node]) n += this.kept[kid];
+    else if (node !== 0 && this.nodes.size[node] > 0 && this.passTotals!(node)) n = this.nodes.size[node];
+    this.kept[node] = n;
+  }
+
+  /** Recomputes the lines a node shows and hands the difference to its parent. */
+  private recountLines(node: number): void {
+    const v = this.sizeOf(node) === 0 ? 0 : 1 + (this.open[node] !== 0 ? this.inner[node] : 0);
+    this.inner[this.parent[node]] += v - this.lines[node];
+    this.lines[node] = v;
+  }
+
+  /** Brings rescanned totals, line counts and sibling order up to date. */
+  private settleGroups(stay: boolean): void {
+    const { touched, resort, level } = this;
+    const depth = this.groups.length;
+    this.cells.takeRescans((c, a) => this.rescanCell(c, a));
+    this.nodes.takeRescans((node, a) => this.rescanNode(node, a));
+    // children before parents, so a parent sees its final `inner`
+    for (let l = depth - 1; l >= 0; l--)
+      for (const node of touched) {
+        if (node === 0 || level[node] !== l) continue;
+        this.nodeVersion[node]++;
+        if (l === depth - 1) this.inner[node] = this.rowsHidden ? 0 : this.nodes.size[node];
+        if (this.passTotals !== null) this.keep(node);
+        this.recountLines(node);
+        if (stay) this.late.add(node);
+        else if (this.fileNode(node)) this.markMoved(node);
+      }
+    if (this.passTotals !== null) this.keep(0);
+    if (depth === 0) this.inner[0] = this.nodes.size[0];
+    if (this.touchedFlag[0] !== 0) this.nodeVersion[0]++;
+    for (const node of touched) this.touchedFlag[node] = 0;
+    touched.length = 0;
+    for (const node of resort) {
+      this.resortKids(node);
+      this.resortFlag[node] = 0;
+    }
+    resort.length = 0;
+  }
+
+  /** Takes the moved children out, sorts just those, and merges them back from the end. */
+  private resortKids(node: number): void {
+    const { movedFlag } = this;
+    const kids = this.kids[node];
+    const moved: number[] = [];
+    let keep = 0;
+    for (const kid of kids) {
+      if (movedFlag[kid] !== 0) moved.push(kid);
+      else kids[keep++] = kid;
+    }
+    moved.sort((a, b) => this.before(a, b));
+    let at = kids.length;
+    let m = moved.length;
+    while (m > 0) {
+      if (keep > 0 && this.before(kids[keep - 1], moved[m - 1]) > 0) kids[--at] = kids[--keep];
+      else kids[--at] = moved[--m];
+    }
+    for (const kid of moved) movedFlag[kid] = 0;
+  }
+
+  /** Reads one of a group's totals again from its rows, cells or child groups. */
+  private rescanNode(node: number, a: number): void {
+    const { nodes, cells } = this;
+    nodes.clearAgg(node, a);
+    if (nodes.size[node] === 0) return;
+    if (typeof this.aggs[a].kind === 'function') nodes.setCustom(node, a, this.runCustom(node, a));
+    else if (!this.holdsRows(node)) for (const kid of this.kids[node]) nodes.absorb(node, a, nodes, kid);
+    else if (this.pivots.length > 0) for (const c of this.cellsIn(node, -1).values()) nodes.absorb(node, a, cells, c);
+    else this.collectRun(nodes, node, a);
+  }
+
+  private rescanCell(cell: number, a: number): void {
+    const { cells } = this;
+    const group = this.cellGroup[cell];
+    cells.clearAgg(cell, a);
+    if (cells.size[cell] === 0) return;
+    if (typeof this.aggs[a].kind === 'function') return;
+    if (!this.holdsRows(group)) {
+      for (const kid of this.kids[group]) {
+        const c = this.cellOf(kid, this.cellColumn[cell]);
+        if (c >= 0) cells.absorb(cell, a, cells, c);
+      }
+    } else if (this.cellCells[cell].size > 0) for (const c of this.cellCells[cell].values()) cells.absorb(cell, a, cells, c);
+    else this.collectRun(cells, cell, a);
+  }
+
+  private collectRun(store: Totals, bucket: number, a: number): void {
+    const xs = this.filedAgg[a];
+    this.eachRun(bucket, 0, store.size[bucket], (rows, from, to) => { for (let i = from; i < to; i++) store.collect(bucket, a, xs[rows[i]]); });
+  }
+
+  /** Runs a custom function over a group's rows or child groups. */
+  private runCustom(group: number, a: number): any {
+    const f = this.aggs[a].kind as AggFunc;
+    if (this.holdsRows(group)) {
+      const rows: number[] = [];
+      this.collectRows(group, rows);
+      rows.sort((x, y) => this.ord[x] - this.ord[y]);
+      return f(rows.map(this.aggs[a].value), group, rows, -1);
+    }
+    const values: any[] = [];
+    const lines: number[] = [];
+    for (const kid of this.kids[group].slice().sort((x, y) => this.byBirth(x, y))) {
+      if (this.nodes.size[kid] === 0) continue;
+      values.push(this.nodes.value(kid, a));
+      lines.push(-1 - kid);
+    }
+    return f(values, group, lines, -1);
+  }
+
+  private clearTotals(): void {
+    for (let node = 0; node < this.nNodes; node++) {
+      this.nodes.clear(node);
+      this.inner[node] = this.lines[node] = 0;
+    }
+    for (let c = 0; c < this.nCells; c++) this.cells.clear(c);
+    this.nodes.rescan.length = this.cells.rescan.length = 0;
+  }
+
+  /** Totals the buckets from their rows, then rolls everything up and sorts the groups. */
+  private totalUp(rows: Int32Array): void {
+    const { nodes, cells, inner, parent, aggs, filedAgg, rowLeaf, cellIn, cellUp, cellGroup, rowsHidden } = this;
+    const w = aggs.length;
+    const store = this.pivots.length > 0 ? cells : nodes;
+    this.filedNode = this.sorts.map(() => []);
+    for (const row of rows) store.size[rowLeaf[row]]++;
+    if (this.groups.length > 0 || rowsHidden)
+      for (let a = 0; a < w; a++) {
+        if (typeof aggs[a].kind === 'function' || aggs[a].kind === 'count') continue;
+        const xs = filedAgg[a];
+        for (let i = 0; i < rows.length; i++) store.collect(rowLeaf[rows[i]], a, xs[rows[i]]);
+      }
+    for (let c = this.nCells - 1; c >= 0; c--) {
+      if (cells.size[c] === 0) continue;
+      const g = cellGroup[c];
+      // only a leaf group's cells add up to the group; higher ones repeat what is below them
+      const owns = this.holdsRows(g);
+      if (cellUp[c] >= 0) cells.size[cellUp[c]] += cells.size[c];
+      if (owns && cellIn[c] >= 0) cells.size[cellIn[c]] += cells.size[c];
+      else if (owns) nodes.size[g] += cells.size[c];
+      for (let a = 0; a < w; a++) {
+        if (typeof aggs[a].kind === 'function') continue;
+        if (cellUp[c] >= 0) cells.absorb(cellUp[c], a, cells, c);
+        if (owns && cellIn[c] >= 0) cells.absorb(cellIn[c], a, cells, c);
+        else if (owns) nodes.absorb(g, a, cells, c);
+      }
+    }
+    for (let node = this.nNodes - 1; node > 0; node--) {
+      const p = parent[node];
+      if (this.holdsRows(node)) inner[node] = rowsHidden ? 0 : nodes.size[node];
+      nodes.size[p] += nodes.size[node];
+      this.nodeVersion[node]++;
+      for (let a = 0; a < w; a++) {
+        if (typeof aggs[a].kind === 'function') nodes.setCustom(node, a, nodes.size[node] === 0 ? undefined : this.runCustom(node, a));
+        else if (p !== 0 || rowsHidden) nodes.absorb(p, a, nodes, node);
+      }
+      if (this.passTotals !== null) this.keep(node);
+      this.recountLines(node);
+      this.fileNode(node);
+    }
+    if (rowsHidden && nodes.size[0] > 0)
+      for (let a = 0; a < w; a++) if (typeof aggs[a].kind === 'function') nodes.setCustom(0, a, this.runCustom(0, a));
+    if (this.passTotals !== null) this.keep(0);
+    this.nodeVersion[0]++;
+    if (this.groups.length === 0) inner[0] = nodes.size[0];
+    for (let node = 0; node < this.nNodes; node++) {
+      if (this.kids[node].length > 1) this.kids[node].sort((a, b) => this.before(a, b));
+      this.touchedFlag[node] = this.movedFlag[node] = this.resortFlag[node] = 0;
+    }
+    this.touched.length = nodes.rescan.length = cells.rescan.length = this.resort.length = 0;
+    this.columnsVersion++;
+  }
+
+  // ── reading it ───────────────────────────────────────────────────────────────────────────────
+  // Lines are numbered as `row`, or `-1 - node` for a group row. Call `flush` first.
+
+  get nodeCount(): number { return this.nNodes; }
+  isAlive(node: number): boolean { return this.alive[node] === 1; }
+  /** A group's groups, whatever the filter hides, before sorting. */
+  groupsIn(node: number): number[] { return this.holdsRows(node) ? [] : this.kids[node].filter((kid) => this.alive[kid] === 1).sort((a, b) => this.byBirth(a, b)); }
+  isLowest(node: number): boolean { return this.holdsRows(node); }
+  /** How many rows a group shows, or would if it were open. */
+  sizeOf(node: number): number { return this.passTotals === null ? this.nodes.size[node] : this.kept[node]; }
+  levelOf(node: number): number { return this.level[node]; }
+  parentOf(node: number): number { return this.parent[node]; }
+  keyOfNode(node: number): string { return this.groupKey[node]; }
+  valueOfNode(node: number): any { return this.groupValue[node]; }
+  /** Whether a group's children show. In pivot mode those of the lowest groups never do. */
+  isOpen(node: number, ifShown = false): boolean { return this.open[node] !== 0 && (ifShown || !(this.rowsHidden && this.holdsRows(node))); }
+  /** The group a row is shown in, 0 when ungrouped, -1 when the filter hides the row. */
+  leafOf(row: number): number { return this.inIndex[row] === 1 ? this.groupOf(this.rowLeaf[row]) : -1; }
+
+  /** The group a row belongs to, whether or not the filter shows the row. */
+  homeOf(row: number): number { return this.groupOf(this.rowLeaf[row]); }
+
+  setOpen(node: number, open: boolean): void {
+    this.open[node] = open ? 1 : 0;
+    this.nodeVersion[node]++;
+    for (let at = node; at !== 0; at = this.parent[at]) this.recountLines(at);
+    this.countLines();
+  }
+
+  setAllOpen(open: (level: number) => boolean, lowest = true): void {
+    // children first: each hands its difference to a parent that has not been counted yet
+    for (let node = this.nNodes - 1; node > 0; node--) {
+      if (!lowest && this.holdsRows(node)) continue;
+      this.open[node] = open(this.level[node]) ? 1 : 0;
+      this.nodeVersion[node]++;
+      this.recountLines(node);
+    }
+    this.countLines();
+  }
+
+  /** A group's rows, or every shown row for the root, in source order. */
+  rowsOf(node: number): number[] {
+    const out: number[] = [];
+    this.collectRows(node, out);
+    return out.sort((a, b) => this.ord[a] - this.ord[b]);
+  }
+
+  private collectRows(node: number, out: number[]): void {
+    if (!this.holdsRows(node)) {
+      for (const kid of this.kids[node]) this.collectRows(kid, out);
+      return;
+    }
+    if (this.pivots.length > 0) for (const c of this.cellsIn(node, -1).values()) this.collectCell(c, out);
+    else this.eachRun(node, 0, this.nodes.size[node], (rows, from, to) => { for (let i = from; i < to; i++) out.push(rows[i]); });
+  }
+
+  private collectCell(cell: number, out: number[]): void {
+    if (this.cellCells[cell].size > 0) for (const c of this.cellCells[cell].values()) this.collectCell(c, out);
+    else this.eachRun(cell, 0, this.cells.size[cell], (rows, from, to) => { for (let i = from; i < to; i++) out.push(rows[i]); });
+  }
+
+  /** Child lines of a group in display order, whether or not it is open. */
+  childrenOf(node: number): number[] {
+    if (!this.holdsRows(node)) return this.kids[node].filter((kid) => this.sizeOf(kid) > 0).map((kid) => -1 - kid);
+    const out: number[] = [];
+    this.collectRows(node, out);
+    if (!this.rowsHidden) return out;
+    // the index does not have these in order
+    const filed = this.sorts.map((s) => { const xs: any[] = []; for (const row of out) xs[row] = s.value(row); return xs; });
+    out.sort((a, b) => this.tie(a, b, this.sorts, filed) || this.ord[a] - this.ord[b]);
+    return out;
+  }
+
+  /** The lines from `first` on, at most `count`; valid until the next call. */
+  window(first: number, count: number): Int32Array {
+    if (this.rootOnly) return Int32Array.from(first === 0 && count > 0 && this.displayed > 0 ? [-1] : []);
+    if (count > this.win.length) this.win = new Int32Array(count * 2);
+    this.nWin = 0;
+    this.want = count;
+    this.skip = first;
+    this.walk(0);
+    return this.win.subarray(0, this.nWin);
+  }
+
+  /** Appends the lines below `node` to the window, after passing over `skip` of them. */
+  private walk(node: number): void {
+    if (this.holdsRows(node)) {
+      const size = this.nodes.size[node];
+      if (this.skip >= size) {
+        this.skip -= size;
+        return;
+      }
+      const skip = this.skip;
+      this.skip = 0;
+      this.eachRun(node, skip, Math.min(size - skip, this.want - this.nWin), (rows, from, to) => {
+        for (let i = from; i < to; i++) this.win[this.nWin++] = rows[i];
+      });
+      return;
+    }
+    for (const kid of this.kids[node]) {
+      if (this.nWin >= this.want) return;
+      if (this.lines[kid] <= this.skip) {
+        this.skip -= this.lines[kid];
+        continue;
+      }
+      if (this.skip === 0) this.win[this.nWin++] = -1 - kid;
+      else this.skip--;
+      if (this.isOpen(kid)) this.walk(kid);
+    }
+  }
+
+  /** Which line shows a row (or `-1 - node`), or -1 when none does. */
+  positionOf(id: number): number {
+    if (id === -1) return this.rootOnly && this.displayed > 0 ? 0 : -1;
+    if (id >= 0 && this.rowsHidden) return -1;
+    let node: number;
+    let at = 0;
+    if (id >= 0) {
+      if (this.inIndex[id] !== 1) return -1;
+      node = this.rowLeaf[id];
+      const k = this.key[id];
+      const o = this.findBlock(node, k, id);
+      const { blocks, rowLeaf } = this;
+      at = this.rank(blocks[o], node, k, id) - 1;
+      if (blocks[o].rows[at] !== id) at = blocks[o].rows.indexOf(id);
+      for (let i = o - 1; i >= 0; i--) {
+        const b = blocks[i];
+        if (rowLeaf[b.rows[0]] === node) at += b.n;
+        else {
+          let from = b.n;
+          while (from > 0 && rowLeaf[b.rows[from - 1]] === node) from--;
+          at += b.n - from;
+          break;
+        }
+      }
+      // rows of an earlier group in the same block
+      if (node !== 0) {
+        let from = 0;
+        while (rowLeaf[blocks[o].rows[from]] < node) from++;
+        at -= from;
+      }
+      if (node === 0) return at;
+      if (this.open[node] === 0) return -1;
+      at++;
+    } else {
+      node = -1 - id;
+      if (this.sizeOf(node) === 0) return -1;
+    }
+    for (;;) {
+      const p = this.parent[node];
+      for (const kid of this.kids[p]) {
+        if (kid === node) break;
+        at += this.lines[kid];
+      }
+      if (p === 0) return at;
+      if (this.open[p] === 0) return -1;
+      at++;
+      node = p;
+    }
+  }
+}

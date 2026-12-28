@@ -1,0 +1,342 @@
+import type { Grid } from './grid';
+import type { RowNode } from './node';
+import { ColumnGroup } from './groups';
+import type { ColDef, ColGroupDef, ColumnState, IAggFunc, IAggFuncResult, SortDirection } from './types';
+import { filterKind } from './filters';
+import { warnOnce } from './warn';
+
+export const AUTO_COLUMN = 'ag-Grid-AutoColumn';
+export const SELECTION_COLUMN = 'ag-Grid-SelectionColumn';
+export type DataType = 'number' | 'text' | 'boolean' | 'date' | 'dateString' | 'object' | null;
+
+const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass headerTooltip context valueGetter valueFormatter
+  valueSetter keyCreator equals refData cellRenderer cellRendererParams cellClass cellClassRules cellStyle hide initialHide width
+  initialWidth minWidth maxWidth flex initialFlex suppressSizeToFit sortable sort initialSort sortIndex initialSortIndex sortingOrder
+  comparator filter filterParams filterValueGetter rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
+  pivot initialPivot pivotIndex initialPivotIndex pivotComparator pivotSort initialPivotSort pivotKeys pivotValueColumn columnGroupShow
+  onCellClicked onCellDoubleClicked onCellValueChanged checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
+  headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes`.split(/\s+/));
+/** Options that ask for less than gridstart already does, or that only steer features it lacks. */
+const COL_QUIET = new Set(`resizable suppressMovable lockPosition lockVisible lockPinned enableRowGroup enableValue enablePivot
+  suppressHeaderMenuButton suppressHeaderFilterButton suppressHeaderContextMenu suppressAutoSize suppressColumnsToolPanel
+  suppressFiltersToolPanel suppressNavigable suppressPaste suppressFillHandle suppressKeyboardEvent allowedAggFuncs
+  chartDataType menuTabs useValueFormatterForExport useValueParserForImport unSortIcon`.split(/\s+/));
+
+export class AggResult implements IAggFuncResult {
+  constructor(readonly value: number | null, readonly count?: number) {}
+  toNumber(): number | null { return this.value; }
+  toString(): string { return this.value == null ? '' : String(this.value); }
+}
+/** Whether two cell values look the same; a fresh wrapper around the same average does. */
+export const sameValue = (a: any, b: any): boolean =>
+  a === b || (a instanceof AggResult && b instanceof AggResult && a.value === b.value) || (a !== a && b !== b);
+
+const own = <T>(value: T | undefined, initial: T | undefined): T | undefined => (value !== undefined ? value : initial);
+export const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+
+export class Column<T = any> {
+  readonly isColumn = true;
+  dataType: DataType = null;
+  colDef: ColDef<T> = {};
+  hide = false;
+  width = 200;
+  flex: number | null = null;
+  sort: SortDirection = null;
+  sortIndex: number | null = null;
+  rowGroup = false;
+  rowGroupIndex: number | null = null;
+  aggFunc: string | IAggFunc<T> | null = null;
+  /** The last one it had, which it gets back when it is made a value column again. */
+  lastAggFunc: string | IAggFunc<T> | null = null;
+  pivot = false;
+  pivotIndex: number | null = null;
+  /** The order of this column's pivot groups; undefined is ascending, null as they come. */
+  pivotSort: SortDirection | undefined;
+  /** The group its header is under. */
+  group: ColumnGroup<T> | null = null;
+
+  // a pivot result column: its keys, the column it totals, and the engine's number for the keys
+  pivotKeys: string[] | null = null;
+  valueColumn: Column<T> | null = null;
+  at = -1;
+  /** Whether it totals a group of pivot keys, or the whole row, instead of one full set of keys. */
+  total: '' | 'group' | 'row' = '';
+  /** The numbers of the columns a total is over. */
+  parts: number[] = [];
+  /** The value columns it is over: a group's total takes in all of them. */
+  over: Column<T>[] = [];
+  aggInTitle = true;
+
+  /** Pixels from the left edge, set by layout. */
+  left = 0;
+  private path: string[] | null = null;
+
+  constructor(readonly grid: Grid<T>, readonly colId: string, public userDef: ColDef<T> | null, merged: ColDef<T>) {
+    this.define(merged);
+    const d = merged;
+    this.hide = own(d.hide, d.initialHide) ?? false;
+    this.width = own(d.width, d.initialWidth) ?? 200;
+    this.flex = own(d.flex, d.initialFlex) ?? null;
+    this.sort = own(d.sort, d.initialSort) ?? null;
+    this.sortIndex = own(d.sortIndex, d.initialSortIndex) ?? null;
+    this.rowGroupIndex = own(d.rowGroupIndex, d.initialRowGroupIndex) ?? null;
+    this.rowGroup = own(d.rowGroup, d.initialRowGroup) ?? this.rowGroupIndex !== null;
+    this.aggFunc = own(d.aggFunc, d.initialAggFunc) ?? null;
+    this.pivotIndex = own(d.pivotIndex, d.initialPivotIndex) ?? null;
+    this.pivot = own(d.pivot, d.initialPivot) ?? this.pivotIndex !== null;
+    this.pivotSort = own(d.pivotSort, d.initialPivotSort);
+    this.clampWidth();
+  }
+
+  /** A new definition for an existing column: attributes it leaves out keep their state. */
+  redefine(userDef: ColDef<T> | null, merged: ColDef<T>): void {
+    this.userDef = userDef;
+    this.define(merged);
+    const d = merged;
+    if (d.hide !== undefined) this.hide = d.hide === true;
+    if (d.flex !== undefined) this.flex = d.flex;
+    if (d.width !== undefined && !this.flex) this.width = d.width;
+    if (d.sort !== undefined) this.sort = d.sort;
+    if (d.sortIndex !== undefined) this.sortIndex = d.sortIndex;
+    if (d.rowGroupIndex !== undefined) this.rowGroupIndex = d.rowGroupIndex;
+    if (d.rowGroup !== undefined) this.rowGroup = d.rowGroup === true;
+    else if (d.rowGroupIndex !== undefined) this.rowGroup = d.rowGroupIndex !== null;
+    if (d.aggFunc !== undefined) this.aggFunc = d.aggFunc;
+    if (d.pivotIndex !== undefined) this.pivotIndex = d.pivotIndex;
+    if (d.pivot !== undefined) this.pivot = d.pivot === true;
+    else if (d.pivotIndex !== undefined) this.pivot = d.pivotIndex !== null;
+    if (d.pivotSort !== undefined) this.pivotSort = d.pivotSort;
+    this.clampWidth();
+  }
+
+  private define(d: ColDef<T>): void {
+    this.colDef = d;
+    for (const k of Object.keys(d)) if (!COL_KEYS.has(k) && !COL_QUIET.has(k) && (d as any)[k]) warnOnce(`column option "${k}" is not supported yet`);
+    for (const k of ['valueGetter', 'valueFormatter', 'valueSetter'] as const)
+      if (typeof d[k] === 'string') throw new Error(`gridstart: "${k}" on column "${this.colId}" must be a function; expressions are not supported`);
+    this.path = d.field !== undefined && d.field.includes('.') && !this.grid.options.suppressFieldDotNotation ? d.field.split('.') : null;
+  }
+
+  clampWidth(): void { this.width = this.clamp(this.width); }
+  clamp(w: number): number { return Math.max(this.colDef.minWidth ?? 36, Math.min(w, this.colDef.maxWidth ?? Infinity)); }
+
+  // ── values ───────────────────────────────────────────────────────────────────────────────────
+
+  params(node: RowNode<T> | null) {
+    const { api, options } = this.grid;
+    return { api, context: options.context, node, data: node?.data as any, column: this, colDef: this.colDef };
+  }
+
+  /** The value a row holds in this column, whatever is on display. */
+  dataValue(node: RowNode<T>): any {
+    const { colDef, path } = this;
+    if (this.valueColumn !== null) return this.valueColumn.dataValue(node);
+    if (node.data == null) return undefined;
+    if (colDef.valueGetter)
+      return colDef.valueGetter({ ...this.params(node), getValue: (id) => this.grid.column(id)?.dataValue(node) ?? null });
+    if (colDef.field === undefined) return undefined;
+    if (path === null) return (node.data as any)[colDef.field];
+    let v: any = node.data;
+    for (const k of path) {
+      if (v == null) return undefined;
+      v = v[k];
+    }
+    return v;
+  }
+
+  /** The value a line shows: a row's own, or a group's total. */
+  value(node: RowNode<T>): any {
+    if (!node.group) return this.dataValue(node);
+    if (this.colId === AUTO_COLUMN) return node.line === -1 ? undefined : node.groupValue;
+    if (this.pivotKeys !== null) return this.grid.pivotValue(node, this);
+    return this.aggFunc !== null ? node.aggData?.[this.colId] : undefined;
+  }
+
+  filterValue(node: RowNode<T>): any {
+    const get = this.colDef.filterValueGetter;
+    return get ? get({ ...this.params(node), getValue: (id) => this.grid.column(id)?.dataValue(node) ?? null }) : this.dataValue(node);
+  }
+
+  /** The formatter from the definition. One set for all columns by default gives way to the data type's own. */
+  get formatter(): ColDef<T>['valueFormatter'] {
+    const { valueFormatter } = this.colDef;
+    if (this.pivotKeys !== null) return valueFormatter;
+    const typed = this.dataType !== null && this.dataType !== 'text';
+    return typed && valueFormatter === this.grid.options.defaultColDef?.valueFormatter && this.userDef?.valueFormatter === undefined ? undefined : valueFormatter;
+  }
+
+  /** Whether values of this column are shown through a formatter, its own or its type's. */
+  get formats(): boolean {
+    return this.formatter !== undefined || this.colDef.refData !== undefined || (this.dataType !== null && this.dataType !== 'text');
+  }
+
+  format(value: any, node: RowNode<T> | null): string {
+    const { colDef, formatter } = this;
+    if (formatter) return formatter({ ...this.params(node), value }) ?? '';
+    if (colDef.refData) return colDef.refData[value] ?? '';
+    if (value == null) return '';
+    if (value instanceof Date && this.dataType === 'date')
+      return Number.isNaN(value.getTime()) ? '' : `${pad(value.getFullYear(), 4)}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+    return Array.isArray(value) ? value.join(', ') : String(value);
+  }
+
+  /** Writes a cell's value back into its row's data. */
+  write(node: RowNode<T>, newValue: any): boolean {
+    const { colDef, path } = this;
+    if (this.valueColumn !== null) return this.valueColumn.write(node, newValue);
+    const oldValue = this.dataValue(node);
+    if (oldValue === newValue) return false;
+    if (colDef.valueSetter) return colDef.valueSetter({ ...this.params(node), oldValue, newValue }) === true;
+    if (colDef.field === undefined) return false;
+    let at: any = node.data;
+    const keys = path ?? [colDef.field];
+    for (const k of keys.slice(0, -1)) at = at[k] ??= {};
+    at[keys[keys.length - 1]] = newValue;
+    return true;
+  }
+
+  /** Learns the column's type from its first real value, as AG Grid does. */
+  infer(nodes: Iterable<RowNode<T>>): void {
+    const { cellDataType, field } = this.colDef;
+    if (typeof cellDataType === 'string') { this.dataType = cellDataType as DataType; return; }
+    if (cellDataType === false || field === undefined || this.colDef.valueGetter) return;
+    for (const node of nodes) {
+      const v = this.dataValue(node);
+      if (v == null) continue;
+      this.dataType = typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'boolean' : v instanceof Date ? 'date'
+        : typeof v === 'string' ? (/^\d{4}-\d{2}-\d{2}$/.test(v) ? 'dateString' : 'text') : 'object';
+      return;
+    }
+  }
+
+  // ── what AG Grid's Column offers ─────────────────────────────────────────────────────────────
+
+  getColId(): string { return this.colId; }
+  getId(): string { return this.colId; }
+  getUniqueId(): string { return this.colId; }
+  getColDef(): ColDef<T> { return this.colDef; }
+  getUserProvidedColDef(): ColDef<T> | null { return this.userDef; }
+  getActualWidth(): number { return this.width; }
+  getLeft(): number { return this.left; }
+  getFlex(): number | null { return this.flex; }
+  isVisible(): boolean { return !this.hide; }
+  isSortable(): boolean { return this.colDef.sortable !== false; }
+  getSort(): SortDirection { return this.sort; }
+  getSortIndex(): number | null { return this.sortIndex; }
+  getAggFunc(): string | IAggFunc<T> | null { return this.aggFunc; }
+  isRowGroupActive(): boolean { return this.rowGroup; }
+  isValueActive(): boolean { return this.aggFunc !== null; }
+  isFilterActive(): boolean { return this.colId in this.grid.filterModel; }
+  isFilterAllowed(): boolean { return this.pivotKeys === null && filterKind(this) !== null; }
+  isPivotActive(): boolean { return this.pivot; }
+  isPrimary(): boolean { return this.pivotKeys === null; }
+  /** Whether the group column has something to show in rows too. */
+  get ownValues(): boolean { return this.colDef.field !== undefined || this.colDef.valueGetter !== undefined; }
+  /** Whether the grid made it for itself: the group column or the one with the checkboxes. */
+  get service(): boolean { return this.colId === AUTO_COLUMN || this.colId === SELECTION_COLUMN; }
+  getOriginalParent(): ColumnGroup<T> | null { return this.group; }
+  isPinned(): boolean { return false; }
+
+  get name(): string { return this.colDef.headerName ?? (this.colDef.field === undefined ? '' : words(this.colDef.field)); }
+
+  /** The header's text: "sum(Price)" for a totalled column while grouping or pivoting. */
+  title(): string {
+    const f = this.pivotKeys !== null ? (this.aggInTitle ? this.valueColumn?.aggFunc ?? null : null) : this.colId === AUTO_COLUMN || !this.grid.aggregating ? null : this.aggFunc;
+    if (f === null || this.grid.options.suppressAggFuncInHeader) return this.name;
+    return `${typeof f === 'string' ? f : 'func'}(${this.name})`;
+  }
+
+  state(): ColumnState {
+    const { grid } = this;
+    const at = grid.groupColumns.indexOf(this);
+    const pivotAt = grid.pivotColumns.indexOf(this);
+    return {
+      colId: this.colId, width: this.width, hide: this.hide, sort: this.sort, sortIndex: this.sortIndex,
+      aggFunc: this.aggFunc, rowGroup: this.rowGroup, rowGroupIndex: at < 0 ? null : at,
+      pivot: this.pivot, pivotIndex: pivotAt < 0 ? null : pivotAt, pivotSort: this.pivotSort === undefined ? 'asc' : this.pivotSort, flex: this.flex,
+    };
+  }
+}
+
+/** "myLongField" and "my.long.field" both read as words. */
+function words(field: string): string {
+  return field.split('.').filter(Boolean).map((part) => {
+    const s = part.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+    return s.split(' ').filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+  }).join(' ');
+}
+
+export function mergeDef<T>(grid: Grid<T>, d: ColDef<T>): ColDef<T> {
+  const { defaultColDef = {}, columnTypes = {} } = grid.options;
+  const types = d.type ?? defaultColDef.type;
+  const merged: ColDef<T> = { ...defaultColDef };
+  for (const name of typeof types === 'string' ? types.split(',').map((s) => s.trim()) : types ?? []) {
+    const type = columnTypes[name] ?? (name === 'rightAligned' || name === 'numericColumn' ? RIGHT : undefined);
+    if (type) Object.assign(merged, type);
+    else warnOnce(`column type "${name}" is not defined`);
+  }
+  for (const [k, v] of Object.entries(d)) if (v !== undefined) (merged as any)[k] = v;
+  // how the group column sorts is a matter of the columns it stands for
+  const auto = grid.options.autoGroupColumnDef;
+  if (d.rowGroup && auto && !auto.comparator) {
+    if (auto.sort !== undefined) merged.sort = auto.sort;
+    if (auto.initialSort !== undefined) merged.initialSort = auto.initialSort;
+  }
+  return merged;
+}
+const RIGHT: ColDef = { cellClass: 'ag-right-aligned-cell', headerClass: 'ag-right-aligned-header' };
+
+const GROUP_KEYS = new Set(['headerName', 'groupId', 'children', 'headerClass', 'headerTooltip', 'openByDefault', 'columnGroupShow', 'pivotKeys']);
+
+/** Columns and groups for new definitions, keeping the state of those that were there before. */
+export function buildColumns<T>(grid: Grid<T>, defs: (ColDef<T> | ColGroupDef<T>)[], before: Column<T>[], groupsBefore: Map<string, ColumnGroup<T>>): { columns: Column<T>[]; groups: Map<string, ColumnGroup<T>> } {
+  const old = new Map(before.map((c) => [c.colId, c]));
+  const taken = new Set<string>();
+  const wanted = new Set<string>();
+  const want = (d: ColDef<T> | ColGroupDef<T>): void => {
+    if ('children' in d) d.children.forEach(want);
+    else if ((d.colId ?? d.field) !== undefined) wanted.add((d.colId ?? d.field)!);
+  };
+  defs.forEach(want);
+  // numbers go to columns and groups without a name, in the order they are met
+  const unique = (want: string | undefined) => {
+    for (let i = 0; ; i++) {
+      const id = want === undefined ? String(i) : i === 0 ? want : `${want}_${i}`;
+      if (taken.has(id) || (want === undefined && wanted.has(id))) continue;
+      taken.add(id);
+      return id;
+    }
+  };
+  const groups = new Map<string, ColumnGroup<T>>();
+  const cols: Column<T>[] = [];
+  const build = (d: ColDef<T> | ColGroupDef<T>, parent: ColumnGroup<T> | null): Column<T> | ColumnGroup<T> => {
+    if ('children' in d) {
+      const def: ColGroupDef<T> = { ...grid.options.defaultColGroupDef, ...d };
+      for (const [k, v] of Object.entries(def)) if (!GROUP_KEYS.has(k) && v) warnOnce(`column group option "${k}" is not supported yet`);
+      const id = unique(def.groupId);
+      const known = groupsBefore.get(id);
+      const g = known ?? new ColumnGroup<T>(id, def);
+      g.def = def;
+      g.parent = parent;
+      g.children = d.children.map((x) => build(x, g));
+      groups.set(id, g);
+      return g;
+    }
+    const c = column(d);
+    c.group = parent;
+    cols.push(c);
+    return c;
+  };
+  const column = (d: ColDef<T>): Column<T> => {
+    const id = unique(d.colId ?? d.field);
+    const known = old.get(id);
+    const merged = mergeDef(grid, d);
+    if (!known) return new Column(grid, id, d, merged);
+    known.redefine(d, merged);
+    return known;
+  };
+  for (const d of defs) build(d, null);
+  if (!grid.options.maintainColumnOrder) return { columns: cols, groups };
+  const kept = before.filter((c) => cols.includes(c));
+  return { columns: [...kept, ...cols.filter((c) => !kept.includes(c))], groups };
+}
