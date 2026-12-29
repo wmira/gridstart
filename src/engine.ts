@@ -1574,6 +1574,18 @@ export class Engine {
     return out;
   }
 
+  /** The group directly in another that has a line, or a hidden header right above it, with the place of its first line. `at` is where the outer one's groups start. */
+  groupWith(node: number, at: number, line: number): [node: number, at: number] | null {
+    if (this.rootOnly || this.holdsRows(node)) return null;
+    for (const kid of this.kids[node]) {
+      const n = this.lines[kid];
+      if (line < at + n) return [kid, at];
+      at += n;
+    }
+    return null;
+  }
+  linesOf(node: number): number { return this.lines[node]; }
+
   /** The lines from `first` on, at most `count`; valid until the next call. */
   window(first: number, count: number): Int32Array {
     if (this.rootOnly) return Int32Array.from(first === 0 && count > 0 && this.displayed > 0 ? [-1] : []);

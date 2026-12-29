@@ -29,6 +29,7 @@ export const CSS = `
 .gridstart.gridstart :is(.ag-grid-pinned-top-rows-container,.ag-grid-pinned-bottom-rows-container){display:block;position:sticky;z-index:1;min-width:100%}
 .gridstart.gridstart :is(.ag-grid-pinned-top-rows-container,.ag-grid-pinned-bottom-rows-container)[hidden]{display:none}
 .gridstart.gridstart .ag-grid-pinned-bottom-rows-container{bottom:0}
+.gridstart.gridstart :is(.ag-grid-sticky-top-rows-container,.ag-grid-sticky-bottom-rows-container){display:block;position:sticky;z-index:1;min-width:100%;height:0;overflow:visible}
 .gridstart.gridstart :is(.ag-grid-pinned-left-cells,.ag-grid-pinned-right-cells){display:block;position:sticky;z-index:1;flex:none;height:100%;min-width:0;background-color:inherit;--gs-left:0px}
 .gridstart.gridstart .ag-grid-pinned-left-cells{left:0}
 .gridstart.gridstart .ag-grid-pinned-right-cells{right:0;margin-left:auto}

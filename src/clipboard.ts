@@ -39,7 +39,7 @@ export class Clipboard<T = any> {
   mute = false;
 
   constructor(private grid: Grid<T>, private view: View<T>) {
-    for (const el of [view.pens.top, view.body, view.pens.bottom]) el.addEventListener('paste', (e) => {
+    for (const el of view.areas) el.addEventListener('paste', (e) => {
       const target = e.target as HTMLElement;
       if (this.mute || e.defaultPrevented || !target.matches('.ag-cell') || grid.options.suppressClipboardPaste || !e.clipboardData) return;
       // nor is it for a cell whose editor is in a popup next to it

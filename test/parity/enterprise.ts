@@ -10,6 +10,7 @@ import { edits } from './edits';
 import { ranges } from './ranges';
 import { play } from './selection';
 import { setFilters } from './setfilters';
+import { sticky } from './sticky';
 
 type Lib = { createGrid: (host: HTMLElement, options: any) => any };
 const LIBS: Lib[] = [ag as any, own as any];
@@ -252,6 +253,7 @@ const many = (from: number, pivot: boolean, layouts = false) => Promise.all(Arra
 Object.assign(globalThis, {
   entFilters: (from: number) => setFilters([ag, { createGrid: (host: any, o: any) => own.createGrid(host, o, { modules: [own.AllEnterpriseModule] }) }], from, (globalThis as any).ONLY ? 1 : 6, 30),
   LIBS,
+  entSticky: (from: number) => sticky(LIBS, from, (globalThis as any).ONLY ? 1 : 12, 40),
   // before any grid, and never written into the bundle
   license(key: string) { LicenseManager.setLicenseKey(key); ag.ModuleRegistry.registerModules([ag.AllCommunityModule, AllEnterpriseModule]); },
   entEdits: (from: number) => edits(LIBS as any, from, (globalThis as any).ONLY ? 1 : 6, (globalThis as any).ONLY ? 30 : 30, batches),

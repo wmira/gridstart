@@ -584,6 +584,12 @@ export interface GridOptions<T = any> extends Handlers<T> {
   /** Adds a row with the totals of all rows. */
   grandTotalRow?: 'top' | 'bottom' | 'pinnedTop' | 'pinnedBottom';
   alwaysShowGrandTotalRow?: boolean;
+  /** Headers of open groups do not stay in view while their rows scroll by. */
+  suppressGroupRowsSticky?: boolean;
+  /** Nor do total rows, or only one kind of them. */
+  suppressStickyTotalRow?: boolean | 'grand' | 'group';
+  /** How much of the height rows that stay may take at the top, and as much at the bottom; half unless given. */
+  stickyRowsMaxViewportRatio?: number;
   /** Open groups show their totals even when they have a total row. */
   groupSuppressBlankHeader?: boolean;
   alwaysAggregateAtRootLevel?: boolean;

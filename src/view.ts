@@ -58,6 +58,9 @@ export interface Row<T = any> {
   /** Whether it was last drawn as selected and selectable, -1 when that has to be looked at. */
   mark: number;
   pos: number;
+  /** How far down it is in what it is in, and what lets it cover others there. */
+  y: number;
+  z: string;
   /** Its number for screen readers. */
   aria: number;
   height: number;
@@ -130,6 +133,10 @@ export class View<T = any> {
   /** Where pinned rows go. */
   readonly pens = { top: div('ag-grid-pinned-top-rows-container', 'rowgroup'), bottom: div('ag-grid-pinned-bottom-rows-container', 'rowgroup') };
   private fixed: Record<'top' | 'bottom', Row<T>[]> = { top: [], bottom: [] };
+  /** Where rows go that stay in view while those of their group scroll by. They are without height, so rows in them only cover others. */
+  private sticky = { top: div('ag-grid-sticky-top-rows-container', 'rowgroup'), bottom: div('ag-grid-sticky-bottom-rows-container', 'rowgroup') };
+  /** How much of the view those rows take. */
+  private stuck = { top: 0, bottom: 0 };
   readonly focus: Focus<T>;
   readonly drag: Drag<T>;
   readonly ranges: Ranges<T>;
@@ -186,7 +193,7 @@ export class View<T = any> {
     if (grid.options.styleNonce) style.nonce = grid.options.styleNonce;
     style.textContent = CSS;
     overlay.setAttribute('role', 'status');
-    scroller.append(header, pens.top, body, pens.bottom);
+    scroller.append(header, this.sticky.top, pens.top, body, this.sticky.bottom, pens.bottom);
     root.append(style, this.focus.before, scroller, this.focus.after, this.status.el, overlay);
     host.append(root);
     const at = { left: 0 };
@@ -196,7 +203,7 @@ export class View<T = any> {
       grid.emit('bodyScroll', { left, top, direction: left !== at.left ? 'horizontal' : 'vertical' });
       at.left = left;
     }, { passive: true });
-    for (const el of [pens.top, body, pens.bottom]) {
+    for (const el of this.areas) {
       el.addEventListener('click', (e) => this.clicked(e, 'Clicked'));
       el.addEventListener('dblclick', (e) => this.clicked(e, 'DoubleClicked'));
     }
@@ -240,6 +247,8 @@ export class View<T = any> {
   }
   /** The width columns have to share. */
   get width(): number { return this.scroller.clientWidth; }
+  /** Everything that rows can be in. */
+  get areas(): HTMLElement[] { return [this.pens.top, this.sticky.top, this.body, this.sticky.bottom, this.pens.bottom]; }
   /** Rows of all three kinds. */
   *everyRow(): Generator<Row<T>> {
     for (const r of this.rows) if (r) yield r;
@@ -261,6 +270,11 @@ export class View<T = any> {
     this.header.style.height = `${this.headerHeight}px`;
     this.header.hidden = this.headerHeight === 0;
     this.pens.top.style.top = `${this.headerHeight}px`;
+    this.seat();
+  }
+  private seat(): void {
+    this.sticky.top.style.top = `${this.headerHeight + this.penHeight('top')}px`;
+    this.sticky.bottom.style.bottom = `${this.penHeight('bottom')}px`;
   }
 
   scrollToTop(): void { this.scroller.scrollTop = 0; }
@@ -330,16 +344,16 @@ export class View<T = any> {
   }
 
   private layout(resized: Column<T>[] | 'held'): void {
-    const { left, centre, right, scroller, body, header, pens, root } = this;
+    const { left, centre, right, scroller, header, root } = this;
     const place = (cols: Column<T>[]) => { let at = 0; for (const c of cols) { c.left = at; at += c.width; } return at; };
     this.laidOut = scroller.clientWidth;
-    body.style.setProperty('--gs-view', `${this.laidOut}px`);
+    root.style.setProperty('--gs-view', `${this.laidOut}px`);
     this.widths.left = place(left);
     this.widths.right = place(right);
     this.reflexed = resized === 'held' ? [] : flexColumns(centre, this.laidOut - this.widths.left - this.widths.right, Math.max(-1, ...resized.map((c) => centre.indexOf(c))) + 1);
     this.widths.centre = place(centre);
     const width = `${this.widths.left + this.widths.centre + this.widths.right}px`;
-    for (const el of [header, body, pens.top, pens.bottom]) el.style.width = width;
+    for (const el of [header, ...this.areas]) el.style.width = width;
     root.style.setProperty('--gs-left', `${this.widths.left}px`);
     this.padScroll();
     this.ranges.follow();
@@ -635,6 +649,8 @@ export class View<T = any> {
     if (held && focus.cell!.rowPinned === null) far.add(focus.cell!.rowIndex);
     if (this.editing.busy) for (const n of this.editing.kept().keys()) if (n.rowPinned === null && !n.destroyed) far.add(e.positionOf(n.line));
     const seen = lines.length;
+    const stick = this.stickAt(top, view, h);
+    for (const i of stick.keys()) far.add(i);
     for (const i of far) if (i >= 0 && i < e.displayed && (i < first || i >= first + seen)) {
       lines.push(e.window(i, 1)[0]);
       at.push(i);
@@ -662,8 +678,13 @@ export class View<T = any> {
         r.el.setAttribute('row-id', n.id);
         r.version = -1;
       }
-      if (r.pos === -1) body.append(r.el);
-      this.placeRow(r, at[i], h, above);
+      const place = stick.get(at[i]);
+      const into = place ? this.sticky[place.where] : body;
+      if (r.pos === -1) into.append(r.el);
+      else if (r.el.parentNode !== into) this.rehouse(r.el, into);
+      const z = place ? place.z : '';
+      if (r.z !== z) r.el.style.zIndex = r.z = z;
+      this.placeRow(r, at[i], h, above, '', place?.y);
       this.drawRow(r, n, version, fresh);
     });
     this.markHeader();
@@ -689,6 +710,98 @@ export class View<T = any> {
       // raised a moment later, so listeners added right after createGrid hear it
       setTimeout(() => grid.emit('firstDataRendered', { firstRow: first, lastRow: first + this.count - 1 }), 0);
     }
+  }
+
+  /** Moves a row to another part of the page, focus and all. */
+  private rehouse(el: HTMLElement, into: HTMLElement & { moveBefore?(el: Node, before: Node | null): void }): void {
+    if (into.moveBefore) { into.moveBefore(el, null); return; }
+    const { activeElement } = this.root.getRootNode() as Document | ShadowRoot;
+    this.focus.hush(() => {
+      into.append(el);
+      if (activeElement instanceof HTMLElement && el.contains(activeElement)) activeElement.focus({ preventScroll: true });
+    });
+  }
+
+  /**
+   * The lines that stay in view although they would have scrolled out of it, and where in it: at the top the groups that the
+   * rows there are in, and at the bottom the total rows of those that the rows there are in. The end of a group pushes its
+   * header out, and its start its total row.
+   */
+  private stickAt(top: number, view: number, h: number): Map<number, { where: 'top' | 'bottom'; y: number; z: string }> {
+    const out: ReturnType<View<T>['stickAt']> = new Map();
+    const { grid, stuck } = this;
+    const { options } = grid;
+    const e = grid.synced();
+    stuck.top = stuck.bottom = 0;
+    if (this.auto || options.groupHideOpenParents || view <= 0 || e.displayed === 0) return out;
+    const heads = !options.suppressGroupRowsSticky;
+    const { suppressStickyTotalRow: off } = options;
+    const feet = off !== true && off !== 'group';
+    const grand = e.footAt(0);
+    const most = view * Math.max(0, Math.min(options.stickyRowsMaxViewportRatio ?? 0.5, 1));
+    const slots = { top: 0, bottom: 0 };
+    // the outermost cover those inside them
+    const add = (where: 'top' | 'bottom', line: number, y: number) => {
+      slots[where] += h;
+      stuck[where] = where === 'top' ? y + h : view - y;
+      out.set(line, { where, y: where === 'top' ? y : y - view, z: String(100 - out.size) });
+    };
+    const inside = Number(grand === 1);
+
+    let last = -h;
+    if (grand === 1 && off !== true && off !== 'grand' && top > 0 && h <= most) { add('top', 0, 0); last = 0; }
+    for (let node = 0, at = inside; ; ) {
+      const px = top + slots.top;
+      const hit = e.groupWith(node, at, Math.floor(px / h));
+      if (hit === null || hit[1] * h >= px || e.linesOf(hit[0]) <= Number(e.hasHead(hit[0]))) break;
+      [node, at] = hit;
+      const end = (at + e.linesOf(node)) * h - top;
+      let full = false;
+      const push = (line: number): void => {
+        const y = Math.min(slots.top, end - h);
+        if (line * h >= top + slots.top) return;
+        if (slots.top + h > most || y <= last) { full = true; return; }
+        add('top', line, y);
+        last = y;
+      };
+      const head = e.hasHead(node);
+      if (head) { if (heads) push(at); at++; }
+      // where the header gives way to an only child, so does this
+      if (e.footAt(node) === 1) { if (feet && head && !full) push(at); at++; }
+      if (full) break;
+    }
+
+    last = view;
+    if (grand === 2 && off !== true && off !== 'grand' && e.displayed * h > top + view && h <= most) { add('bottom', e.displayed - 1, view - h); last = view - h; }
+    for (let node = 0, at = inside; feet; ) {
+      const px = top + view - slots.bottom;
+      const hit = e.groupWith(node, at, Math.floor(px / h));
+      if (hit === null || hit[1] * h >= px || e.linesOf(hit[0]) <= Number(e.hasHead(hit[0]))) break;
+      [node, at] = hit;
+      const head = Number(e.hasHead(node));
+      const foot = e.footAt(node);
+      const line = at + e.linesOf(node) - 1;
+      if (foot === 2) {
+        if (!head) break;
+        // over the line below the header, as in AG Grid: which rows stick, and so where showing a row scrolls to, turns on it
+        const y = Math.max(view - slots.bottom - h, (at + head) * h - top - 1);
+        if (slots.bottom + h > most || y >= last) break;
+        add('bottom', line, y);
+        last = y;
+      }
+      at += head + Number(foot === 1);
+    }
+    return out;
+  }
+  /** Whether a row is in view because it sticks there. */
+  isStuck(index: number): boolean { const el = this.rowAt(index, null)?.el.parentNode; return el === this.sticky.top || el === this.sticky.bottom; }
+  /** The row next to one that sticks, among those that do. */
+  stuckBeside(index: number, by: 1 | -1): number | null {
+    const el = this.rowAt(index, null)?.el.parentNode;
+    // towards the rows that scroll
+    if (el !== (by > 0 ? this.sticky.top : this.sticky.bottom)) return null;
+    const all = this.rows.filter((r): r is Row<T> => r !== undefined && r.pos >= 0 && r.el.parentNode === el).map((r) => r.pos).sort((a, b) => a - b);
+    return all[all.indexOf(index) + by] ?? null;
   }
 
   /** The row that has the focused cell although that column is out of view. */
@@ -784,6 +897,7 @@ export class View<T = any> {
       pen.hidden = nodes.length === 0;
       this.body.style.minHeight = `calc(100% - ${this.headerHeight + this.penHeight('top') + this.penHeight('bottom')}px)`;
       this.padScroll();
+      this.seat();
       // the rows stay where they are on the screen, unless the first ones are in view
       if (where === 'top' && scrollTop > 0) this.scroller.scrollTop = scrollTop + more;
     }
@@ -814,7 +928,7 @@ export class View<T = any> {
   private newRow(): Row<T> {
     const el = div('ag-row', 'row');
     el.tabIndex = -1;
-    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false, wide: null, level: NaN };
+    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, y: -1, z: '', aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false, wide: null, level: NaN };
     this.fitCells(r);
     return r;
   }
@@ -883,9 +997,10 @@ export class View<T = any> {
   }
 
   /** `above` is the number the first row of its kind has for screen readers. */
-  private placeRow(r: Row<T>, pos: number, h: number, above: number, prefix = ''): void {
+  private placeRow(r: Row<T>, pos: number, h: number, above: number, prefix = '', y = pos * h): void {
     const { el } = r;
     if (r.aria !== above + pos) el.setAttribute('aria-rowindex', String((r.aria = above + pos)));
+    if (r.y !== y) el.style.transform = `translateY(${(r.y = y)}px)`;
     if (r.pos === pos && r.height === h) return;
     if (r.height !== h) { r.height = h; el.style.height = `${h}px`; for (const c of r.cells) this.placeCell(c); }
     if (r.pos === -1 || (r.pos ^ pos) & 1) {
@@ -893,7 +1008,6 @@ export class View<T = any> {
       el.classList.toggle('ag-row-odd', pos % 2 === 1);
     }
     r.pos = pos;
-    el.style.transform = `translateY(${pos * h}px)`;
     el.setAttribute('row-index', `${prefix}${pos}`);
   }
 
@@ -1245,12 +1359,17 @@ export class View<T = any> {
     const view = this.viewHeight;
     this.body.style.height = `${this.grid.synced().displayed * h}px`;
     const top = index * h;
-    if (position === 'top') scroller.scrollTop = top;
-    else if (position === 'bottom') scroller.scrollTop = top + h - view;
-    else if (position === 'middle') scroller.scrollTop = top + h / 2 - view / 2;
-    else if (top < scroller.scrollTop) scroller.scrollTop = top;
-    else if (top + h > scroller.scrollTop + view) scroller.scrollTop = top + h - view;
-    this.paint();
+    // which rows stick depends on where it scrolls to, and where to scroll on what sticks there
+    for (let i = 0; i < 10; i++) {
+      const before = { ...this.stuck };
+      if (position === 'top') scroller.scrollTop = top - before.top;
+      else if (position === 'bottom') scroller.scrollTop = top + h - view + before.bottom;
+      else if (position === 'middle') scroller.scrollTop = top + h / 2 - view / 2;
+      else if (top < scroller.scrollTop + before.top || h > view) scroller.scrollTop = top - before.top;
+      else if (top + h > scroller.scrollTop + view - before.bottom) scroller.scrollTop = top + h - view + before.bottom;
+      this.paint();
+      if (this.stuck.top === before.top && this.stuck.bottom === before.bottom) break;
+    }
   }
 
   showColumn(c: Column<T>, position: 'auto' | 'start' | 'middle' | 'end' = 'auto'): void {

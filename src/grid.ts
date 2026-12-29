@@ -18,6 +18,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   floatingFiltersHeight suppressSetFilterByDefault localeText getLocaleText
   groupDefaultExpanded groupDisplayType groupRowRenderer groupRowRendererParams groupTotalRow grandTotalRow alwaysShowGrandTotalRow groupSuppressBlankHeader
   alwaysAggregateAtRootLevel showOpenedGroup groupHideParentOfSingleChild groupRemoveSingleChildren groupRemoveLowestSingleChildren groupHideOpenParents
+  suppressGroupRowsSticky suppressStickyTotalRow stickyRowsMaxViewportRatio
   groupHideColumnsUntilExpanded groupAllowUnbalanced isFullWidthRow fullWidthCellRenderer fullWidthCellRendererParams suppressGroupChangesColumnVisibility aggFuncs suppressAggFuncInHeader pivotMode pivotDefaultExpanded pivotMaxGeneratedColumns
   pivotRowTotals pivotColumnGroupTotals suppressExpandablePivotGroups enableStrictPivotColumnOrder removePivotHeaderRowWhenSingleValueColumn
   processPivotResultColDef processPivotResultColGroupDef hidePaddedHeaderRows rowHeight headerHeight groupHeaderHeight pivotHeaderHeight pivotGroupHeaderHeight suppressColumnVirtualisation rowBuffer domLayout loading
@@ -38,11 +39,11 @@ const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug 
   suppressAnimationFrame suppressContextMenu suppressMenuHide suppressChangeDetection
   suppressPropertyNamesCheck suppressColumnMoveAnimation suppressRowTransform suppressTouch
   suppressCsvExport suppressExcelExport suppressLoadingOverlay aggregateOnlyChangedColumns
-  ensureDomOrder valueCache valueCacheNeverExpires columnMenu functionsReadOnly suppressGroupRowsSticky`.split(/\s+/));
+  ensureDomOrder valueCache valueCacheNeverExpires columnMenu functionsReadOnly`.split(/\s+/));
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
   'groupSelectsChildren', 'groupSelectsFiltered', 'isRowSelectable'] as const;
 const HANDLERS = new Set(EVENTS.map((e) => `on${e[0].toUpperCase()}${e.slice(1)}`));
-const INITIAL = new Set(['getRowId', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit']);
+const INITIAL = new Set(['getRowId', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky']);
 /** Options that say how pivot result columns are made. */
 const PIVOT = ['pivotDefaultExpanded', 'pivotMaxGeneratedColumns', 'pivotRowTotals', 'pivotColumnGroupTotals', 'enableStrictPivotColumnOrder',
   'removePivotHeaderRowWhenSingleValueColumn', 'processPivotResultColDef', 'processPivotResultColGroupDef'] as const;

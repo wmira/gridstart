@@ -72,7 +72,7 @@ export class Editing<T = any> {
 
   constructor(private grid: Grid<T>, private view: View<T>) {
     this.popups = new Popups(view.root);
-    for (const el of [view.header, view.pens.top, view.body, view.pens.bottom]) el.addEventListener('focusout', (e) => this.left(e));
+    for (const el of [view.header, ...view.areas]) el.addEventListener('focusout', (e) => this.left(e));
   }
 
   destroy(): void {

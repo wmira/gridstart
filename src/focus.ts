@@ -40,7 +40,7 @@ export class Focus<T = any> {
   private step = 1;
 
   constructor(private grid: Grid<T>, private view: View<T>) {
-    for (const el of [view.pens.top, view.body, view.pens.bottom]) {
+    for (const el of view.areas) {
       el.addEventListener('keydown', (e) => this.onCellKey(e));
       el.addEventListener('mousedown', (e) => this.onMouseDown(e));
     }
@@ -163,7 +163,7 @@ export class Focus<T = any> {
   private bring({ rowIndex, rowPinned, column }: CellPosition<T>): void {
     const { grid: { rowHeight: h }, view, view: { scroller, widths } } = this;
     if (this.element() === null || column.index < 0) return;
-    if (rowPinned === null) {
+    if (rowPinned === null && !view.isStuck(rowIndex)) {
       const y = view.header.offsetHeight + view.penHeight('top') + rowIndex * h;
       const { scrollTop: top, clientHeight } = scroller;
       if (y + h <= top || y >= top + clientHeight) scroller.scrollTop = y + h / 2 - clientHeight / 2;
@@ -240,7 +240,7 @@ export class Focus<T = any> {
   again(e: Event): void { if (this.there) this.set(this.cell!, true, e, true); }
 
   private reveal(at: CellPosition<T>): void {
-    if (at.rowPinned === null) this.view.showRow(at.rowIndex, null);
+    if (at.rowPinned === null && !this.view.isStuck(at.rowIndex)) this.view.showRow(at.rowIndex, null);
     this.view.showColumn(at.column);
   }
 
