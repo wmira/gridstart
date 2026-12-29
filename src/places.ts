@@ -4,6 +4,8 @@ import { warnOnce } from './warn';
 
 /** What a row is taken to be high until `getRowHeight` is asked, which goes by the theme and not by `rowHeight`, as in AG Grid. */
 const GUESS = 42;
+/** The most that a line of text is high, whatever the row is: in a higher one it stays at the top. */
+const LINE = 39;
 
 /** Where the lines on display are: which there are, how high each is, and how far down. */
 export class Places<T = any> {
@@ -25,9 +27,11 @@ export class Places<T = any> {
   }
   private get asks(): boolean { return typeof this.grid.options.getRowHeight === 'function'; }
   /** How high a row is, as far as that is known. */
-  of(n: RowNode<T> | undefined): number { return n?.tall ?? (n?.sized || !this.asks ? this.grid.rowHeight : GUESS); }
-  /** The height the text of a row is in the middle of. */
-  get line(): number { return this.asks ? GUESS : this.grid.rowHeight; }
+  of(n: RowNode<T> | undefined): number { return Math.max(n?.content ?? 0, n?.tall ?? (n?.sized || !this.asks ? this.grid.rowHeight : GUESS)); }
+  /** The height of a line of text in a row. */
+  lineOf(n: RowNode<T>): number { return Math.min(LINE, this.asks ? (n.tall ?? GUESS) - 2 : this.grid.rowHeight); }
+  /** Rows are no longer as high as what is in them. */
+  release(): void { for (const n of this.grid.everyNode()) n.content = 0; this.grid.heightsChanged(); }
   /** A row got a height of its own. */
   vary(): void { this.varied = true; }
 
@@ -51,7 +55,8 @@ export class Places<T = any> {
     for (let i = 0; i < n; i++) {
       tops[i] = y;
       const n = grid.made(lines[i]);
-      y += n?.tall ?? (n?.sized ? usual : guess);
+      const h = n?.tall ?? (n?.sized ? usual : guess);
+      y += n !== undefined && n.content > h ? n.content : h;
     }
     tops[n] = y;
   }

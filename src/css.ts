@@ -81,6 +81,7 @@ export const CSS = `
 .gridstart.gridstart .ag-header-group-cell-label{display:flex;position:sticky;left:calc(var(--gs-left,0px) + var(--ag-cell-horizontal-padding,16px));flex:none;align-items:center;max-width:100%;min-width:0;overflow:visible}
 .gridstart.gridstart .ag-header-cell-label{display:flex;flex:1;align-items:center;align-self:auto;min-width:0;overflow:visible}
 .gridstart.gridstart :is(.ag-header-cell-text,.ag-header-group-text){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gridstart.gridstart .ag-header-cell-wrap-text :is(.ag-header-cell-text,.ag-header-group-text){white-space:normal}
 .gridstart.gridstart .ag-right-aligned-header .ag-header-cell-label{flex-direction:row-reverse}
 .gridstart.gridstart .ag-floating-filter{overflow:visible}
 .gridstart.gridstart :is(.ag-floating-filter-body,.ag-floating-filter-full-body){display:flex;position:relative;flex:1 1 auto;align-items:center;height:100%;min-width:0}
@@ -93,7 +94,7 @@ export const CSS = `
 .gridstart.gridstart :is(.ag-floating-filter-button,.ag-header-cell-filter-button){display:flex;flex:none;align-items:center;justify-content:center;min-width:16px;min-height:16px;opacity:1}
 .gridstart.gridstart .ag-floating-filter .ag-input-field-input{flex:1;min-width:0;width:100%}
 .gridstart.gridstart .ag-hidden,.gridstart-popup .ag-hidden{display:none!important}
-.gridstart.gridstart .ag-sort-indicator-container{display:block;white-space:nowrap}
+.gridstart.gridstart .ag-sort-indicator-container{display:block;min-width:16px;text-align:center;white-space:nowrap}
 .gridstart.gridstart .ag-center-cols-container{display:block;position:relative;min-width:100%;min-height:0}
 .gridstart.gridstart :is(.ag-grid-pinned-top-rows-container,.ag-grid-pinned-bottom-rows-container){display:block;position:sticky;z-index:1;min-width:100%}
 .gridstart.gridstart :is(.ag-grid-pinned-top-rows-container,.ag-grid-pinned-bottom-rows-container)[hidden]{display:none}
@@ -112,6 +113,9 @@ export const CSS = `
 .gridstart.gridstart .ag-row{display:flex;position:absolute;left:0;top:0;width:100%;transition:none;contain:strict}
 .gridstart.gridstart .ag-cell{display:block;position:absolute;top:0;height:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gridstart.gridstart .ag-cell-wrapper{display:flex;align-items:center;gap:4px;width:auto;height:100%}
+.gridstart.gridstart .ag-cell-wrap-text{white-space:normal;word-break:break-word}
+.gridstart.gridstart .ag-cell-auto-height>.ag-cell-wrapper{height:auto}
+.gridstart.gridstart .ag-cell-wrapper>.ag-cell-value{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .gridstart.gridstart .ag-right-aligned-cell .ag-cell-wrapper{justify-content:flex-end}
 .gridstart.gridstart :is(.ag-selection-checkbox,.ag-header-select-all):not([hidden]){display:inline-flex;position:relative;flex:none;width:auto;height:auto;margin:0}
 .gridstart.gridstart .ag-header-select-all:not(:last-child){margin-inline-end:8px}
@@ -265,8 +269,10 @@ export const CSS = `
 :where(.gridstart .ag-grid-pinned-top-rows-container,.gridstart .ag-grid-pinned-bottom-rows-container){background:var(--gs-bg)}
 :where(.gridstart .ag-grid-pinned-top-rows-container){border-bottom:1px solid var(--gs-line)}
 :where(.gridstart .ag-grid-pinned-bottom-rows-container){border-top:1px solid var(--gs-line)}
-:where(.gridstart .ag-cell-last-left-pinned,.gridstart .ag-header-cell-last-left-pinned,.gridstart .ag-grid-pinned-left-cells>.ag-header-group-cell:last-child){border-right:1px solid var(--gs-line)}
-:where(.gridstart .ag-cell-first-right-pinned,.gridstart .ag-header-cell-first-right-pinned,.gridstart .ag-grid-pinned-right-cells>.ag-header-group-cell:first-child){border-left:1px solid var(--gs-line)}
+:where(.gridstart .ag-cell-last-left-pinned,.gridstart .ag-grid-pinned-left-cells>.ag-header-group-cell:last-child){border-right:1px solid var(--gs-line)}
+:where(.gridstart .ag-header-cell-last-left-pinned){box-shadow:inset -1px 0 var(--gs-line)}
+:where(.gridstart .ag-header-cell-first-right-pinned){box-shadow:inset 1px 0 var(--gs-line)}
+:where(.gridstart .ag-cell-first-right-pinned,.gridstart .ag-grid-pinned-right-cells>.ag-header-group-cell:first-child){border-left:1px solid var(--gs-line)}
 :where(.gridstart .ag-header-cell:focus-visible,.gridstart .ag-header-group-cell:focus-visible,.gridstart .ag-row:focus-visible){outline:2px solid var(--ag-accent-color,#2196f3);outline-offset:-2px}
 :where(.gridstart .ag-header-cell-resize)::after{content:"";position:absolute;top:30%;left:3px;width:2px;height:40%;background:var(--gs-line)}
 :where(.gridstart .ag-header-cell-moving){opacity:.5}

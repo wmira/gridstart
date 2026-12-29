@@ -13,6 +13,8 @@ export class RowNode<T = any> {
   tall: number | null = null;
   /** Whether that is known, rather than taken to be so until it comes into view. */
   sized = false;
+  /** What its cells in columns with `autoHeight` need, as last seen. */
+  content = 0;
 
   /** `line` is the engine's number of a row, of a group's header or of its total row; the root's header is -1. */
   constructor(readonly grid: Grid<T>, readonly id: string, public data: T | undefined, public line: number, readonly group: boolean) {}

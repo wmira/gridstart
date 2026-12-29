@@ -213,6 +213,13 @@ export interface ColDef<T = any, V = any> {
   suppressAutoSize?: boolean;
   /** Arrow keys and Tab pass over its cells. */
   suppressNavigable?: boolean | ((params: ValueParams<T>) => boolean);
+  /** Makes rows as high as what is in this column needs. */
+  autoHeight?: boolean;
+  /** Goes on to the next line where a value does not fit on one. */
+  wrapText?: boolean;
+  /** The same for the header, and the row of headers it is in. */
+  autoHeaderHeight?: boolean;
+  wrapHeaderText?: boolean;
   /** Return true to have the grid leave a key press alone. */
   suppressKeyboardEvent?: (params: SuppressKeyboardEventParams<T>) => boolean;
   suppressHeaderKeyboardEvent?: (params: SuppressHeaderKeyboardEventParams<T>) => boolean;
@@ -314,6 +321,8 @@ export interface ColGroupDef<T = any> {
   children: (ColDef<T> | ColGroupDef<T>)[];
   headerClass?: string | string[] | ((params: any) => string | string[] | undefined);
   headerTooltip?: string;
+  autoHeaderHeight?: boolean;
+  wrapHeaderText?: boolean;
   openByDefault?: boolean;
   columnGroupShow?: 'open' | 'closed';
   /** Its columns stay side by side. */

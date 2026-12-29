@@ -34,6 +34,9 @@ export interface Cell<T = any> {
   box: Box | null;
   /** What the column said about checkboxes when the cell was made. */
   boxed: boolean | CheckboxCallback<T>;
+  /** Whether the row is to be as high as what is in it. Then that is in a wrapper, which is watched and measured. */
+  auto: boolean;
+  watched: Element | null;
   col: Column<T>;
   value: any;
   /** What the cell currently holds: plain text, a renderer's output, or a built-in widget. */
@@ -71,6 +74,8 @@ export interface Row<T = any> {
   /** Its number for screen readers. */
   aria: number;
   height: number;
+  /** The height of a line of its text. */
+  line: number;
   classes: string[];
   rules: Set<string>;
   styles: string[];
@@ -248,6 +253,7 @@ export class View<T = any> {
   destroy(): void {
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
+    this.growing.disconnect();
     this.drag.stop();
     this.ranges.destroy();
     this.editing.destroy();
@@ -259,10 +265,30 @@ export class View<T = any> {
   }
 
   /** The header with its bottom border, which comes on top of the height asked for. */
-  private get headerHeight(): number { const h = this.leafRowHeight + this.groupRows.length * this.groupRowHeight + (this.floats ? this.floatRowHeight : 0); return h > 0 ? h + 1 : 0; }
+  private get headerHeight(): number { const h = this.leafRowHeight + this.groupRowsHeight() + (this.floats ? this.floatRowHeight : 0); return h > 0 ? h + 1 : 0; }
   private get leafRowHeight(): number {
     const { headerHeight = 48, pivotHeaderHeight } = this.grid.options;
-    return this.grid.pivotMode ? pivotHeaderHeight ?? headerHeight : headerHeight;
+    return this.columns.reduce((h, c) => (c.colDef.autoHeaderHeight ? Math.max(h, this.needs.get(c) ?? 0) : h), this.grid.pivotMode ? pivotHeaderHeight ?? headerHeight : headerHeight);
+  }
+  /** How high the headers of columns and groups with `autoHeaderHeight` are to be, as last seen. */
+  private needs = new WeakMap<object, number>();
+  /** The rows of group headers from one on, or those down to the columns that a header without a group there reaches over. */
+  private groupRowsHeight(from = 0): number { let h = 0; for (let i = from; i < this.groupRows.length; i++) h += this.groupRowHeightAt(i); return h; }
+  private groupRowHeightAt(level: number): number { return (this.groupRows[level] ?? []).reduce((h, { group: g }) => (g.def.autoHeaderHeight ? Math.max(h, this.needs.get(g) ?? 0) : h), this.groupRowHeight); }
+  /** Finds out how high headers need to be. True if that makes the header another height. */
+  private measureHeader(): boolean {
+    if (this.scroller.clientWidth === 0) return false;
+    const before = this.headerHeight;
+    for (const { el, level, column, group, floating } of this.heads) {
+      const def = column?.colDef ?? group?.group.def;
+      if (floating || !def?.autoHeaderHeight) continue;
+      const label = el.querySelector('.ag-header-cell-label,.ag-header-group-cell-label');
+      if (label === null) continue;
+      // with a line above it below another
+      const line = level > 0 && !el.classList.contains('ag-header-span-height') ? 1 : 0;
+      this.needs.set(column ?? group!.group, Math.max(...[...label.children].map((x) => (x as HTMLElement).offsetHeight)) + 10 + line);
+    }
+    return this.headerHeight !== before;
   }
   private get floatRowHeight(): number { const { floatingFiltersHeight, headerHeight = 48 } = this.grid.options; return floatingFiltersHeight ?? headerHeight; }
   private get groupRowHeight(): number {
@@ -297,6 +323,7 @@ export class View<T = any> {
     this.pens.top.style.top = `${this.headerHeight}px`;
     this.seat();
   }
+  private sizeBody(): void { this.body.style.minHeight = `calc(100% - ${this.headerHeight + this.penHeight('top') + this.penHeight('bottom')}px)`; }
   private seat(): void {
     this.sticky.top.style.top = `${this.headerHeight + this.penHeight('top')}px`;
     this.sticky.bottom.style.bottom = `${this.penHeight('bottom')}px`;
@@ -361,6 +388,39 @@ export class View<T = any> {
 
   drawnColumns(): Column<T>[] { this.paint(); return this.drawn.slice(); }
 
+  /** How many columns there are that make rows as high as they need, and what watches their cells. */
+  private autos = 0;
+  private known = new WeakMap<Element, number>();
+  private growing = new ResizeObserver((all) => { if (all.some(({ target }) => target.isConnected && this.known.get(target) !== (target as HTMLElement).offsetHeight)) this.schedule(); });
+  /** Finds out how high what is in the rows on display is. True if that makes any of another height. */
+  private measure(): boolean {
+    if (this.autos === 0 || this.scroller.clientWidth === 0) return false;
+    let news = false;
+    for (const r of this.everyRow()) {
+      if (r.node === null || r.pos === -1 || r.wide !== null) continue;
+      let most = 0;
+      let count = 0;
+      for (const c of r.cells) {
+        if (!c.auto) continue;
+        const wrap = c.el.firstElementChild as HTMLElement | null;
+        // an editor in it says nothing about the value
+        if (wrap === null || (c.edit !== null && !c.edit.popup)) break;
+        if (c.watched !== wrap) { if (c.watched) this.growing.unobserve(c.watched); this.growing.observe(c.watched = wrap); }
+        const h = wrap.offsetHeight;
+        this.known.set(wrap, h);
+        const s = getComputedStyle(c.el);
+        most = Math.max(most, h + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom) + parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth));
+        count++;
+      }
+      if (count < this.autos || r.node.content === most) continue;
+      const before = r.node.rowHeight;
+      r.node.content = most;
+      news ||= r.node.rowHeight !== before;
+    }
+    if (news) this.grid.heightsChanged();
+    return news;
+  }
+
   /** Gives every row cells for the columns in view, and a few on either side. */
   private showColumns(force: boolean): void {
     const { centre, scroller, widths } = this;
@@ -377,7 +437,12 @@ export class View<T = any> {
     const other = from !== this.from || to !== this.to;
     this.from = from;
     this.to = to;
-    this.drawn = [...this.left, ...centre.slice(from, to), ...this.right];
+    // those that make rows as high as they need are there wherever they are
+    this.drawn = [...this.left, ...centre.filter((c, i) => (i >= from && i < to) || c.colDef.autoHeight), ...this.right];
+    const autos = this.drawn.filter((c) => c.colDef.autoHeight).length;
+    if (autos > 0) this.grid.lines.vary();
+    if (this.autos > 0 && autos === 0) this.grid.lines.release();
+    this.autos = autos;
     this.drawHeader();
     for (const r of this.everyRow()) this.fitCells(r);
     if (other) this.grid.emit('virtualColumnsChanged', { afterScroll: !force });
@@ -408,14 +473,23 @@ export class View<T = any> {
 
   /** Draws the headers of the columns in view, and of the groups over them. */
   private drawHeader(): void {
-    const { grid, header, left, groupRows, groupRowHeight: gh, from, to } = this;
+    this.putHeader();
+    if (!this.measureHeader()) return;
+    this.sizeHeader();
+    this.padScroll();
+    this.sizeBody();
+    this.putHeader();
+    this.schedule();
+  }
+  private putHeader(): void {
+    const { grid, header, left, groupRows, from, to } = this;
     const focused = this.focus.header;
     const inside = focused !== null && this.focus.inHeader();
     const sorted = grid.sortOrder();
     this.allBoxes = [];
     this.heads = [];
     const rows = groupRows.map((groups, level) => {
-      const row = this.headerRow('ag-header-row-column-group', gh, level);
+      const row = this.headerRow('ag-header-row-column-group', this.groupRowHeightAt(level), level);
       for (const g of groups) {
         const first = g.columns[0];
         const at = first.index - left.length;
@@ -477,6 +551,10 @@ export class View<T = any> {
   private dressHeader(el: HTMLElement, className: string, id: string, first: Column<T>, last: Column<T>, width: number, own: ColDef<T>['headerClass'] | ColGroupDef<T>['headerClass'], params: object): void {
     el.className = className;
     el.classList.add(...list(typeof own === 'function' ? own(params as any) : own));
+    const { floatingFilter, colDef } = params as any;
+    const { autoHeaderHeight, wrapHeaderText } = (floatingFilter ? null : colDef) ?? {};
+    el.classList.toggle('ag-header-cell-auto-height', autoHeaderHeight === true);
+    el.classList.toggle('ag-header-cell-wrap-text', wrapHeaderText === true);
     el.setAttribute('col-id', id);
     el.setAttribute('aria-colindex', String(first.ariaIndex));
     this.markEnds(el, first, last, className.includes('ag-header-group-cell') ? null : 'ag-header-cell');
@@ -540,8 +618,9 @@ export class View<T = any> {
     const el = this.headerCell('ag-header-cell', c.colId, c, c, c.width, c.colDef.headerClass, c.params(null), c.colDef.headerTooltip);
     if (up > 0) {
       el.classList.add('ag-header-span-height');
-      el.style.top = `${-up * this.groupRowHeight}px`;
-      el.style.height = `${this.leafRowHeight + up * this.groupRowHeight}px`;
+      const over = this.groupRowsHeight(this.groupRows.length - up);
+      el.style.top = `${-over}px`;
+      el.style.height = `${this.leafRowHeight + over}px`;
     }
     const which = grid.selection.headerBox(c);
     let tick: Head<T>['tick'] = null;
@@ -663,7 +742,7 @@ export class View<T = any> {
     return this.scroller.clientHeight - this.headerHeight - this.penHeight('top') - this.penHeight('bottom');
   }
 
-  paint(): void {
+  paint(round = 0): void {
     const { grid, scroller, body, focus } = this;
     if (grid.destroyed) return;
     const e = grid.synced();
@@ -740,6 +819,8 @@ export class View<T = any> {
       this.placeRow(r, at[i], places.height(at[i]), above, '', place?.y ?? places.top(at[i]));
       this.drawRow(r, n, version, fresh);
     });
+    // what is in them may make them higher, and so bring others into view
+    if (round < 10 && this.measure()) { this.paint(round + 1); return; }
     this.markHeader();
     // out of the page, so nobody finds a row that is not there
     for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); }
@@ -915,7 +996,7 @@ export class View<T = any> {
     if (wide) {
       const el = div('ag-full-width-anchor', 'presentation');
       const col = (this.wideColumn ??= new Column<T>(this.grid, 'gridstart-full-width', null, {}));
-      r.wide = { el, into: el, box: null, boxed: false, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
+      r.wide = { el, into: el, box: null, boxed: false, auto: false, watched: null, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
     } else {
       this.dropComp(r.wide!);
       r.wide!.el.remove();
@@ -956,7 +1037,7 @@ export class View<T = any> {
       const more = this.penHeight(where) - (parseFloat(pen.style.height) || 0);
       pen.style.height = height;
       pen.hidden = nodes.length === 0;
-      this.body.style.minHeight = `calc(100% - ${this.headerHeight + this.penHeight('top') + this.penHeight('bottom')}px)`;
+      this.sizeBody();
       this.padScroll();
       this.seat();
       // the rows stay where they are on the screen, unless the first ones are in view
@@ -991,7 +1072,7 @@ export class View<T = any> {
   private newRow(): Row<T> {
     const el = div('ag-row', 'row');
     el.tabIndex = -1;
-    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, y: -1, z: '', aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false, wide: null, level: NaN };
+    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, y: -1, z: '', aria: 0, height: 0, line: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false, wide: null, level: NaN };
     this.fitCells(r);
     return r;
   }
@@ -1017,24 +1098,27 @@ export class View<T = any> {
     r.cells = cols.map((col) => {
       let c = old.get(col);
       const boxed = selection.boxIn(col);
-      if (c && c.boxed === boxed) old.delete(col);
+      const auto = col.colDef.autoHeight === true;
+      if (c && c.boxed === boxed && c.auto === auto) old.delete(col);
       else {
-        const el = div('ag-cell ag-cell-value ag-cell-not-inline-editing', 'gridcell');
+        const el = div(`ag-cell ${auto ? 'ag-cell-auto-height' : 'ag-cell-value ag-cell-normal-height'} ag-cell-not-inline-editing`, 'gridcell');
         el.setAttribute('col-id', col.colId);
         // a click on a cell leaves the focus there, for the keys that follow
         if (!this.grid.options.suppressCellFocus) el.tabIndex = -1;
         const box = boxed ? checkbox('ag-selection-checkbox') : null;
-        c = { el, into: box ? document.createElement('span') : el, box, boxed, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
+        c = { el, into: box || auto ? document.createElement('span') : el, box, boxed, auto, watched: null, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
         r.fresh = true;
       }
       c.el.setAttribute('aria-colindex', String(col.ariaIndex));
       this.markEnds(c.el, col, col, 'ag-cell');
-      this.placeCell(c, r.height);
+      c.el.classList.toggle('ag-cell-wrap-text', col.colDef.wrapText === true);
+      this.placeCell(c, r.line);
       return c;
     });
     for (const c of old.values()) {
       if (c.edit) this.editing.detach(c);
       this.dropComp(c);
+      if (c.watched) this.growing.unobserve(c.watched);
       c.el.remove();
     }
     const fill = (into: HTMLElement, cells: Cell<T>[], at: ChildNode | null) => {
@@ -1053,10 +1137,10 @@ export class View<T = any> {
 
   private empty(r: Row<T>): void { for (const c of r.cells) { if (c.edit && !this.grid.destroyed) this.editing.detach(c); this.dropComp(c); } if (r.wide) this.dropComp(r.wide); }
 
-  private placeCell(c: Cell<T>, h: number): void {
+  private placeCell(c: Cell<T>, line: number): void {
     c.el.style.left = `${this.offset(c.col)}px`;
     c.el.style.width = `${c.col.width}px`;
-    c.el.style.lineHeight = `${Math.min(this.grid.lines.line, h || Infinity) - 1}px`;
+    c.el.style.lineHeight = `${line}px`;
   }
 
   /** `above` is the number the first row of its kind has for screen readers. */
@@ -1064,8 +1148,10 @@ export class View<T = any> {
     const { el } = r;
     if (r.aria !== above + pos) el.setAttribute('aria-rowindex', String((r.aria = above + pos)));
     if (r.y !== y) el.style.transform = `translateY(${(r.y = y)}px)`;
+    const line = this.grid.lines.lineOf(r.node!);
+    if (r.line !== line) { r.line = line; for (const c of r.cells) c.el.style.lineHeight = `${line}px`; }
     if (r.pos === pos && r.height === h) return;
-    if (r.height !== h) { r.height = h; el.style.height = `${h}px`; for (const c of r.cells) this.placeCell(c, h); }
+    if (r.height !== h) el.style.height = `${(r.height = h)}px`;
     if (r.pos === -1 || (r.pos ^ pos) & 1) {
       el.classList.toggle('ag-row-even', pos % 2 === 0);
       el.classList.toggle('ag-row-odd', pos % 2 === 1);
@@ -1113,7 +1199,7 @@ export class View<T = any> {
     this.markWaiting(c, node);
     const changed = force || auto || !(d.equals && c.value != null && value != null ? d.equals(c.value, value) : sameValue(c.value, value));
     c.value = value;
-    if (!auto && c.box !== null && c.into.parentElement?.parentElement !== el) this.makeRoom(c, node, c.box);
+    if (!auto && (c.box !== null || c.auto) && c.into.parentElement?.parentElement !== el) this.makeRoom(c, node);
     if (changed) {
       if (auto) this.drawGroup(c, node, shown, this.groupParams(c, node, value, picked), force && remake);
       else this.drawValue(c, node, value, force && remake, picked);
@@ -1126,14 +1212,15 @@ export class View<T = any> {
     c.styles = swapStyles(el, c.styles, (typeof d.cellStyle === 'function' ? d.cellStyle(params) : d.cellStyle) ?? {});
   }
 
-  /** Puts the checkbox in front of where the value goes. */
-  private makeRoom(c: Cell<T>, node: RowNode<T>, box: Box): void {
+  /** Puts the checkbox in front of where the value goes, and both in what is measured. */
+  private makeRoom(c: Cell<T>, node: RowNode<T>): void {
     const wrap = div('ag-cell-wrapper', 'presentation');
     // below their groups' checkboxes
-    if (c.col.auto) wrap.style.paddingLeft = `${node.uiLevel * 24 + 24}px`;
-    c.into.className = 'ag-group-value';
+    if (c.col.auto && c.box !== null) wrap.style.paddingLeft = `${node.uiLevel * 24 + 24}px`;
+    c.into.className = c.box ? 'ag-group-value' : 'ag-cell-value';
     c.group = '';
-    wrap.append(box.el, c.into);
+    if (c.box) wrap.append(c.box.el);
+    wrap.append(c.into);
     c.el.replaceChildren(wrap);
   }
 
