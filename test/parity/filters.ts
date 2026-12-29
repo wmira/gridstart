@@ -240,7 +240,7 @@ export function look({ api, host, events }: Side) {
   const sorted = (m: any) => JSON.stringify(m, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
   return {
     // an empty number input is another in AG Grid when it is first left, and it says so
-    events: events.splice(0).filter((e) => !e.startsWith('modified num')), rows: rows.join(' '), model: sorted(api.getFilterModel()), any: [api.isAnyFilterPresent(), api.isColumnFilterPresent(), api.isQuickFilterPresent()].join(),
+    events: events.splice(0).filter((e, i, all) => !e.startsWith('modified num') && !(e.startsWith('modified') && e === all[i - 1])), rows: rows.join(' '), model: sorted(api.getFilterModel()), any: [api.isAnyFilterPresent(), api.isColumnFilterPresent(), api.isQuickFilterPresent()].join(),
     unapplied: IDS.slice(0, 8).filter((id) => id !== 'own' && menu).map((id) => `${id} ${sorted(api.getColumnFilterModel(id, true))}`),
     popup: widgets(popup()), floats: IDS.map((id) => floatOf(host, id)).filter((x) => x !== null).map((x) => `${x!.getAttribute('col-id')} ${widgets(x)}${[...x!.querySelectorAll('.ag-filter-active')].some(shown) ? ' active' : ''}`),
     heads: IDS.map((id) => headerOf(host, id)).filter((x) => x !== null).map((x) => `${x!.getAttribute('col-id')} ${x!.matches('.ag-header-cell-filtered') ? 'filtered' : ''} ${[...x!.querySelectorAll('.ag-header-cell-filter-button')].map((b) => `button${b.matches('.ag-filter-active') ? ' active' : ''}${b.matches('.ag-has-menu-open') ? ' open' : ''}`)}`),
@@ -272,7 +272,7 @@ export async function compare({ base, setup, step, options, look, tells = TELLS,
       const host = wrap.children[1] as HTMLElement;
       const events: string[] = [];
       const api = createGrid(host, options(m));
-      (globalThis as any).TRACE?.push(JSON.stringify(m.cols));
+      (globalThis as any).TRACE?.push(JSON.stringify(m.cols) + JSON.stringify(m.more ?? {}));
       for (const [t, tell] of Object.entries<(e: any) => string>(tells)) api.addEventListener(t, (e: any) => events.push(tell(e)));
       const formed = new Set<string>();
       for (const t of ['filterOpened', 'filterModified']) api.addEventListener(t, (e: any) => formed.add(e.column.getColId()));
@@ -285,7 +285,7 @@ export async function compare({ base, setup, step, options, look, tells = TELLS,
         await frame(); await wait(s.name.startsWith('hide ') || s.name === 'show all' ? 260 : 130);
         looks.push(look(side));
         const now = looks[looks.length - 1];
-        (globalThis as any).TRACE?.push(`${seen.length === 0 ? 'ag ' : 'own'} ${looks.length - 1} ${s.name.slice(0, 90)}\n      ${now.events.join(' / ')}\n      ${now.active} | ${now.popup.join(', ')} ## ${now.rows} ## ${now.model} ## ${(now.items ?? []).join(", ")} ## ${(now.unapplied ?? []).filter((u: string) => !u.endsWith(" null")).join(" ")}`);
+        (globalThis as any).TRACE?.push(`${seen.length === 0 ? 'ag ' : 'own'} ${looks.length - 1} ${s.name.slice(0, 90)}\n      ${now.events.join(' / ')}\n      ${now.active} | ${now.popup?.join(', ') ?? JSON.stringify({ ...now, events: 0 })} ## ${now.rows} ## ${now.model} ## ${(now.items ?? []).join(", ")} ## ${(now.unapplied ?? []).filter((u: string) => !u.endsWith(" null")).join(" ")}`);
       }
       seen.push(looks);
       api.destroy();

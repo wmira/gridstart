@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 85 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 154 KB gzipped.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -71,6 +71,13 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
 - **Batch and bulk edits**: `startBatchEdit`, `commitBatchEdit` and `cancelBatchEdit`, also for paste, fill and Delete,
   and Ctrl+Enter to put one value in every selected cell.
 - **Undo and redo**: `undoRedoCellEditing`, by Ctrl+Z, Ctrl+Y and API, over edits, pastes, fills and batches.
+- **Menus**: the context menu and the column menu, tabbed too with `columnMenu: 'legacy'`, with `getContextMenuItems`,
+  `getMainMenuItems`, `contextMenuItems` and `mainMenuItems`, submenus and entries drawn by you. They show once the page
+  registers an Enterprise module or gives entries of its own; the API opens them always.
+- **Side bar**: `sideBar` with the columns and filters panels and panels of your own, `columnChooserParams` and
+  `showColumnChooser`, and dragging columns from the lists to the grid and back. The columns panel can wait for an Apply button.
+- **Drop zones**: `rowGroupPanelShow`, `pivotPanelShow` and those in the columns panel, to group, pivot and total by dragging.
+- **Multi filter**: `agMultiColumnFilter` with filters one below the other, in accordions or in submenus.
 - **Status bar**: row counts and totals of the selected cells, and panels of your own.
 - **Column groups**: nested `children` in the column definitions, `columnGroupShow`, `openByDefault`, group state.
 - **Wide grids**: only columns in view have cells, unless `suppressColumnVirtualisation` is set.
@@ -80,8 +87,8 @@ Unsupported options and column properties log one warning each, so a page says w
 
 ## Not there yet
 
-The multi filter and `enableFilterHandlers`, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
-the tool panel and drag zones for pivoting, `setPivotResultColumns`,
+`enableFilterHandlers` and with it the new filters panel, the export entries of the context menu, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
+`setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, per-row heights, row
 animation, pagination, tree data, master/detail, other row models, string expressions, framework wrappers, a
 published build.
@@ -155,12 +162,17 @@ Compared with Enterprise:
 - A tree's Select All is half ticked when only some of the values under it are chosen, also those other filters hide.
   AG Grid goes by what it drew before.
 - With `excelMode: 'mac'`, Enter does not apply the same choice a second time.
+- The accordions of a multi filter stay as they were when it is opened from another place. AG Grid folds them.
+- The lists of the columns panel keep the focus when the columns change.
+- Opening a column menu closes a context menu that is open. AG Grid may leave both.
+- A group's checkbox in the columns panel is off when none of its columns can be changed.
+- Without Enterprise modules, `showColumnMenu` opens the column menu. AG Grid Community opens the filter, if there is one.
 
 ## Working on it
 
 ```
 npm install
-npm test             # engine, then page code in headless Chrome; about a minute
+npm test             # engine, then page code in headless Chrome; a few minutes
 node test/parity/enterprise.mjs   # against Enterprise; needs AG_GRID_LICENSE in .env, and skips itself without
 npm run typecheck
 npm run live         # the grid with a running feed, at the address it prints
@@ -176,6 +188,10 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/pivot.ts`, `src/groups.ts` | The columns a pivot makes, and column groups |
 | `src/view.ts`, `src/css.ts` | Draws the rows in view, touching only cells that changed |
 | `src/ranges.ts`, `src/fill.ts`, `src/clipboard.ts`, `src/statusbar.ts` | Selecting cells, the handles, copy and paste, and totals of what is selected |
+| `src/filtering.ts`, `src/filterform.ts`, `src/setfilter.ts`, `src/multifilter.ts` | Filters and their looks |
+| `src/menu.ts`, `src/tabs.ts` | The context menu and the column menu |
+| `src/sidebar.ts`, `src/columnspanel.ts`, `src/columnlist.ts`, `src/filterspanel.ts`, `src/chooser.ts` | The side bar, its panels and the column chooser |
+| `src/dropzone.ts`, `src/droppanels.ts`, `src/plan.ts` | Where columns are dropped to group by them, and changes that wait for Apply |
 | `src/groupedit.ts` | Shares a new total out among the rows it is made of |
 | `src/editing.ts`, `src/editors.ts`, `src/popup.ts`, `src/undo.ts` | Edits and batches, the editors, what floats over the grid, and undo |
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
@@ -184,7 +200,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
-`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys` or `edits` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entLayouts`, `entTotals`, `entCustomTotals`, `entSticky`, `entGroupEdits`, `entSelection`, `entRanges`, `entEdits` or `entFilters`, and `ONLY=17` for one run.
+`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys` or `edits` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entLayouts`, `entTotals`, `entCustomTotals`, `entSticky`, `entGroupEdits`, `entSelection`, `entRanges`, `entEdits`, `entFilters`, `entPanels` or `entMulti`, and `ONLY=17` for one run.
 
 ## Benchmark
 

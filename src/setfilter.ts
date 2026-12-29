@@ -98,8 +98,8 @@ export class Values<T = any> {
   /** Rows may have come to pass the other filters, or not to. Finding out takes a look at every row, so not at each tick. */
   private shifted(): void {
     this.near = undefined;
-    if (this.timer !== 0 || this.given !== null || (!this.slot.close && this.slot.model === null)) return;
-    this.timer = setTimeout(() => { this.timer = 0; if (this.filters.narrows(this.col)) this.later(); }, 100) as unknown as number;
+    if (this.timer !== 0 || this.given !== null || (!this.slot.live && this.slot.model === null)) return;
+    this.timer = setTimeout(() => { this.timer = 0; if (this.filters.narrows(this.slot)) this.later(); }, 100) as unknown as number;
   }
   private build(): void {
     if (this.built) return;
@@ -142,7 +142,7 @@ export class Values<T = any> {
   recount(): void { if (this.built && this.given === null) { this.restart(); this.later(); } }
 
   private add(node: RowNode<T>): void {
-    const value = this.filters.value(this.col, node);
+    const value = this.slot.value(node);
     this.rows.set(node, { value, ids: [...this.read(value, node)].map(([k, v]) => this.count(k, v)) });
   }
   touch(node: RowNode<T>): void {
@@ -152,7 +152,7 @@ export class Values<T = any> {
     this.shifted();
     const had = this.rows.get(node);
     if (had) {
-      const value = this.filters.value(this.col, node);
+      const value = this.slot.value(node);
       if (value === had.value && typeof value !== 'object') return;
       had.ids.forEach((id) => this.uncount(id));
     }
@@ -199,8 +199,8 @@ export class Values<T = any> {
   private within(): Set<Id> | null {
     this.build();
     if (this.near !== undefined) return this.near;
-    if (this.given !== null || !this.filters.narrows(this.col)) return this.near = null;
-    const pass = this.filters.rowTest(this.col);
+    if (this.given !== null || !this.filters.narrows(this.slot)) return this.near = null;
+    const pass = this.filters.others(this.slot);
     const near = new Set<Id>();
     for (const [node, { ids }] of this.rows) if (ids.some((id) => !near.has(id)) && pass(node)) ids.forEach((id) => near.add(id));
     return this.near = near;
@@ -411,7 +411,7 @@ export class SetForm implements FilterUi {
     this.only();
     const before = slot.model;
     slot.edited(this.read(), true, 'now');
-    if (slot.params.closeOnApply && slot.byButton && slot.model !== before) slot.close?.(e);
+    if (slot.params.closeOnApply && slot.byButton && slot.model !== before) slot.shut(e);
   }
   /** Blanks are looked for by name only the way Excel does it. */
   private sought(e: Entry): boolean { return (e.id !== null || this.excel) && this.matches(this.values.text(e)); }

@@ -4,15 +4,16 @@ import { accepted, Choices, compile, describe, isCombined, trimmed, typeParams, 
 import type { Grid } from './grid';
 import { button, Field, icon, toggles } from './inputs';
 import type { RowNode } from './node';
-import { registered } from './modules';
-import type { Popups } from './popup';
+import { enterprise } from './modules';
+import { Multi, MultiFloating } from './multifilter';
+import { cycle, type Popups } from './popup';
 import { QuickFilter } from './quickfilter';
 import { isSet, sameChoice, SetForm, setParams, Values } from './setfilter';
-import type { ColumnFilterModel, FilterModel, SimpleFilterModel } from './types';
+import type { ColumnFilterModel, FilterModel, MultiFilterDef, SimpleFilterModel } from './types';
 import { div } from './view';
 import { warnOnce } from './warn';
 
-export type FilterKind = SimpleKind | 'set' | 'custom';
+export type FilterKind = SimpleKind | 'set' | 'multi' | 'custom';
 type Test = (value: any, node: any) => boolean;
 /** Comes with a change that began in the floating filter, which knows of it already. */
 export interface Change { afterFloatingFilter?: boolean; afterDataChange?: boolean }
@@ -46,7 +47,7 @@ interface Handler {
   text(model: ColumnFilterModel | null): string;
 }
 
-const NAMES: Record<string, FilterKind> = { agTextColumnFilter: 'text', agNumberColumnFilter: 'number', agDateColumnFilter: 'date', agSetColumnFilter: 'set' };
+const NAMES: Record<string, FilterKind> = { agTextColumnFilter: 'text', agNumberColumnFilter: 'number', agDateColumnFilter: 'date', agSetColumnFilter: 'set', agMultiColumnFilter: 'multi' };
 const TITLES: Record<string, string> = { text: 'Text Filter', number: 'Number Filter', date: 'Date Filter', set: 'Set Filter' };
 const HINTS: Record<string, string> = { filterOoo: 'Filter...', inRangeStart: 'From', inRangeEnd: 'To' };
 const BUTTONS: Record<string, string> = { apply: 'Apply', clear: 'Clear', reset: 'Reset', cancel: 'Cancel' };
@@ -71,21 +72,23 @@ function alike(a: ColumnFilterModel | null, b: ColumnFilterModel | null): boolea
 }
 
 /** Which filter the definition of a column asks for: a class of the page's own or one of ours. */
-function wanted(col: Column): { kind: FilterKind; Own: any } | null {
-  let { filter }: any = col.colDef;
-  if (!filter) return null;
-  if (typeof filter === 'object') {
+function wanted(col: Column, part?: MultiFilterDef): { kind: FilterKind; Own: any } | null {
+  let { filter }: any = part ?? col.colDef;
+  if (!filter && !part) return null;
+  if (filter && typeof filter === 'object') {
     if (filter.handler || filter.doesFilterPass) { warnOnce('filters with a handler of their own are not supported yet; using the column\'s default filter'); filter = true; }
     else filter = filter.component;
   }
   if (typeof filter === 'string') {
     const Own = col.grid.options.components?.[filter];
     if (Own) filter = Own;
-    else if (NAMES[filter]) return { kind: NAMES[filter], Own: null };
+    else if (NAMES[filter] && !(part && filter === 'agMultiColumnFilter')) return { kind: NAMES[filter], Own: null };
     else { warnOnce(`filter "${filter}" on column "${col.colId}" is not supported yet; using the default one`); filter = true; }
   }
   if (typeof filter === 'function') return { kind: 'custom', Own: filter };
-  if (registered(col.grid) && !col.grid.options.suppressSetFilterByDefault) return { kind: 'set', Own: null };
+  // in a multi filter the default is a text filter whatever the column has
+  if (part) return { kind: 'text', Own: null };
+  if (enterprise(col.grid, 'SetFilter') && !col.grid.options.suppressSetFilterByDefault) return { kind: 'set', Own: null };
   return { kind: col.dataType === 'number' ? 'number' : col.dataType === 'date' || col.dataType === 'dateString' ? 'date' : 'text', Own: null };
 }
 
@@ -109,12 +112,27 @@ export class Slot<T = any> {
   private form: HTMLElement | null = null;
   private apply: HTMLButtonElement | null = null;
   private timer = 0;
+  /** The filters in it, if it is made of several. */
+  readonly multi: Multi<T> | null = null;
   close: ((e?: Event) => void) | null = null;
+  /** Takes it out of the side bar, where it is shown. Gives what to say of that. */
+  out: (() => () => void) | null = null;
 
-  constructor(private filters: Filters<T>, readonly col: Column<T>, readonly kind: FilterKind, readonly Own: any) {
+  constructor(private filters: Filters<T>, readonly col: Column<T>, readonly kind: FilterKind, readonly Own: any, readonly up: Slot<T> | null = null, public nested: MultiFilterDef<T> | null = null, private at = 0) {
     this.popups = filters.grid.view.editing.popups;
     if (kind === 'set') this.values = new Values(filters, this);
     this.params = this.gather();
+    if (kind === 'multi') {
+      const multi = this.multi = new Multi<T>(this, (def, i) => { const want = wanted(col, def)!; return new Slot(filters, col, want.kind, want.Own, this, def, i); });
+      this.handler = { accept: (m) => multi.accept(m), test: () => { const test = multi.test(); return (_, node) => test(node); }, text: (m) => multi.text(m) };
+      this.instance = {
+        filterType: 'multi', getModel: () => this.model, setModel: async (m: ColumnFilterModel | null) => { filters.put(col, m); }, isFilterActive: () => this.active,
+        applyModel: () => multi.parts.map((p) => p.commit()).includes(true), doesFilterPass: ({ node }: { node: RowNode<T> }) => multi.test()(node),
+        getModelFromUi: () => multi.entered, getModelAsString: (m: ColumnFilterModel | null) => multi.text(m), getFilterTitle: () => this.say('multiFilter', 'Multi Filter'),
+        getChildFilterInstance: (i: number) => multi.parts[i]?.instance, getLastActiveFilterIndex: () => multi.last, getGui: () => this.gui,
+      };
+      return;
+    }
     if (kind === 'custom') {
       const comp = this.comp = this.instance = new Own();
       comp.init?.({ ...this.common, ...this.params });
@@ -124,10 +142,10 @@ export class Slot<T = any> {
     this.equip(kind);
     this.instance = {
       getModel: () => this.model,
-      setModel: async (m: ColumnFilterModel | null) => { filters.put(col, m); },
+      setModel: async (m: ColumnFilterModel | null) => { if (up) filters.putPart(this, m); else filters.put(col, m); },
       applyModel: () => this.commit(),
       isFilterActive: () => this.model !== null,
-      doesFilterPass: ({ node }: { node: RowNode<T> }) => this.model === null || this.handler.test(this.model)(filters.value(col, node), node),
+      doesFilterPass: ({ node }: { node: RowNode<T> }) => this.model === null || this.handler.test(this.model)(this.value(node), node),
       getModelFromUi: () => this.face.read(),
       getFilterTitle: () => this.say(`${kind}Filter`, TITLES[kind]),
       getModelAsString: (m: ColumnFilterModel | null) => this.handler.text(m),
@@ -157,21 +175,42 @@ export class Slot<T = any> {
     };
   }
   readonly say: Say = (key, fallback, values) => this.filters.grid.say(key, fallback, values);
-  get common(): any { return this.filters.common(this.col); }
+  get common(): any { return this.filters.common(this.col, this.up ? this : undefined); }
+  /** What says how it is to be. */
+  get def(): MultiFilterDef<T> { return this.nested ?? this.col.colDef; }
+  /** Whether nobody can change it from under the header. */
+  get fixed(): boolean { return this.params.readOnly === true || this.up?.params.readOnly === true; }
+  /** What it sees of a row. Objects are looked at the way they are shown. */
+  value(node: RowNode<T>): any {
+    const { col, def } = this;
+    const own = def.filterValueGetter ?? col.colDef.filterValueGetter;
+    const v = col.filterValue(node, own);
+    return col.dataType === 'object' && !own && this.kind !== 'set' ? col.format(v, node) : v;
+  }
+  /** The one that is changing now, in it or itself. */
+  get moving(): Slot<T> | null { return this.filters.mover; }
   get byButton(): boolean { return usesApply(this.params); }
-  get model(): ColumnFilterModel | null { return this.filters.model[this.col.colId] ?? null; }
+  get model(): ColumnFilterModel | null {
+    const own: any = this.filters.model[this.col.colId] ?? null;
+    return this.up ? own?.filterModels?.[this.at] ?? null : own;
+  }
+  /** Whether it is on display. */
+  get live(): boolean { return this.up ? this.up.live : this.close !== null || this.out !== null; }
+  /** Closes what it is shown in. */
+  shut(e?: Event): void { (this.up ?? this).close?.(e); }
   /** Filters of the page's own know themselves whether they filter anything. */
-  get active(): boolean { return this.comp ? this.comp.isFilterActive?.() === true : this.model !== null; }
+  get active(): boolean { return this.multi ? this.multi.active : this.comp ? this.comp.isFilterActive?.() === true : this.model !== null; }
 
   private gather(): any {
-    const own: any = this.col.colDef.filterParams;
+    const own: any = this.def.filterParams;
     const mine = typeof own === 'function' ? own(this.common) : own;
-    return { ...(this.kind === 'set' ? setParams(mine) : typeParams(this.col)), ...mine };
+    return this.kind === 'multi' ? { ...mine } : { ...(this.kind === 'set' ? setParams(mine) : typeParams(this.col)), ...mine };
   }
   /** The definition may be another one. True if the filter is too. */
   refresh(): boolean {
     const next = this.gather();
     const before = this.params;
+    if (this.multi) { this.params = next; return this.multi.refresh((def) => wanted(this.col, def)!); }
     const keys = new Set([...Object.keys(next), ...Object.keys(before)]);
     if ([...keys].every((k) => next[k] === before[k] || (typeof next[k] !== 'function' && same(next[k], before[k]) && !JSON.stringify(next[k] ?? null).includes('displayKey')))) return true;
     this.params = next;
@@ -215,6 +254,7 @@ export class Slot<T = any> {
   }
   get gui(): HTMLElement {
     if (this.comp) return this.comp.getGui();
+    if (this.multi) return this.multi.gui;
     if (this.form !== null) return this.form;
     const { params, face } = this;
     const form = this.form = document.createElement('form');
@@ -246,7 +286,7 @@ export class Slot<T = any> {
     this.timer = 0;
     if (what === 'apply') {
       this.settle(this.state ? this.state.model : this.model, {});
-      if (closeOnApply) this.close?.(e);
+      if (closeOnApply) this.shut(e);
       return;
     }
     this.state = what === 'cancel' || what === 'reset' || !this.byButton ? null : { model: null, valid: true };
@@ -254,8 +294,8 @@ export class Slot<T = any> {
     this.face.show(what === 'cancel' ? this.model : null);
     // a button says that it was pressed even if that changes nothing
     if (what === 'reset' || (what === 'clear' && !this.byButton)) this.filters.commit(this, null);
-    if (what === 'cancel') { if (closeOnApply) this.close?.(e); }
-    else if (what === 'reset' && closeOnApply && this.byButton) this.close?.();
+    if (what === 'cancel') { if (closeOnApply) this.shut(e); }
+    else if (what === 'reset' && closeOnApply && this.byButton) this.shut();
     this.dress();
   }
   private dress(): void { if (this.apply) this.apply.disabled = this.state?.valid === false; }
@@ -264,7 +304,7 @@ export class Slot<T = any> {
   edited(model: ColumnFilterModel | null, valid: boolean, how?: 'now' | 'hold', extra: Change = { afterFloatingFilter: false, afterDataChange: false }): void {
     this.state = { model, valid };
     this.dress();
-    this.filters.grid.emit('filterModified', { column: this.col, filterInstance: this.instance });
+    this.filters.grid.emit('filterModified', { column: this.col, filterInstance: (this.up ?? this).instance });
     if (!valid) return;
     clearTimeout(this.timer);
     this.timer = 0;
@@ -287,6 +327,7 @@ export class Slot<T = any> {
   }
   /** The model was set from outside the form. */
   follow(): void {
+    if (this.multi) { for (const p of this.multi.parts) { p.given = p.model; if (!p.comp) p.follow(); } return; }
     clearTimeout(this.timer);
     this.timer = 0;
     this.state = null;
@@ -294,13 +335,15 @@ export class Slot<T = any> {
     this.dress();
   }
   /** The values to choose from changed. */
-  revalued(): void { if (this.close) this.ui?.refresh?.(); }
+  revalued(): void { if (this.live) this.ui?.refresh?.(); }
   edge(back: boolean): void { this.ui?.edge?.(back); }
   attached(container: string, focus = true): void {
-    if (this.comp) this.comp.afterGuiAttached?.({ container, hidePopup: () => this.close?.(), suppressFocus: !focus });
+    if (this.multi) this.multi.attached(container, focus);
+    else if (this.comp) this.comp.afterGuiAttached?.({ container, hidePopup: () => this.shut(), suppressFocus: !focus });
     else this.face.attached(focus);
   }
   detached(): void {
+    if (this.multi) { this.multi.detached(); return; }
     if (this.comp) { this.comp.afterGuiDetached?.(); return; }
     if (this.timer !== 0) { clearTimeout(this.timer); this.timer = 0; this.commit(); }
     const { face } = this;
@@ -312,7 +355,9 @@ export class Slot<T = any> {
   }
   destroy(): void {
     this.close?.();
+    this.out?.()();
     clearTimeout(this.timer);
+    this.multi?.destroy();
     this.values?.destroy();
     this.ui?.destroy();
     this.comp?.destroy?.();
@@ -320,7 +365,7 @@ export class Slot<T = any> {
 }
 
 /** What stands under a header in the floating filter row. */
-interface Floating { el: HTMLElement; follow(model: ColumnFilterModel | null, change: any): void; destroy?(): void }
+export interface Floating { el: HTMLElement; follow(model: ColumnFilterModel | null, change: any): void; destroy?(): void }
 
 /** Shows the filter in words, where it cannot be changed. */
 function readOnly(slot: Slot, className = ''): Floating {
@@ -347,8 +392,8 @@ class TypedFloating implements Floating {
     const { params, choices, say, col, kind } = slot;
     this.type = choices.first;
     const number = kind === 'number' && !typedAsText(params);
-    const own = col.colDef.floatingFilterComponentParams ?? {};
-    const field = this.field = new Field({ kind: number ? 'number' : 'text', clear: () => { clearTimeout(this.timer); this.sync(); }, changed: () => { if (!params.readOnly) this.later(); }, autoComplete: own.browserAutoComplete ?? params.browserAutoComplete });
+    const own = slot.def.floatingFilterComponentParams ?? {};
+    const field = this.field = new Field({ kind: number ? 'number' : 'text', clear: () => { clearTimeout(this.timer); this.sync(); }, changed: () => { if (!slot.fixed) this.later(); }, autoComplete: own.browserAutoComplete ?? params.browserAutoComplete });
     const { input } = field;
     if (number) { this.words = new Field(); this.words.disabled = true; }
     if (kind === 'number') guard(input, params.allowedCharPattern);
@@ -362,7 +407,7 @@ class TypedFloating implements Floating {
       f.search(hint !== null);
       this.el.append(f.el);
     }
-    if (!params.readOnly) field.el.addEventListener('keydown', (e) => this.later(e));
+    if (!slot.fixed) field.el.addEventListener('keydown', (e) => this.later(e));
     this.editable(this.fits(this.type));
   }
   private later(e?: KeyboardEvent): void {
@@ -370,7 +415,7 @@ class TypedFloating implements Floating {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.sync(e), this.slot.patience) as unknown as number;
   }
-  private fits(type: string | null | undefined): boolean { return !this.slot.params.readOnly && type != null && this.slot.choices.inputs(type) === 1; }
+  private fits(type: string | null | undefined): boolean { return !this.slot.fixed && type != null && this.slot.choices.inputs(type) === 1; }
   private editable(on: boolean): void {
     if (!this.words) { this.field.disabled = !on; return; }
     this.field.el.classList.toggle('ag-hidden', !on);
@@ -418,10 +463,10 @@ class DateFloating implements Floating {
     this.date.hint('', say('ariaFilterInput', `${col.title()} Filter Input`, [col.title()]));
     this.box.append(this.date.el);
     this.el.append(this.words.el, this.box);
-    this.date.disabled = slot.params.readOnly === true;
+    this.date.disabled = slot.fixed;
     this.editable(this.fits(this.type));
   }
-  private fits(type: string | null | undefined): boolean { return !this.slot.params.readOnly && type != null && this.slot.choices.inputs(type) === 1; }
+  private fits(type: string | null | undefined): boolean { return !this.slot.fixed && type != null && this.slot.choices.inputs(type) === 1; }
   private editable(on: boolean): void { this.words.el.classList.toggle('ag-hidden', on); this.box.classList.toggle('ag-hidden', !on); }
   follow(model: ColumnFilterModel | null, change: any): void {
     if (change?.afterFloatingFilter || change?.afterDataChange) return;
@@ -441,10 +486,9 @@ class DateFloating implements Floating {
 /** A floating filter component of the page's own. */
 function ownFloating(filters: Filters, slot: Slot, Own: any, open: () => void): Floating {
   const comp = new Own();
-  const { col } = slot;
   comp.init?.({
     ...slot.common, filterParams: { ...slot.common, ...slot.params }, currentParentModel: () => slot.model,
-    parentFilterInstance: (use: (instance: any) => void) => use(slot.instance), showParentFilter: open, ...col.colDef.floatingFilterComponentParams,
+    parentFilterInstance: (use: (instance: any) => void) => use(slot.instance), showParentFilter: open, ...slot.def.floatingFilterComponentParams,
   });
   return { el: comp.getGui(), follow: (m, change) => comp.onParentModelChanged?.(m, change), destroy: () => comp.destroy?.() };
 }
@@ -463,6 +507,8 @@ export class Filters<T = any> {
   private open: { slot: Slot<T>; container: string; source: HTMLElement; menu: HTMLElement } | null = null;
   /** The columns whose filter was used, in that order, which is the one they are told in. */
   private used = new Set<Column<T>>();
+  /** The one that is changing now. */
+  mover: Slot<T> | null = null;
 
   constructor(readonly grid: Grid<T>) { this.quick = new QuickFilter(grid, this); }
 
@@ -472,13 +518,13 @@ export class Filters<T = any> {
     for (const s of this.slots.values()) s.destroy();
   }
 
-  common(col: Column<T>): any {
+  common(col: Column<T>, part?: Slot<T>): any {
     const { api, options: { context } } = this.grid;
     return {
       api, context, column: col, colDef: col.colDef,
-      getValue: (node: RowNode<T>, column?: any) => this.value(column ? this.grid.column(column) ?? col : col, node),
-      doesRowPassOtherFilter: (node: RowNode<T>) => this.rowTest(col)(node),
-      filterChangedCallback: (extra?: object) => { const s = this.slots.get(col.colId); if (s) this.told(s, extra); },
+      getValue: (node: RowNode<T>, column?: any) => (part && !column ? part.value(node) : this.value(column ? this.grid.column(column) ?? col : col, node)),
+      doesRowPassOtherFilter: (node: RowNode<T>) => (part ? this.others(part) : this.rowTest(col))(node),
+      filterChangedCallback: (extra?: object) => { const s = part ?? this.slots.get(col.colId); if (s) this.told(s, extra); },
       filterModifiedCallback: () => this.grid.emit('filterModified', { column: col, filterInstance: this.slots.get(col.colId)?.instance }),
     };
   }
@@ -509,13 +555,14 @@ export class Filters<T = any> {
       const kept = col === slot.col && want !== null && want.kind === slot.kind && want.Own === slot.Own && slot.refresh();
       if (kept) {
         // the definition may read the rows in another way
-        slot.values?.recount();
+        for (const s of slot.multi?.parts ?? [slot]) s.values?.recount();
         const { model } = slot;
         const next = model && slot.handler.accept(model);
         if (next !== model) { this.write(slot.col, next); slot.follow(); other.push({ col: slot.col, gone: false }); }
         continue;
       }
       if (slot.active) other.push({ col: slot.col, gone: true });
+      if (this.used.has(slot.col)) this.grid.emit('filterDestroyed', { source: col === slot.col ? 'paramsUpdated' : 'columnChanged', column: slot.col });
       slot.destroy();
       this.slots.delete(id);
       this.used.delete(slot.col);
@@ -559,20 +606,38 @@ export class Filters<T = any> {
   }
 
   /** Whether anything but the filter of one column keeps rows out. */
-  narrows(but: Column<T>): boolean { return this.quick.rowTest() !== null || this.grid.externalFilter() || this.tests().some(({ col }) => col !== but && !this.grid.filtersTotals(col)); }
-  private *valued(): Generator<Slot<T>> { for (const s of this.slots.values()) if (s.values) yield s; }
+  narrows({ col: but, up }: Slot<T>): boolean { return (up !== null && up.multi!.active) || this.quick.rowTest() !== null || this.grid.externalFilter() || this.tests().some(({ col }) => col !== but && !this.grid.filtersTotals(col)); }
+  /** Whether a row passes everything but one filter, which may be one of several on its column. */
+  others(slot: Slot<T>): (node: RowNode<T>) => boolean {
+    const rest = this.rowTest(slot.col);
+    if (!slot.up) return rest;
+    const beside = slot.up.multi!.test(slot);
+    return (node) => beside(node) && rest(node);
+  }
+  /** All filters there are, with those in others instead of these. */
+  private *each(): Generator<Slot<T>> { for (const s of this.slots.values()) if (s.multi) yield* s.multi.parts; else yield s; }
+  private *valued(): Generator<Slot<T>> { for (const s of this.each()) if (s.values) yield s; }
   /** A row came, or says something else. */
-  rowIn(node: RowNode<T>): void { this.quick.forget(node); for (const s of this.slots.values()) s.values?.touch(node); }
-  rowOut(node: RowNode<T>): void { for (const s of this.slots.values()) s.values?.drop(node); }
+  rowIn(node: RowNode<T>): void { this.quick.forget(node); for (const s of this.valued()) s.values!.touch(node); }
+  rowOut(node: RowNode<T>): void { for (const s of this.valued()) s.values!.drop(node); }
   /** There are other values to choose from, so that a model may have some that are gone. */
   valuesMoved(slot: Slot<T>): void {
     const { model, col } = slot;
-    if (this.slots.get(col.colId) !== slot) return;
+    const whole = slot.up ?? slot;
+    if (this.slots.get(col.colId) !== whole) return;
     const next = model && slot.handler.accept(model);
-    if (next !== model) this.write(col, next);
+    if (next !== model) this.keep(slot, next);
     slot.revalued();
     if (next !== model) this.grid.filterChanged([col], 'columnFilter');
-    else if (model) this.cells.get(col)?.inner?.follow(model, null);
+    else if (model) this.cells.get(col)?.inner?.follow(whole.model, null);
+  }
+  private keep(slot: Slot<T>, model: ColumnFilterModel | null): void { this.write(slot.col, slot.up ? slot.up.multi!.with(slot, model) : model); }
+  /** Sets the model of one of several filters on a column and tells nobody. */
+  putPart(slot: Slot<T>, model: ColumnFilterModel | null): void {
+    this.used.add(slot.col);
+    slot.given = model;
+    this.keep(slot, model && slot.handler.accept(model));
+    slot.follow();
   }
 
   /** Sets the model of one column from the code and tells nobody. */
@@ -583,6 +648,11 @@ export class Filters<T = any> {
     const before = slot.model;
     const { state } = slot;
     let taken = model ?? null;
+    if (slot.multi) {
+      this.write(col, slot.multi.take(taken));
+      slot.follow();
+      return !same(before, slot.model);
+    }
     if (slot.comp) {
       slot.comp.setModel?.(model ?? null);
       this.write(col, slot.comp.getModel?.() ?? null);
@@ -614,22 +684,25 @@ export class Filters<T = any> {
   commit(slot: Slot<T>, model: ColumnFilterModel | null, extra: Change = {}): void {
     this.used.add(slot.col);
     slot.given = model;
-    this.write(slot.col, model);
+    this.keep(slot, model);
     this.changed(slot, extra);
   }
   /** A filter of the page's own says that it changed. */
   private told(slot: Slot<T>, extra: object = {}): void {
-    if (slot.comp) this.write(slot.col, slot.comp.getModel?.() ?? null);
+    if (slot.comp) this.keep(slot, slot.comp.getModel?.() ?? null);
     this.changed(slot, extra);
   }
   private changed(slot: Slot<T>, extra: object): void {
+    this.mover = slot;
     this.grid.filterChanged([slot.col], 'columnFilter', extra);
+    this.mover = null;
   }
   /** Tells the floating filters and the page's own filters that something is filtered another way. */
   announce(by: Column<T> | undefined, extra: object): void {
-    for (const s of this.valued()) { s.values!.narrowed(); if (s.col !== by) s.revalued(); }
+    const other = (s: Slot<T>) => s.col !== by || (s.up !== null && s !== this.mover);
+    for (const s of this.valued()) { s.values!.narrowed(); if (other(s)) s.revalued(); }
     for (const col of this.used) this.cells.get(col)?.inner?.follow(this.slots.get(col.colId)?.model ?? null, { source: 'columnFilter', columns: [col], ...extra });
-    for (const s of this.slots.values()) if (s.col !== by) s.comp?.onAnyFilterChanged?.();
+    for (const s of this.each()) if (other(s)) s.comp?.onAnyFilterChanged?.();
   }
   /** Drops the filter of a column, to be made anew when next asked for. */
   drop(col: Column<T>): void {
@@ -646,48 +719,43 @@ export class Filters<T = any> {
     if (active) this.grid.filterChanged([col], 'api');
     else this.grid.view.headerChanged();
   }
-  newRows(): void { for (const s of this.slots.values()) s.comp?.onNewRowsLoaded?.(); }
+  newRows(): void { for (const s of this.each()) s.comp?.onNewRowsLoaded?.(); }
 
   // ── the popup ────────────────────────────────────────────────────────────────────────────────
 
   hide(e?: Event): void { this.open?.slot.close?.(e); }
-  get openFor(): Column<T> | null { return this.open?.slot.col ?? null; }
+  /** The button that a filter is open under. */
+  get openAt(): HTMLElement | null { return this.open?.source ?? null; }
 
   /** True if it is open now. */
   toggle(col: Column<T>, source: HTMLElement, container: string): boolean {
-    const own = this.open?.source === source;
+    const own = this.open?.source === source || this.grid.menus.openAt === source;
     this.hide();
-    if (!own) this.show(col, source, container);
+    if (own) this.grid.menus.hide();
+    else this.show(col, source, container);
     return !own;
   }
   /** Opens the filter under its button, or under the header where there is none. */
   show(col: Column<T>, button: HTMLElement, container: string): void {
     this.hide();
     const { grid } = this;
+    grid.menus.hide();
+    const { legacy } = grid.menus;
+    if (legacy && grid.menus.tabbed && this.allows(col)) { grid.menus.tabs(col, button, true); return; }
     const slot = this.allows(col) ? this.slot(col) : null;
     if (!slot) { warnOnce(`column "${col.colId}" has no filter to show`); return; }
     this.used.add(col);
-    const menu = div('ag-menu ag-filter-menu', 'presentation');
+    const told = slot.out?.();
+    const menu = div(legacy ? 'ag-menu' : 'ag-menu ag-filter-menu', 'presentation');
     const box = div('ag-filter');
-    menu.setAttribute('aria-label', grid.say('ariaLabelColumnFilter', 'Column Filter'));
+    menu.setAttribute('aria-label', container === 'columnMenu' ? grid.say('ariaLabelColumnMenu', 'Column Menu') : grid.say('ariaLabelColumnFilter', 'Column Filter'));
     box.append(slot.gui);
     menu.append(box);
     // Tab goes round in it
-    menu.addEventListener('keydown', (e) => {
-      if (e.key !== 'Tab') return;
-      const stops = [...menu.querySelectorAll<HTMLElement>('input,button,select,textarea,a[href],[tabindex]')].filter((x) => x.tabIndex >= 0 && !x.matches(':disabled') && x.getClientRects().length > 0);
-      // what is off can be come by, but not gone to
-      const on = stops.filter((x) => !x.closest('.ag-disabled'));
-      if (on.length === 0) { e.preventDefault(); slot.edge(e.shiftKey); return; }
-      const { activeElement } = menu.getRootNode() as Document;
-      const ahead = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
-      if (stops.some((x) => (activeElement!.compareDocumentPosition(x) & ahead) > 0)) return;
-      e.preventDefault();
-      on[e.shiftKey ? on.length - 1 : 0].focus();
-    });
+    menu.addEventListener('keydown', (e) => cycle(menu, e, (back) => slot.edge(back)));
     const visible = (on: boolean) => grid.emit('columnMenuVisibleChanged', { visible: on, switchingTab: false, key: container, column: col, columnGroup: null });
     const hide = slot.popups.add({
-      el: menu, anchor: button, place: 'under', gap: 4, nudge: -4, modal: true, toggles: true,
+      el: menu, anchor: button, place: 'under', gap: legacy ? 0 : 4, nudge: legacy ? 0 : -4, modal: true, toggles: true, type: container === 'columnMenu' ? 'columnMenu' : 'columnFilter', about: { column: col, node: null },
       closed: (e) => {
         const by = e ?? closing;
         const source = this.open?.source ?? button;
@@ -705,7 +773,41 @@ export class Filters<T = any> {
     button.classList.add('ag-has-menu-open');
     slot.attached(container);
     grid.emit('filterOpened', { column: col, source: 'COLUMN_MENU', eGui: box });
+    told?.();
     visible(true);
+  }
+  /** Gives the filter to a menu that has it next to other things, until that says it is done with it. */
+  lend(col: Column<T>, close: (e?: Event) => void): { el: HTMLElement; enter: () => void; back: () => void } | null {
+    const slot = this.slot(col);
+    if (!slot) return null;
+    this.used.add(col);
+    const told = slot.out?.();
+    const el = div('ag-filter');
+    el.append(slot.gui);
+    slot.close = close;
+    this.grid.emit('filterOpened', { column: col, source: 'COLUMN_MENU', eGui: el });
+    told?.();
+    return { el, enter: () => slot.attached('columnMenu'), back: () => { slot.close = null; slot.detached(); this.grid.emit('filterClosed', { column: col }); } };
+  }
+  /** Shows the filter in an element of the side bar's until `out` or until it is wanted elsewhere. */
+  showIn(col: Column<T>, el: HTMLElement, focus: boolean, out: () => void): Slot<T> | null {
+    const slot = this.slot(col);
+    if (!slot) return null;
+    slot.close?.();
+    this.used.add(col);
+    const box = div('ag-filter');
+    box.append(slot.gui);
+    el.replaceChildren(box);
+    slot.out = () => {
+      slot.out = null;
+      slot.detached();
+      el.replaceChildren();
+      out();
+      return () => this.grid.emit('filterClosed', { column: col });
+    };
+    slot.attached('toolPanel', focus);
+    this.grid.emit('filterOpened', { column: col, source: 'TOOLBAR', eGui: box });
+    return slot;
   }
   showFor(col: Column<T>): void {
     const { view } = this.grid;
@@ -737,7 +839,7 @@ export class Filters<T = any> {
   /** The button in a column's header that opens its filter, unless there is one under it. */
   headerButton(col: Column<T>): HTMLElement | null {
     const { colDef: d } = col;
-    if (!this.allows(col) || d.suppressHeaderFilterButton || (d.floatingFilter && !d.suppressFloatingFilterButton)) return null;
+    if (!this.allows(col) || this.grid.menus.legacy || d.suppressHeaderFilterButton || (d.floatingFilter && !d.suppressFloatingFilterButton)) return null;
     let el = this.buttons.get(col);
     if (!el) {
       const made = el = document.createElement('span');
@@ -748,6 +850,15 @@ export class Filters<T = any> {
       this.buttons.set(col, el);
     }
     el.classList.toggle('ag-filter-active', this.isActive(col));
+    return el;
+  }
+  /** Shows next to a column's name that it is filtered, where there is no button for its filter to show it. */
+  mark(col: Column<T>): HTMLElement | null {
+    if (!(this.grid.menus.legacy || col.colDef.suppressHeaderFilterButton) || !this.isActive(col)) return null;
+    const el = document.createElement('span');
+    el.className = 'ag-header-icon ag-header-label-icon ag-filter-icon';
+    el.setAttribute('aria-hidden', 'true');
+    el.append(icon('filter'));
     return el;
   }
   /** What stands in the floating filter row for a column. It is the same element each time, for the sake of what is being typed. */
@@ -783,13 +894,14 @@ export class Filters<T = any> {
     const hides = d.suppressFloatingFilterButton === true;
     cell.body.className = hides ? 'ag-floating-filter-full-body' : 'ag-floating-filter-body';
     cell.button.parentElement!.classList.toggle('ag-hidden', hides || !on);
-    cell.button.classList.toggle('ag-filter-active', !hides && on && this.isActive(col));
+    cell.button.classList.toggle('ag-filter-active', !hides && on && !this.grid.menus.legacy && this.isActive(col));
     return cell;
   }
   private makeFloating(slot: Slot<T>, cell: FloatingCell<T>): Floating {
-    const { floatingFilterComponent: own } = slot.col.colDef;
+    const { floatingFilterComponent: own } = slot.def;
     const Own = typeof own === 'string' ? this.grid.options.components?.[own] : own;
     if (Own) return ownFloating(this, slot, Own, () => cell.open());
+    if (slot.multi) return new MultiFloating(slot, (part) => this.makeFloating(part, cell));
     if (slot.kind === 'custom') return readOnly(slot);
     if (slot.kind === 'set') return readOnly(slot, ' ag-set-floating-filter-input');
     return slot.kind === 'date' ? new DateFloating(slot) : new TypedFloating(slot);

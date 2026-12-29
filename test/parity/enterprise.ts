@@ -12,6 +12,7 @@ import { play } from './selection';
 import { setFilters } from './setfilters';
 import { customTotals } from './customtotals';
 import { groupEdits } from './groupedit';
+import { multiFilters, panels } from './panels';
 import { sticky } from './sticky';
 
 type Lib = { createGrid: (host: HTMLElement, options: any) => any };
@@ -273,8 +274,11 @@ async function run(seed: number, steps: number, pivot: boolean, layouts = false,
 }
 
 const many = (from: number, pivot: boolean, layouts = false, totals = false) => Promise.all(Array.from({ length: (globalThis as any).ONLY ? 1 : 16 }, async (_, i) => ({ name: `run ${from + i}`, failed: await run(from + i, 30, layouts ? (from + i) % 4 === 0 : pivot, layouts, totals).catch((e) => `threw ${e.stack ?? e}`) })));
+const WHOLE = [ag, { createGrid: (host: any, o: any) => own.createGrid(host, o, { modules: [own.AllEnterpriseModule] }) }];
 Object.assign(globalThis, {
-  entFilters: (from: number) => setFilters([ag, { createGrid: (host: any, o: any) => own.createGrid(host, o, { modules: [own.AllEnterpriseModule] }) }], from, (globalThis as any).ONLY ? 1 : 6, 30),
+  entPanels: (from: number) => panels(WHOLE, from, (globalThis as any).ONLY ? 1 : 6, 30),
+  entMulti: (from: number) => multiFilters(WHOLE, from, (globalThis as any).ONLY ? 1 : 6, 30),
+  entFilters: (from: number) => setFilters(WHOLE, from, (globalThis as any).ONLY ? 1 : 6, 30),
   LIBS,
   entTotals: (from: number) => many(from, false, false, true).then((all) => { console.log(`entTotals: AG Grid looked again ${again} times`); return all; }),
   entCustomTotals: (from: number) => customTotals(LIBS, from, (globalThis as any).ONLY ? 1 : 24, 16),

@@ -1,5 +1,6 @@
 import type { Column } from './columns';
-import type { ColGroupDef } from './types';
+import type { Grid } from './grid';
+import type { ColGroupDef, HeaderLocation } from './types';
 
 /** A group of columns as defined, or as made for a pivot key. Neighbouring columns of it share a header. */
 export class ColumnGroup<T = any> {
@@ -8,7 +9,7 @@ export class ColumnGroup<T = any> {
   parent: ColumnGroup<T> | null = null;
   expanded: boolean;
 
-  constructor(readonly groupId: string, public def: ColGroupDef<T>) { this.expanded = def.openByDefault === true; }
+  constructor(readonly groupId: string, public def: ColGroupDef<T>, private grid?: Grid<T>) { this.expanded = def.openByDefault === true; }
 
   get level(): number { return this.parent === null ? 0 : this.parent.level + 1; }
 
@@ -25,6 +26,12 @@ export class ColumnGroup<T = any> {
       if (show !== undefined) changes = true;
     }
     return open && closed && changes;
+  }
+
+  /** What it is called in some place, for definitions that make a difference. */
+  nameAt(location: HeaderLocation): string {
+    const { headerValueGetter: f, headerName = '' } = this.def;
+    return typeof f === 'function' ? String(f({ colDef: this.def, columnGroup: this, providedColumnGroup: this, column: null, location, api: this.grid?.api, context: this.grid?.options.context } as any) ?? '') : headerName;
   }
 
   getGroupId(): string { return this.groupId; }

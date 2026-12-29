@@ -71,7 +71,7 @@ export class Editing<T = any> {
   private badRows = new Map<RowNode<T>, string[]>();
 
   constructor(private grid: Grid<T>, private view: View<T>) {
-    this.popups = new Popups(view.root);
+    this.popups = new Popups(view.root, (what) => grid.options.postProcessPopup?.({ ...what, api: grid.api, context: grid.options.context }));
     for (const el of [view.header, ...view.areas]) el.addEventListener('focusout', (e) => this.left(e));
   }
 
@@ -247,7 +247,7 @@ export class Editing<T = any> {
       wrap.append(gui);
       // a key that closed the editor is not to open it again
       wrap.addEventListener('keydown', (e) => { if (this.opens.get(edit) === o && !this.view.focus.leaves(e, node, col, true)) params.onKeyDown(e); });
-      o.hide = this.popups.add({ el: wrap, anchor: cell.el, place: (place ?? editor.getPopupPosition?.()) === 'under' ? 'under' : 'over', modal: this.grid.options.stopEditingWhenCellsLoseFocus === true, closed: (e) => this.popupClosed(o, e) });
+      o.hide = this.popups.add({ el: wrap, anchor: cell.el, place: (place ?? editor.getPopupPosition?.()) === 'under' ? 'under' : 'over', modal: this.grid.options.stopEditingWhenCellsLoseFocus === true, type: 'popupCellEditor', about: { column: col, node }, closed: (e) => this.popupClosed(o, e) });
     } else {
       if (cell.el.contains(this.active)) cell.el.focus({ preventScroll: true });
       this.view.lend(cell, gui);

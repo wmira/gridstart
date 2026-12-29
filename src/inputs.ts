@@ -109,14 +109,14 @@ export class Tick {
   readonly input = document.createElement('input');
   readonly wrap: HTMLElement;
   readonly text: HTMLElement;
-  constructor(private kind: 'checkbox' | 'radio-button', text = '', change?: () => void) {
+  constructor(private kind: 'checkbox' | 'radio-button' | 'toggle-button', text = '', change?: () => void) {
     const { input } = this;
     this.el = div(`ag-labeled ag-label-align-right ag-${kind} ag-input-field`, 'presentation');
     this.text = div(`ag-input-field-label ag-label ag-${kind}-label`);
     this.text.id = newId();
     this.text.textContent = text;
     this.wrap = div(`ag-wrapper ag-input-wrapper ag-${kind}-input-wrapper`, 'presentation');
-    input.type = kind === 'checkbox' ? 'checkbox' : 'radio';
+    input.type = kind === 'radio-button' ? 'radio' : 'checkbox';
     input.className = `ag-input-field-input ag-${kind}-input`;
     input.setAttribute('aria-labelledby', this.text.id);
     this.wrap.append(input);

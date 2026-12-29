@@ -626,9 +626,10 @@ export class Focus<T = any> {
     } else if (sideways) {
       if (this.headerTo(e, this.beside2(head, key === 'ArrowLeft' ? -1 : 1))) e.preventDefault();
     } else if (key === 'ArrowUp' || key === 'ArrowDown') {
-      if (this.vertical(head, key === 'ArrowDown', e)) e.preventDefault();
+      if (key === 'ArrowDown' && own && e.altKey && head.column && grid.menus.byKey(head.column)) e.preventDefault();
+      else if (this.vertical(head, key === 'ArrowDown', e)) e.preventDefault();
     } else if (key === 'Enter') {
-      if (own && (e.ctrlKey || e.metaKey) && head.column && !head.column.colDef.suppressHeaderFilterButton && grid.filters.allows(head.column)) { e.preventDefault(); grid.filters.showFor(head.column); } else if (own) head.press(e);
+      if (own && (e.ctrlKey || e.metaKey) && head.column && grid.menus.legacy) { if (grid.menus.byKey(head.column)) e.preventDefault(); } else if (own && (e.ctrlKey || e.metaKey) && head.column && !head.column.colDef.suppressHeaderFilterButton && grid.filters.allows(head.column)) { e.preventDefault(); grid.filters.showFor(head.column); } else if (own) head.press(e);
     }
     else if (own && [' ', 'PageUp', 'PageDown', 'Home', 'End'].includes(key)) {
       e.preventDefault();

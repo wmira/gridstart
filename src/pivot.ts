@@ -61,7 +61,7 @@ export function buildPivot<T>(grid: Grid<T>, engine: Engine, before: PivotResult
       options.processPivotResultColGroupDef?.(def);
       if (g) g.def = def;
       else {
-        g = new ColumnGroup<T>(id, def);
+        g = new ColumnGroup<T>(id, def, grid);
         g.expanded = def.openByDefault ?? opened;
       }
     }

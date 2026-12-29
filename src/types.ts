@@ -153,6 +153,7 @@ export interface ColDef<T = any, V = any> {
   type?: string | string[];
   cellDataType?: boolean | string;
   headerName?: string;
+  headerValueGetter?: (params: HeaderValueGetterParams<T>) => string;
   headerClass?: string | string[] | ((params: any) => string | string[] | undefined);
   headerTooltip?: string;
   context?: any;
@@ -279,11 +280,37 @@ export interface ColDef<T = any, V = any> {
 
   onCellClicked?: (event: any) => void;
   onCellDoubleClicked?: (event: any) => void;
+  onCellContextMenu?: (event: any) => void;
   onCellValueChanged?: (event: any) => void;
+
+  /** What people may do with it in the panels and menus. */
+  enableRowGroup?: boolean;
+  enablePivot?: boolean;
+  suppressColumnsToolPanel?: boolean;
+  suppressFiltersToolPanel?: boolean;
+  toolPanelClass?: ToolPanelClass<T>;
+  columnChooserParams?: ColumnChooserParams<T>;
+  /** Which tabs its menu has with `columnMenu: 'legacy'`, in this order. */
+  menuTabs?: ColumnMenuTab[];
+  enableValue?: boolean;
+  /** What they may total it with; anything unless given. */
+  allowedAggFuncs?: string[];
+  suppressHeaderMenuButton?: boolean;
+  suppressHeaderContextMenu?: boolean;
+  /** What is in the menu on its cells. */
+  contextMenuItems?: MenuItems<T> | GetContextMenuItems<T>;
+  /** What is in the menu on its header, there only or also in the lists of columns. */
+  mainMenuItems?: MenuItems<T> | GetMainMenuItems<T>;
+  columnMenuItems?: MenuItems<T> | GetColumnMenuItems<T>;
 }
 export interface ColGroupDef<T = any> {
   headerName?: string;
+  headerValueGetter?: (params: HeaderValueGetterParams<T>) => string;
   groupId?: string;
+  /** Leaves it and its columns out of the panel with the columns. */
+  suppressColumnsToolPanel?: boolean;
+  suppressFiltersToolPanel?: boolean;
+  toolPanelClass?: ToolPanelClass<T>;
   children: (ColDef<T> | ColGroupDef<T>)[];
   headerClass?: string | string[] | ((params: any) => string | string[] | undefined);
   headerTooltip?: string;
@@ -291,6 +318,9 @@ export interface ColGroupDef<T = any> {
   columnGroupShow?: 'open' | 'closed';
   /** Its columns stay side by side. */
   marryChildren?: boolean;
+  suppressHeaderContextMenu?: boolean;
+  mainMenuItems?: MenuItems<T> | GetMainMenuItems<T>;
+  columnMenuItems?: MenuItems<T> | GetColumnMenuItems<T>;
   /** On pivot result groups, set by the grid. */
   pivotKeys?: string[];
 }
@@ -330,7 +360,23 @@ export interface SimpleFilterModel {
 }
 export interface CombinedFilterModel { filterType?: string; operator: 'AND' | 'OR'; conditions: SimpleFilterModel[] }
 export interface SetFilterModel { filterType?: 'set'; values: (string | null)[] }
-export type ColumnFilterModel = SimpleFilterModel | CombinedFilterModel | SetFilterModel;
+/** The models of the filters in a multi filter, in their order, with null for those that do not filter. */
+export interface MultiFilterModel { filterType?: 'multi'; filterModels: any[] | null }
+export type ColumnFilterModel = SimpleFilterModel | CombinedFilterModel | SetFilterModel | MultiFilterModel;
+/** One of the filters in a multi filter. */
+export interface MultiFilterDef<T = any> {
+  filter?: any;
+  filterParams?: any;
+  /** All of it at once, or behind a line to press. 'inline' by default. */
+  display?: 'inline' | 'accordion' | 'subMenu';
+  /** What the line to press says. */
+  title?: string;
+  floatingFilterComponent?: any;
+  floatingFilterComponentParams?: any;
+  filterValueGetter?: ColDef<T>['filterValueGetter'];
+}
+/** The `filterParams` of 'agMultiColumnFilter'. */
+export interface MultiFilterParams<T = any> { filters?: MultiFilterDef<T>[]; readOnly?: boolean }
 export type FilterModel = Record<string, ColumnFilterModel>;
 
 export interface RowDataTransaction<T = any> { add?: T[] | null; addIndex?: number | null; remove?: T[] | null; update?: T[] | null }
@@ -467,15 +513,127 @@ export type AutoSizeStrategy = { continuous?: boolean } & (
 
 export interface GetQuickFilterTextParams<T = any> extends GridCommon<T> { value: any; node: RowNode<T>; data: T; column: Column<T>; colDef: ColDef<T> }
 
+/** An entry in a menu. */
+export interface MenuItemDef<T = any> {
+  name: string;
+  disabled?: boolean;
+  shortcut?: string;
+  action?: (params: IMenuActionParams<T>) => void;
+  /** Shows a tick, or the room for one. */
+  checked?: boolean;
+  menuItemRole?: 'menuitem' | 'menuitemcheckbox' | 'menuitemradio';
+  /** An element, or HTML. */
+  icon?: Element | string;
+  cssClasses?: string[];
+  tooltip?: string;
+  suppressCloseOnSelect?: boolean;
+  /** Further entries, or something with an element of its own to show. */
+  subMenu?: (MenuItemDef<T> | string)[] | { getGui(): HTMLElement };
+  subMenuRole?: 'dialog' | 'grid' | 'listbox' | 'menu' | 'tree';
+  /** Draws the entry in place of the grid: a class, or the name of one in `components`. */
+  menuItem?: string | (new () => IMenuItemComp);
+  menuItemParams?: any;
+}
+export interface IMenuActionParams<T = any> extends GridCommon<T> { column: Column<T> | null; columnGroup: ColumnGroup<T> | null; node: RowNode<T> | null; value: any }
+export interface IMenuItemComp {
+  init?(params: any): void;
+  getGui(): HTMLElement;
+  /** True has the grid give its element the looks and habits of the other entries, or all but those it names. */
+  configureDefaults?(): boolean | Record<string, boolean>;
+  setActive?(active: boolean): void;
+  setExpanded?(expanded: boolean): void;
+  select?(): void;
+  destroy?(): void;
+}
+/** Entries of the grid's own go by their names, as in `defaultItems`. */
+export type MenuItems<T = any> = (string | MenuItemDef<T>)[];
+export interface GetContextMenuItemsParams<T = any> extends GridCommon<T> { column: Column<T> | null; node: RowNode<T> | null; value: any; defaultItems: string[] | undefined; event?: MouseEvent }
+export interface GetMainMenuItemsParams<T = any> extends GridCommon<T> { column: Column<T> | null; columnGroup: ColumnGroup<T> | null; defaultItems: string[] }
+export type ColumnMenuTab = 'filterMenuTab' | 'generalMenuTab' | 'columnsMenuTab';
+export type ColumnMenuItemsSource = 'columnMenu' | 'columnsToolPanel' | 'columnChooser';
+export interface GetColumnMenuItemsParams<T = any> extends GetMainMenuItemsParams<T> { source: ColumnMenuItemsSource }
+type Later<T> = MenuItems<T> | Promise<MenuItems<T>>;
+export type GetContextMenuItems<T = any> = (params: GetContextMenuItemsParams<T>) => Later<T>;
+export type GetMainMenuItems<T = any> = (params: GetMainMenuItemsParams<T>) => Later<T>;
+export type GetColumnMenuItems<T = any> = (params: GetColumnMenuItemsParams<T>) => Later<T>;
+export interface PostProcessPopupParams<T = any> extends GridCommon<T> {
+  /** What it is: 'contextMenu', 'columnMenu', 'subMenu', 'columnFilter', 'popupCellEditor', 'columnChooser' or 'aggFuncSelect'. */
+  type: string;
+  ePopup: HTMLElement;
+  column?: Column<T> | null;
+  rowNode?: RowNode<T> | null;
+  /** What was clicked to have it, or the press of the right button that was. */
+  eventSource?: HTMLElement | null;
+  mouseEvent?: MouseEvent | null;
+}
+
+export type HeaderLocation = 'columnDrop' | 'columnToolPanel' | 'csv' | 'filterToolPanel' | 'header' | null;
+export interface HeaderValueGetterParams<T = any> extends GridCommon<T> { colDef: ColDef<T> | ColGroupDef<T>; column?: Column<T> | null; columnGroup?: ColumnGroup<T> | null; providedColumnGroup: ColumnGroup<T> | null; location: HeaderLocation }
+export type ToolPanelClass<T = any> = string | string[] | ((params: GridCommon<T> & { column: Column<T> | null; columnGroup: ColumnGroup<T> | null; colDef: ColDef<T> | null; colGroupDef: ColGroupDef<T> | null }) => string | string[] | undefined);
+
+export interface ToolPanelDef {
+  id: string;
+  labelKey: string;
+  labelDefault: string;
+  iconKey: string;
+  minWidth?: number;
+  maxWidth?: number;
+  width?: number;
+  toolPanel?: any;
+  toolPanelParams?: any;
+  /** Where the panel is to be instead of next to the rows. */
+  parent?: HTMLElement | null;
+}
+export interface SideBarDef {
+  toolPanels?: (ToolPanelDef | string)[];
+  defaultToolPanel?: string;
+  hiddenByDefault?: boolean;
+  position?: 'left' | 'right';
+  hideButtons?: boolean;
+}
+export interface ColumnLabelParams<T = any> extends GridCommon<T> { displayName: string; column: Column<T> | null; columnGroup: ColumnGroup<T> | null; source: 'columnsToolPanel' | 'columnChooser' }
+/** What the lists of columns have in common. */
+export interface ColumnListParams<T = any> {
+  suppressColumnFilter?: boolean;
+  suppressColumnSelectAll?: boolean;
+  suppressColumnExpandAll?: boolean;
+  contractColumnSelection?: boolean;
+  suppressColumnMove?: boolean;
+  suppressSyncLayoutWithGrid?: boolean;
+  columnLabelRenderer?: any;
+  columnLabelRendererParams?: any;
+  columnLabelRendererSelector?: (params: ColumnLabelParams<T>) => { component?: any; params?: any } | undefined;
+}
+export interface ColumnChooserParams<T = any> extends ColumnListParams<T> { columnLayout?: (ColDef<T> | ColGroupDef<T>)[] }
+export interface FiltersPanelParams<T = any> {
+  suppressExpandAll?: boolean;
+  suppressFilterSearch?: boolean;
+  suppressSyncLayoutWithGrid?: boolean;
+  initialState?: { expandedGroupIds: string[]; expandedColIds: string[] };
+  onStateUpdated?: () => void;
+  api?: GridApi<T>;
+  context?: any;
+}
+export interface ColumnsPanelParams<T = any> extends ColumnListParams<T> {
+  suppressRowGroups?: boolean;
+  suppressValues?: boolean;
+  suppressPivots?: boolean;
+  suppressPivotMode?: boolean;
+  /** With 'apply' nothing changes until that is pressed. */
+  buttons?: ('apply' | 'cancel' | 'reset')[];
+  initialState?: { expandedGroupIds: string[] };
+  onStateUpdated?: () => void;
+}
+
 export const EVENTS = [
   'gridReady', 'firstDataRendered', 'gridPreDestroyed', 'gridSizeChanged', 'viewportChanged', 'bodyScroll',
   'modelUpdated', 'rowDataUpdated', 'pinnedRowDataChanged', 'virtualColumnsChanged', 'asyncTransactionsFlushed', 'sortChanged', 'filterChanged',
-  'filterModified', 'filterOpened', 'filterClosed', 'filterDestroyed', 'columnMenuVisibleChanged',
+  'filterModified', 'filterOpened', 'filterClosed', 'filterDestroyed', 'columnMenuVisibleChanged', 'contextMenuVisibleChanged',
   'rowSelected', 'selectionChanged', 'rowGroupOpened', 'expandOrCollapseAll', 'columnRowGroupChanged', 'columnValueChanged',
-  'columnPivotChanged', 'columnPivotModeChanged', 'pivotMaxColumnsExceeded', 'columnGroupOpened',
-  'newColumnsLoaded', 'displayedColumnsChanged', 'columnMoved', 'columnVisible', 'columnPinned', 'columnResized', 'columnHeaderClicked',
-  'dragStarted', 'dragStopped', 'cellFocused', 'cellFocusCleared', 'headerFocused', 'cellKeyDown',
-  'cellClicked', 'cellDoubleClicked', 'cellValueChanged', 'cellEditRequest', 'rowClicked', 'rowDoubleClicked',
+  'columnPivotChanged', 'columnPivotModeChanged', 'pivotMaxColumnsExceeded', 'columnGroupOpened', 'columnsReset', 'toolPanelVisibleChanged', 'toolPanelSizeChanged',
+  'newColumnsLoaded', 'displayedColumnsChanged', 'columnMoved', 'columnVisible', 'columnPinned', 'columnResized', 'columnHeaderClicked', 'columnHeaderContextMenu',
+  'dragStarted', 'dragStopped', 'dragCancelled', 'cellFocused', 'cellFocusCleared', 'headerFocused', 'cellKeyDown',
+  'cellClicked', 'cellDoubleClicked', 'cellContextMenu', 'cellValueChanged', 'cellEditRequest', 'rowClicked', 'rowDoubleClicked',
   'cellSelectionChanged', 'rangeSelectionChanged', 'cellSelectionDeleteStart', 'cellSelectionDeleteEnd', 'rangeDeleteStart', 'rangeDeleteEnd',
   'fillStart', 'fillEnd', 'cutStart', 'cutEnd', 'pasteStart', 'pasteEnd',
   'cellEditingStarted', 'cellEditingStopped', 'rowEditingStarted', 'rowEditingStopped', 'rowValueChanged',
@@ -598,6 +756,37 @@ export interface GridOptions<T = any> extends Handlers<T> {
   undoRedoCellEditingLimit?: number;
   statusBar?: { statusPanels: StatusPanelDef<T>[] };
 
+  /** The menus are there once AG Grid Enterprise's modules were registered, or if one of these says what is to be in them. */
+  getContextMenuItems?: GetContextMenuItems<T>;
+  getMainMenuItems?: GetMainMenuItems<T>;
+  /** The same for headers and for the lists of columns, and it goes before `getMainMenuItems`. */
+  getColumnMenuItems?: GetColumnMenuItems<T>;
+  suppressContextMenu?: boolean;
+  /** Ctrl with the right button opens the grid's menu too, rather than the browser's. */
+  allowContextMenuWithControlKey?: boolean;
+  /** Keeps the browser's menu away also where the grid has none. */
+  preventDefaultOnContextMenu?: boolean;
+  /** 'legacy' has one menu with tabs, opened by the button in the header only. */
+  columnMenu?: 'legacy' | 'new';
+  /** False shows the button in a header only while the mouse is on it. */
+  suppressMenuHide?: boolean;
+  /** For what is in the panels that columns are dropped on. */
+  getColumnDropZoneMenuItems?: (params: GridCommon<T> & { column: Column<T>; source: 'rowGroup' | 'pivot' | 'aggregation'; defaultItems: string[] }) => MenuItems<T> | Promise<MenuItems<T>>;
+
+  sideBar?: SideBarDef | string | string[] | boolean | null;
+  /** What the rows are grouped by, and pivoted by, above the headers. */
+  rowGroupPanelShow?: 'always' | 'onlyWhenGrouping' | 'never';
+  pivotPanelShow?: 'always' | 'onlyWhenPivoting' | 'never';
+  rowGroupPanelSuppressSort?: boolean;
+  pivotPanelSuppressSort?: boolean;
+  /** Columns can be dragged from the side bar to between the headers. */
+  allowDragFromColumnsToolPanel?: boolean;
+  /** The panels show what the rows are grouped, pivoted and totalled by, but nobody can change it there. */
+  functionsReadOnly?: boolean;
+
+  /** Lets the page change menus, filters, editors and lists that float over the grid. */
+  postProcessPopup?: (params: PostProcessPopupParams<T>) => void;
+
   suppressMovableColumns?: boolean;
   /** Columns move when they are dropped, not while they are dragged. */
   suppressMoveWhenColumnDragging?: boolean;
@@ -612,6 +801,8 @@ export interface GridOptions<T = any> extends Handlers<T> {
   groupDefaultExpanded?: number;
   /** Grouping by a column hides it and ungrouping shows it again, unless this says not to. */
   suppressGroupChangesColumnVisibility?: boolean | 'suppressHideOnGroup' | 'suppressShowOnUngroup';
+  /** How many of the columns the rows are grouped by people cannot take away, counted from the first; -1 for all. */
+  groupLockGroupColumns?: number;
   /** Groups in one column, one column for each level, rows across all columns, or columns of the page's own with `showRowGroup`. */
   groupDisplayType?: 'singleColumn' | 'multipleColumns' | 'groupRows' | 'custom';
   /** Draws group rows for 'groupRows' in place of the grid. */

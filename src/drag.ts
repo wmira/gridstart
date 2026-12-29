@@ -1,6 +1,7 @@
 import type { Column } from './columns';
 import { moved, type Grid } from './grid';
 import type { ColumnGroup } from './groups';
+import { icon } from './inputs';
 import { div, type Head, type View } from './view';
 import { autoSize, growToName, sizing, takesNext, total } from './widths';
 
@@ -11,11 +12,37 @@ const THRESHOLD = 4;
 /** Near the edges the columns scroll by, faster and faster, and after some tries at the very end get pinned there. */
 const EDGE = 50, SCROLL_EVERY = 100, SCROLL_MOST = 100, TRIES = 7;
 
-/** Headers on the move. */
-interface Moving<T> {
+/** What is dragged: headers, lines of a list of columns, or what a zone for them holds. */
+export interface Load<T = any> {
+  kind: 'header' | 'list' | 'pill';
   cols: Column<T>[];
   /** Those under this very header, of a group in several parts. */
   part: Column<T>[];
+  name: string;
+  /** The zone it is dragged out of. */
+  from?: Zone<T>;
+  /** Who is told to have hidden columns that were dragged out of the grid. */
+  source?: string;
+  /** Whether it may be put among the headers, which these always may. */
+  onRows?: boolean;
+}
+/** Somewhere to drop columns, besides on the rows. */
+export interface Zone<T = any> {
+  readonly el: HTMLElement;
+  /** The sign to show with what is dragged, or null if it cannot go there. */
+  enter(load: Load<T>, e: PointerEvent): string | null;
+  over(load: Load<T>, e: PointerEvent): void;
+  leave(load: Load<T>): void;
+  drop(load: Load<T>): void;
+  /** The drag was called off. */
+  cancel(load: Load<T>): void;
+}
+
+/** Headers on the move. */
+interface Moving<T> extends Load<T> {
+  /** The zone it is over, if any, and whether it is over the grid at all. */
+  zone: Zone<T> | null;
+  within: boolean;
   /** Which were visible to begin with. */
   shown: Set<Column<T>>;
   lane: Lane;
@@ -41,6 +68,7 @@ export class Drag<T = any> {
   /** Ends whatever drag there is, without its last step. */
   private cancel: (() => void) | null = null;
   private resizing: Column<T> | ColumnGroup<T> | null = null;
+  readonly zones = new Set<Zone<T>>();
 
   constructor(private grid: Grid<T>, private view: View<T>) {}
 
@@ -63,7 +91,7 @@ export class Drag<T = any> {
       handle.addEventListener('dblclick', (e) => { e.stopPropagation(); this.fitHeader(head); });
       el.append(handle);
     }
-    if ((head.column ? cols : head.group!.columns).every((c) => c.isMovable()) && !grid.options.suppressMovableColumns) {
+    if (((head.column ? cols : head.group!.columns).every((c) => c.isMovable()) && !grid.options.suppressMovableColumns) || (head.column && this.goesInZones(head.column))) {
       el.addEventListener('pointerdown', (e) => {
         // fingers scroll the header instead
         if (e.pointerType !== 'touch' && !(e.target as Element).closest('input,button')) this.move(e, head, cols);
@@ -86,7 +114,7 @@ export class Drag<T = any> {
       win.removeEventListener('keydown', key, true);
       doc.removeEventListener('selectstart', no, true);
     };
-    const told = (type: 'dragStarted' | 'dragStopped') => this.grid.emit(type, { target: e.target });
+    const told = (type: 'dragStarted' | 'dragStopped' | 'dragCancelled') => this.grid.emit(type, { target: e.target });
     const begin = () => {
       started = true;
       told('dragStarted');
@@ -112,7 +140,7 @@ export class Drag<T = any> {
       on.end(m);
       told('dragStopped');
     };
-    const stop = () => { off(); if (started) { on.cancel(); told('dragStopped'); } };
+    const stop = () => { off(); if (started) { told('dragCancelled'); on.cancel(); } };
     const key = (k: KeyboardEvent) => { if (k.key === 'Escape' && started) { k.stopPropagation(); stop(); } };
     const no = (s: Event) => s.preventDefault();
     this.cancel = stop;
@@ -155,11 +183,23 @@ export class Drag<T = any> {
   // ── moving ───────────────────────────────────────────────────────────────────────────────────
 
   private move(e: PointerEvent, head: Head<T>, all: Column<T>[]): void {
-    const { grid, view } = this;
-    const { options } = grid;
+    const { view } = this;
     // in the order they are on display, and then the rest
     const cols = [...view.columns.filter((c) => all.includes(c)), ...all.filter((c) => c.index < 0)];
-    const name = head.column ? head.column.title() : head.group!.group.def.headerName ?? '';
+    this.carry(e, { kind: 'header', cols, part: head.column ? cols : head.group!.columns, name: head.column ? head.column.title() : head.group!.group.def.headerName ?? '', source: 'uiColumnMoved' });
+  }
+
+  /** Whether a column that stays where it is can still be dragged somewhere to group by it. */
+  private goesInZones({ colDef: d }: Column<T>): boolean {
+    const { rowGroupPanelShow: rows, pivotPanelShow: pivots } = this.grid.options;
+    return (d.enableRowGroup === true && !!rows && rows !== 'never') || (d.enablePivot === true && !!pivots && pivots !== 'never');
+  }
+
+  /** Has columns come along with the pointer once that moves. */
+  carry(e: PointerEvent, load: Load<T>): void {
+    const { grid, view } = this;
+    const { options } = grid;
+    const { cols, part } = load;
     const finish = () => {
       const m = this.moving!;
       clearInterval(m.timer);
@@ -170,22 +210,30 @@ export class Drag<T = any> {
     this.track(e, THRESHOLD, {
       start: () => {
         const ghost = div('ag-dnd-ghost gridstart-ghost');
-        ghost.textContent = name;
+        const sign = document.createElement('span');
+        sign.className = 'ag-dnd-ghost-icon';
+        const label = div('ag-dnd-ghost-label');
+        label.textContent = load.name;
+        ghost.append(sign, label);
         const at = view.root.getRootNode();
         (at instanceof ShadowRoot ? at : view.root.ownerDocument.body).append(ghost);
-        const part = head.column ? cols : head.group!.columns;
-        this.moving = { cols, part, shown: new Set(cols.filter((c) => c.isVisible())), lane: part[0].pinned, inside: false, last: null, mark: null, event: e, way: 0, near: null, timer: 0, ticks: 0, tries: 0, ghost };
+        this.moving = { ...load, zone: null, within: true, shown: new Set(cols.filter((c) => c.isVisible())), lane: part[0].pinned, inside: false, last: null, mark: null, event: e, way: 0, near: null, timer: 0, ticks: 0, tries: 0, ghost };
       },
       move: (m) => this.moveTo(m),
       end: () => {
         const m = this.moving!;
-        if (m.inside && options.suppressMoveWhenColumnDragging) this.drop(m);
+        if (m.zone) m.zone.drop(m);
+        else if (m.inside && options.suppressMoveWhenColumnDragging) this.drop(m);
         else if (m.last) grid.moveColumns(m.last.cols, m.last.to, 'uiColumnMoved', true);
         finish();
       },
-      cancel: finish,
+      cancel: () => { const m = this.moving!; m.zone?.cancel(m); finish(); },
     });
   }
+
+  private sign(name: string): void { this.moving!.ghost.firstElementChild!.replaceChildren(icon(name)); }
+  /** Whether what is dragged may be put among the rows' own headers. */
+  private onRows(m: Moving<T>): boolean { return m.kind === 'header' || m.onRows === true; }
 
   private moveTo(e: PointerEvent): void {
     const { grid, view } = this;
@@ -197,22 +245,39 @@ export class Drag<T = any> {
     // beside the grid too, as far as the header goes on out of view, with room for the scrollbar
     const bar = view.scroller.offsetWidth - view.scroller.clientWidth;
     const inside = [box, view.header.getBoundingClientRect()].some((b, i) => e.clientX >= b.left && e.clientX < b.right + i * bar && e.clientY >= b.top && e.clientY < b.bottom);
-    const hides = !grid.options.suppressDragLeaveHidesColumns;
-    if (!inside) {
-      if (!m.inside) return;
+    const hides = !grid.options.suppressDragLeaveHidesColumns && this.onRows(m);
+    const hit = (view.root.getRootNode() as Document | ShadowRoot).elementFromPoint(e.clientX, e.clientY);
+    const zone = [...this.zones].find((z) => z.el.contains(hit)) ?? null;
+    const floats = view.popups.has(hit);
+    const all = view.root.getBoundingClientRect();
+    const within = inside || floats || zone !== null || (e.clientX >= all.left && e.clientX < all.right && e.clientY >= all.top && e.clientY < all.bottom);
+    const elsewhere = !inside || zone !== null || floats || !this.onRows(m);
+    if (elsewhere && m.inside) {
       m.inside = false;
       m.last = null;
       this.still(m);
       this.unmark(m);
-      m.ghost.classList.toggle('gridstart-ghost-hides', hides);
-      if (hides) grid.showColumns(m.cols.filter((c) => !c.colDef.lockVisible), false, 'uiColumnMoved');
+    }
+    if (m.zone !== zone) m.zone?.leave(m);
+    if (within !== m.within) {
+      m.within = within;
+      m.ghost.classList.toggle('gridstart-ghost-hides', hides && !within);
+      if (hides && !within) grid.showColumns(m.cols.filter((c) => !c.colDef.lockVisible), false, m.source);
+      else if (hides) grid.showColumns(m.cols.filter((c) => m.shown.has(c)), true, m.source);
+    }
+    if (elsewhere) {
+      if (zone === null) { m.zone = null; this.sign(within || !hides ? 'not-allowed' : 'eye-slash'); return; }
+      if (m.zone !== zone) { m.zone = zone; this.sign(zone.enter(m, e) ?? 'not-allowed'); }
+      zone.over(m, e);
       return;
     }
+    m.zone = null;
     const x = e.clientX - box.left;
     const back = !m.inside;
     if (back) {
-      m.ghost.classList.remove('gridstart-ghost-hides');
-      if (hides) grid.showColumns(m.cols.filter((c) => m.shown.has(c)), true, 'uiColumnMoved');
+      this.sign('arrows');
+      // one from a list may have been hidden before
+      if (m.kind === 'list') grid.showColumns(m.cols, true, 'uiColumnDragged');
     }
     // only now, as those that are back may have made the pinned sections wider
     const lane = this.laneAt(e);

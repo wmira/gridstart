@@ -2,7 +2,7 @@ import type { Grid } from './grid';
 import type { RowNode } from './node';
 import { planFor } from './groupedit';
 import { ColumnGroup } from './groups';
-import type { ColDef, ColGroupDef, ColumnState, EditableCallback, IAggFunc, IAggFuncResult, SortDirection } from './types';
+import type { ColDef, ColGroupDef, ColumnState, EditableCallback, IAggFunc, IAggFuncResult, HeaderLocation, SortDirection } from './types';
 import { warnOnce } from './warn';
 
 export const AUTO_COLUMN = 'ag-Grid-AutoColumn';
@@ -16,14 +16,13 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   suppressHeaderFilterButton getQuickFilterText dateComponent dateComponentParams rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
   pivot initialPivot pivotIndex initialPivotIndex pivotComparator pivotSort initialPivotSort pivotKeys pivotValueColumn columnGroupShow showRowGroup
   valueParser editable groupRowEditable groupRowValueSetter cellEditor cellEditorParams cellEditorSelector cellEditorPopup cellEditorPopupPosition singleClickEdit suppressPaste suppressFillHandle useValueFormatterForExport useValueParserForImport
-  onCellClicked onCellDoubleClicked onCellValueChanged checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
+  onCellClicked onCellDoubleClicked onCellContextMenu onCellValueChanged suppressHeaderMenuButton suppressHeaderContextMenu contextMenuItems mainMenuItems columnMenuItems allowedAggFuncs enableRowGroup enableValue enablePivot
+  headerValueGetter suppressColumnsToolPanel suppressFiltersToolPanel toolPanelClass columnChooserParams menuTabs
+  checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
   headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes pinned initialPinned lockPinned lockPosition lockVisible resizable
   suppressMovable suppressAutoSize suppressNavigable suppressKeyboardEvent suppressHeaderKeyboardEvent`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
-const COL_QUIET = new Set(`enableRowGroup enableValue enablePivot
-  suppressHeaderMenuButton suppressHeaderContextMenu suppressColumnsToolPanel
-  suppressFiltersToolPanel allowedAggFuncs
-  chartDataType menuTabs unSortIcon pivotTotalColumnIds`.split(/\s+/));
+const COL_QUIET = new Set(`chartDataType unSortIcon pivotTotalColumnIds`.split(/\s+/));
 
 export class AggResult implements IAggFuncResult {
   constructor(readonly value: number | null, readonly count?: number) {}
@@ -197,8 +196,7 @@ export class Column<T = any> {
     return this.aggFunc !== null || this.grid.rowAgg >= 0 ? node.aggData?.[this.colId] : undefined;
   }
 
-  filterValue(node: RowNode<T>): any {
-    const get = this.colDef.filterValueGetter;
+  filterValue(node: RowNode<T>, get = this.colDef.filterValueGetter): any {
     return get ? get({ ...this.params(node), getValue: (id) => this.grid.column(id)?.dataValue(node) ?? null }) : this.dataValue(node);
   }
 
@@ -379,7 +377,14 @@ export class Column<T = any> {
   isPinnedRight(): boolean { return this.pinned === 'right'; }
   getPinned(): 'left' | 'right' | null { return this.pinned; }
 
-  get name(): string { return this.colDef.headerName ?? (this.colDef.field === undefined ? '' : words(this.colDef.field)); }
+  get name(): string { return this.nameAt('header'); }
+  /** What it is called in some place, for definitions that make a difference. */
+  nameAt(location: HeaderLocation): string {
+    const { colDef, grid: { api, options: { context } } } = this;
+    const { headerValueGetter: f, headerName, field } = colDef;
+    if (typeof f === 'function') return String(f({ colDef, column: this, columnGroup: null, providedColumnGroup: null, location, api, context } as any) ?? '');
+    return headerName ?? (field === undefined ? '' : words(field));
+  }
 
   /** The header's text: "sum(Price)" for a totalled column while grouping or pivoting. */
   title(): string {
@@ -428,7 +433,7 @@ export function mergeDef<T>(grid: Grid<T>, d: ColDef<T>): ColDef<T> {
 }
 const RIGHT: ColDef = { cellClass: 'ag-right-aligned-cell', headerClass: 'ag-right-aligned-header' };
 
-const GROUP_KEYS = new Set(['headerName', 'groupId', 'children', 'headerClass', 'headerTooltip', 'openByDefault', 'columnGroupShow', 'pivotKeys', 'marryChildren']);
+const GROUP_KEYS = new Set(['headerName', 'groupId', 'children', 'headerClass', 'headerTooltip', 'openByDefault', 'columnGroupShow', 'pivotKeys', 'marryChildren', 'suppressHeaderContextMenu', 'mainMenuItems', 'columnMenuItems', 'headerValueGetter', 'suppressColumnsToolPanel', 'suppressFiltersToolPanel', 'toolPanelClass']);
 
 /** Columns and groups for new definitions, keeping the state of those that were there before. */
 export function buildColumns<T>(grid: Grid<T>, defs: (ColDef<T> | ColGroupDef<T>)[], before: Column<T>[], groupsBefore: Map<string, ColumnGroup<T>>): { columns: Column<T>[]; groups: Map<string, ColumnGroup<T>> } {
@@ -457,7 +462,7 @@ export function buildColumns<T>(grid: Grid<T>, defs: (ColDef<T> | ColGroupDef<T>
       for (const [k, v] of Object.entries(def)) if (!GROUP_KEYS.has(k) && v) warnOnce(`column group option "${k}" is not supported yet`);
       const id = unique(def.groupId);
       const known = groupsBefore.get(id);
-      const g = known ?? new ColumnGroup<T>(id, def);
+      const g = known ?? new ColumnGroup<T>(id, def, grid);
       g.def = def;
       g.parent = parent;
       g.children = d.children.map((x) => build(x, g));

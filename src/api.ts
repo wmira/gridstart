@@ -4,7 +4,7 @@ import { ColumnGroup, inner } from './groups';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, setWidths } from './widths';
-import type { ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
+import type { ColumnChooserParams, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
 
 type Keys<T> = ColKey<T> | ColKey<T>[];
 
@@ -234,18 +234,25 @@ export class GridApi<T = any> {
     return (this.#grid.pivoting ? [...this.#grid.columns, ...all] : all).map((c) => c.state());
   }
   applyColumnState(params: ApplyColumnStateParams): boolean { return this.#grid.applyState(params); }
-  resetColumnState(): void {
-    const fresh = (c: Column<T>) => { const d = c.colDef; return {
-      colId: c.colId, hide: d.hide ?? d.initialHide ?? false, pinned: d.pinned !== undefined ? d.pinned : d.initialPinned ?? null, width: d.width ?? d.initialWidth, flex: d.flex ?? d.initialFlex ?? null,
-      sort: d.sort ?? d.initialSort ?? null, sortIndex: d.sortIndex ?? d.initialSortIndex ?? null, aggFunc: d.aggFunc ?? d.initialAggFunc ?? null,
-      rowGroup: d.rowGroup ?? d.initialRowGroup ?? (d.rowGroupIndex ?? d.initialRowGroupIndex) != null, rowGroupIndex: d.rowGroupIndex ?? d.initialRowGroupIndex ?? null,
-      pivot: d.pivot ?? d.initialPivot ?? (d.pivotIndex ?? d.initialPivotIndex) != null, pivotIndex: d.pivotIndex ?? d.initialPivotIndex ?? null,
-      pivotSort: d.pivotSort !== undefined ? d.pivotSort : d.initialPivotSort !== undefined ? d.initialPivotSort : 'asc' as const,
-    }; };
-    const { columns, serviceColumns } = this.#grid;
-    const defined = columns.slice().sort((a, b) => a.nth - b.nth);
-    this.#grid.applyState({ state: [...serviceColumns, ...defined].map(fresh), applyOrder: true });
-  }
+  resetColumnState(): void { this.#grid.resetState(); }
+  // menus
+  showContextMenu(params?: { rowNode?: RowNode<T> | null; column?: Column<T> | null; value?: any; x?: number; y?: number }): void { this.#grid.menus.showContext(params); }
+  showColumnMenu(key: ColKey<T>): void { const c = this.#grid.column(key); if (c) this.#grid.menus.showColumn(c); }
+  showColumnChooser(params?: ColumnChooserParams<T>): void { this.#grid.menus.chooser.show(null, params); }
+  hideColumnChooser(): void { this.#grid.menus.chooser.hide(); }
+
+  isSideBarVisible(): boolean { return this.#grid.view.side.visible; }
+  setSideBarVisible(show: boolean): void { this.#grid.view.side.show(show); }
+  setSideBarPosition(position: 'left' | 'right'): void { this.#grid.view.side.place(position); }
+  getSideBar(): SideBarDef | undefined { return this.#grid.view.side.described; }
+  openToolPanel(key: string, parent?: HTMLElement | null): void { this.#grid.view.side.openPanel(key, 'api', parent); }
+  closeToolPanel(): void { this.#grid.view.side.close(); }
+  getOpenedToolPanel(): string | null { return this.#grid.view.side.opened; }
+  isToolPanelShowing(): boolean { return this.#grid.view.side.opened !== null; }
+  refreshToolPanel(): void { this.#grid.view.side.refresh(); }
+  getToolPanelInstance<P = any>(id: string): P | undefined { return this.#grid.view.side.instance(id); }
+
+  hidePopupMenu(): void { this.#grid.menus.hide(); this.#grid.filters.hide(); }
   setColumnsPinned(keys: ColKey<T>[], pinned: ColDef['pinned']): void { this.#grid.pinColumns(this.#cols(keys), pinned); }
   isPinning(): boolean { return this.isPinningLeft() || this.isPinningRight(); }
   isPinningLeft(): boolean { return this.getDisplayedLeftColumns().length > 0; }

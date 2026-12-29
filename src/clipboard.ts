@@ -107,6 +107,11 @@ export class Clipboard<T = any> {
     if (ranges.list.length > 0) this.send(this.joined(ranges.list), params);
   }
 
+  /** Whether cutting would empty anything. */
+  get cuts(): boolean { const { cell } = this.view.focus; const node = cell && this.view.focus.nodeAt(cell); return !!node && cell!.column.isCellEditable(node); }
+  /** Whether the grid may ask for what is on the clipboard. */
+  get reads(): boolean { return !this.grid.options.suppressClipboardApi && !this.grid.options.suppressClipboardPaste && !!this.view.root.ownerDocument.defaultView?.navigator.clipboard?.readText; }
+
   cut(source: 'api' | 'ui'): void {
     if (this.grid.options.suppressCutToClipboard) return;
     this.grid.emit('cutStart', { source });

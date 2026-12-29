@@ -8,7 +8,10 @@ import { nodeOf } from './engine';
 import type { Grid } from './grid';
 import type { HeaderGroup } from './groups';
 import type { RowNode } from './node';
+import type { Popups } from './popup';
 import { Ranges } from './ranges';
+import { DropPanels } from './droppanels';
+import { SideBar } from './sidebar';
 import { StatusBar } from './statusbar';
 import { Undo } from './undo';
 import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, CellRendererSelectorResult, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
@@ -133,7 +136,11 @@ function check({ input }: Box, checked: boolean | undefined, disabled: boolean, 
 
 /** Draws the lines in view into recycled row elements, touching only what changed. */
 export class View<T = any> {
-  readonly root = div('ag-root-wrapper ag-root gridstart', 'grid');
+  readonly root = div('ag-root-wrapper gridstart', 'presentation');
+  /** Where the headers and rows are, beside the side bar. */
+  readonly main = div('ag-root', 'grid');
+  readonly side: SideBar<T>;
+  readonly drops: DropPanels<T>;
   readonly scroller = div('ag-body-viewport', 'presentation');
   readonly header = div('ag-header', 'rowgroup');
   readonly body = div('ag-center-cols-container', 'rowgroup');
@@ -149,6 +156,7 @@ export class View<T = any> {
   readonly ranges: Ranges<T>;
   readonly clipboard: Clipboard<T>;
   readonly editing: Editing<T>;
+  get popups(): Popups { return this.editing.popups; }
   readonly undo: Undo<T>;
   readonly status: StatusBar<T>;
   /** The state of the ranges that the headers were last marked for. */
@@ -196,16 +204,22 @@ export class View<T = any> {
     this.editing = new Editing(grid, this);
     this.undo = new Undo(grid);
     this.status = new StatusBar(grid, this);
+    this.side = new SideBar(grid);
+    this.drops = new DropPanels(grid);
     root.setAttribute('grid-id', grid.id);
     if (grid.options.styleNonce) style.nonce = grid.options.styleNonce;
     style.textContent = CSS;
     overlay.setAttribute('role', 'status');
     scroller.append(header, this.sticky.top, pens.top, body, this.sticky.bottom, pens.bottom);
-    root.append(style, this.focus.before, scroller, this.focus.after, this.status.el, overlay);
+    this.main.append(this.focus.before, scroller, this.focus.after, overlay);
+    const middle = div('ag-root-wrapper-body', 'presentation');
+    middle.append(this.main, this.side.el);
+    root.append(style, this.drops.el, middle, this.status.el);
     host.append(root);
     const at = { left: 0 };
     scroller.addEventListener('scroll', () => {
       this.paint();
+      this.popups.follow();
       const { scrollLeft: left, scrollTop: top } = scroller;
       grid.emit('bodyScroll', { left, top, direction: left !== at.left ? 'horizontal' : 'vertical' });
       at.left = left;
@@ -214,6 +228,7 @@ export class View<T = any> {
       el.addEventListener('click', (e) => this.clicked(e, 'Clicked'));
       el.addEventListener('dblclick', (e) => this.clicked(e, 'DoubleClicked'));
     }
+    scroller.addEventListener('contextmenu', (e) => this.rightClicked(e));
     this.observer = new ResizeObserver(() => {
       // the scroller's own size also changes when its scrollbar comes or goes
       if (scroller.clientWidth !== this.laidOut) {
@@ -237,6 +252,8 @@ export class View<T = any> {
     this.ranges.destroy();
     this.editing.destroy();
     this.status.destroy();
+    this.side.destroy();
+    this.drops.destroy();
     for (const r of this.everyRow()) this.empty(r);
     this.root.remove();
   }
@@ -265,9 +282,10 @@ export class View<T = any> {
   private get auto(): boolean { return this.grid.options.domLayout === 'autoHeight'; }
 
   optionsChanged(): void {
+    this.tellPanels();
     this.root.classList.toggle('ag-layout-auto-height', this.auto);
     this.root.classList.toggle('ag-selectable', this.grid.options.enableCellTextSelection === true);
-    this.root.setAttribute('aria-multiselectable', String(this.grid.selection.rules.mode === 'multi'));
+    this.main.setAttribute('aria-multiselectable', String(this.grid.selection.rules.mode === 'multi'));
     this.sizeHeader();
     this.showColumns(true);
     this.redraw();
@@ -309,7 +327,22 @@ export class View<T = any> {
     return changed;
   }
 
+  private telling = false;
+  /** The columns changed, or something about them, which the panels show too. They are told once for all of it. */
+  tellPanels(): void {
+    if (this.telling) return;
+    this.telling = true;
+    queueMicrotask(() => {
+      this.telling = false;
+      if (this.grid.destroyed) return;
+      this.drops.refresh();
+      this.side.changed();
+      this.grid.menus.changed();
+    });
+  }
+
   private takeColumns(resized: Column<T>[] | 'held' | null): boolean {
+    this.tellPanels();
     this.focus.note();
     const { left, centre, right, rows } = this.grid.arranged();
     const columns = [...left, ...centre, ...right];
@@ -371,7 +404,7 @@ export class View<T = any> {
     this.scroller.style.scrollPadding = `${this.headerHeight + this.penHeight('top')}px ${right}px ${this.penHeight('bottom')}px ${left}px`;
   }
 
-  headerChanged(): void { this.drawHeader(); }
+  headerChanged(): void { this.drawHeader(); this.tellPanels(); }
 
   /** Draws the headers of the columns in view, and of the groups over them. */
   private drawHeader(): void {
@@ -394,6 +427,7 @@ export class View<T = any> {
     for (const c of this.drawn) leaf.put(this.columnHeader(c, rows.length - (c.group === null ? 0 : c.group.level + 1), sorted, rows.length), c.pinned);
     this.focus.hush(() => settle(header, [...rows, leaf.el, ...(this.floats ? [this.drawFloats(rows.length + 1)] : [])]));
     grid.filters.redrawn();
+    grid.menus.redrawn();
     this.markHeader();
     this.ranges.markHeads();
     // the headers are other elements now
@@ -476,7 +510,7 @@ export class View<T = any> {
     const label = div('ag-header-group-cell-label', 'presentation');
     const text = document.createElement('span');
     text.className = 'ag-header-group-text';
-    text.textContent = def.headerName ?? '';
+    text.textContent = g.nameAt('header');
     label.append(text);
     if (this.ranges.on) el.addEventListener('click', (e) => { if (this.ranges.rules.columns && !(e.target as Element).closest('button')) this.ranges.columns(columns, e); });
     const toggle = () => { if (g.expandable) grid.openGroups([{ groupId: g.groupId, open: !g.expanded }]); };
@@ -540,11 +574,16 @@ export class View<T = any> {
       }
     }
     const filtered = c.isFilterActive();
+    const funnel = grid.filters.mark(c);
+    if (funnel) label.append(funnel);
     el.classList.toggle('ag-header-cell-filtered', filtered);
     el.append(label);
     const filter = grid.filters.headerButton(c);
     if (filter) el.append(filter);
-    if (grid.filters.allows(c)) el.setAttribute('aria-description', [...(filtered ? [grid.say('ariaColumnFiltered', 'Column Filtered')] : []), grid.say('ariaFilterColumn', 'Press CTRL ENTER to open filter')].join('. '));
+    const menu = grid.menus.headerButton(c);
+    if (menu) el.append(menu);
+    const told = !grid.filters.allows(c) ? '' : [...(filtered ? [grid.say('ariaColumnFiltered', 'Column Filtered')] : []), ...(grid.menus.legacy || c.colDef.suppressHeaderFilterButton ? [] : [grid.say('ariaFilterColumn', 'Press CTRL ENTER to open filter')])].join('. ');
+    if (told) el.setAttribute('aria-description', told);
     const selects = (e: MouseEvent | KeyboardEvent) => this.ranges.on && this.ranges.rules.columns && !e.altKey;
     const press = (e: MouseEvent) => {
       const { alwaysMultiSort, suppressMultiSort, multiSortKey } = grid.options;
@@ -704,8 +743,8 @@ export class View<T = any> {
     if (this.headsAt !== this.ranges.version) { this.headsAt = this.ranges.version; this.ranges.markHeads(); }
     this.status.update();
 
-    this.root.setAttribute('aria-rowcount', String(e.displayed + this.groupRows.length + 1 + grid.pinnedRows.top.length + grid.pinnedRows.bottom.length));
-    this.root.setAttribute('aria-colcount', String(this.columns.length));
+    this.main.setAttribute('aria-rowcount', String(e.displayed + this.groupRows.length + 1 + grid.pinnedRows.top.length + grid.pinnedRows.bottom.length));
+    this.main.setAttribute('aria-colcount', String(this.columns.length));
     this.showOverlay(e.displayed);
     const range = `${first} ${this.count}`;
     if (range !== this.seen) {
@@ -1292,6 +1331,29 @@ export class View<T = any> {
     }
     grid.emit(`row${what}`, common);
     if (what === 'Clicked' && !onToggle) grid.selection.act(node, e, 'rowClicked');
+  }
+
+  private rightClicked(e: MouseEvent): void {
+    const target = e.target as Element;
+    const { grid } = this;
+    if (this.header.contains(target)) {
+      const head = this.heads.find((h) => h.el.contains(target));
+      if (!head?.floating) grid.menus.onHeader(e, head?.column ?? null, head?.group?.group ?? null);
+      return;
+    }
+    // an editor has what the browser offers
+    if (target.closest('input,textarea,select,[contenteditable]') && !target.matches('[type=checkbox]')) return;
+    const r = this.rowOf(target);
+    const node = r?.node ?? null;
+    const column = r?.cells.find((c) => c.el.contains(target))?.col ?? null;
+    const value = node && column ? column.value(node) : null;
+    if (node && column) {
+      const extra = { node, data: node.data, rowIndex: r!.pos, rowPinned: node.rowPinned, event: e, column, colDef: column.colDef, value };
+      grid.emit('cellContextMenu', extra);
+      const own = column.colDef.onCellContextMenu;
+      if (own) setTimeout(() => own(grid.event('cellContextMenu', extra)), 0);
+    }
+    grid.menus.onCells(e, { node, column, value, group: null });
   }
 
   /** The group that a cell opens and closes. */
