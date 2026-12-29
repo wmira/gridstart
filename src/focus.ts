@@ -59,7 +59,9 @@ export class Focus<T = any> {
   /** The focus is on its way out rather than in. */
   private inside(e: FocusEvent): boolean { return e.relatedTarget !== this.before && e.relatedTarget !== this.after && this.view.root.contains(e.relatedTarget as Node | null); }
   private get active(): Element | null { return (this.view.root.getRootNode() as Document | ShadowRoot).activeElement; }
-  private get lastRow(): number { return this.grid.lines.count - 1; }
+  /** The first and the last row there is to go to, which are those of the page. */
+  private get firstRow(): number { return this.grid.lines.begin; }
+  private get lastRow(): number { return this.grid.lines.end - 1; }
   private pinned(where: 'top' | 'bottom'): RowNode<T>[] { return this.grid.pinnedRows[where]; }
 
   // ── cells ────────────────────────────────────────────────────────────────────────────────────
@@ -76,16 +78,17 @@ export class Focus<T = any> {
   drop(row: HTMLElement): void { if (row.contains(this.active)) (this.active as HTMLElement).blur(); }
 
   /** Rows went away, and with them maybe the one with the focus: then the nearest one above has it, or the header. */
-  settle(displayed: number): void {
+  settle(): void {
     const { cell } = this;
     if (!this.had || cell === null || this.taking || !this.placed) return;
     const { column } = cell;
     let { rowIndex, rowPinned } = cell;
     const counts = { top: this.pinned('top').length, bottom: this.pinned('bottom').length };
-    if (rowIndex < (rowPinned === null ? displayed : counts[rowPinned])) return;
-    if (rowPinned === null) rowIndex = displayed - 1;
+    const { firstRow, lastRow, grid: { pages, lines } } = this;
+    if (rowPinned === null ? lines.shows(rowIndex) : rowIndex < counts[rowPinned]) return;
+    if (rowPinned === null) rowIndex = lastRow < firstRow ? -1 : pages.on ? firstRow : lastRow;
     else rowIndex = counts[rowPinned] - 1;
-    if (rowIndex < 0 && rowPinned === 'bottom') { rowPinned = null; rowIndex = displayed - 1; }
+    if (rowIndex < 0 && rowPinned === 'bottom') { rowPinned = null; rowIndex = lastRow; }
     if (rowIndex < 0 && rowPinned === null) { rowPinned = 'top'; rowIndex = counts.top - 1; }
     if (rowIndex < 0) {
       this.had = this.placed = false;
@@ -201,17 +204,20 @@ export class Focus<T = any> {
     return node !== undefined && (this.grid.isFullWidth(node) || !at.column.isSuppressNavigable(node));
   }
 
+  private get parts(): { rowPinned: 'top' | 'bottom' | null; first: number; last: number }[] {
+    return [
+      { rowPinned: 'top', first: 0, last: this.pinned('top').length - 1 },
+      { rowPinned: null, first: this.firstRow, last: this.lastRow },
+      { rowPinned: 'bottom', first: 0, last: this.pinned('bottom').length - 1 },
+    ];
+  }
   /** The row above or below, on from the pinned ones into the others and back. */
   private beside(at: CellPosition<T>, by: 1 | -1): Pick<CellPosition<T>, 'rowIndex' | 'rowPinned'> | null {
-    const parts = [
-      { rowPinned: 'top' as const, count: this.pinned('top').length },
-      { rowPinned: null, count: this.lastRow + 1 },
-      { rowPinned: 'bottom' as const, count: this.pinned('bottom').length },
-    ];
+    const { parts } = this;
     let part = parts.findIndex((p) => p.rowPinned === at.rowPinned);
     const rowIndex = at.rowIndex + by;
-    if (rowIndex >= 0 && rowIndex < parts[part].count) return { rowIndex, rowPinned: at.rowPinned };
-    for (part += by; parts[part]; part += by) if (parts[part].count > 0) return { rowIndex: by > 0 ? 0 : parts[part].count - 1, rowPinned: parts[part].rowPinned };
+    if (rowIndex >= parts[part].first && rowIndex <= parts[part].last) return { rowIndex, rowPinned: at.rowPinned };
+    for (part += by; parts[part]; part += by) if (parts[part].last >= parts[part].first) return { rowIndex: by > 0 ? parts[part].first : parts[part].last, rowPinned: parts[part].rowPinned };
     return null;
   }
 
@@ -240,16 +246,16 @@ export class Focus<T = any> {
   /** Tells of the focus once more, without moving it. */
   again(e: Event): void { if (this.there) this.set(this.cell!, true, e, true); }
 
-  private reveal(at: CellPosition<T>): void {
-    if (at.rowPinned === null && !this.view.isStuck(at.rowIndex)) this.view.showRow(at.rowIndex, null);
+  private reveal(at: CellPosition<T>, far = false): void {
+    if (at.rowPinned === null && (far || !this.view.isStuck(at.rowIndex))) this.view.showRow(at.rowIndex, null);
     this.view.showColumn(at.column);
   }
 
-  /** Goes to a cell, or to the header for a row above the first. */
-  private go(to: CellPosition<T>, tabbed = false): boolean {
+  /** Goes to a cell, or to the header for a row above the first. `far` scrolls to where its row is even if that sticks in view. */
+  private go(to: CellPosition<T>, tabbed = false, far = false): boolean {
     if (to.rowIndex < 0) return this.goHeader({ headerRowIndex: this.headerRows + to.rowIndex, column: to.column }, -1);
     const { ranges } = this.view;
-    this.reveal(to);
+    this.reveal(to, far);
     if (tabbed) ranges.only(to);
     this.set(to, true);
     if (!tabbed) ranges.only(to);
@@ -366,10 +372,10 @@ export class Focus<T = any> {
       return true;
     }
     if (plain && (key === 'Home' || key === 'End')) {
-      const rowIndex = key === 'Home' ? 0 : this.lastRow;
+      const rowIndex = key === 'Home' ? this.firstRow : this.lastRow;
       const n = grid.api.getDisplayedRowAtIndex(rowIndex);
       const column = n && (key === 'Home' ? view.columns : [...view.columns].reverse()).find((c) => !c.isSuppressNavigable(n));
-      if (column) this.go({ rowIndex, rowPinned: null, column });
+      if (column) this.go({ rowIndex, rowPinned: null, column }, false, true);
       return true;
     }
     if (plain && (key === 'PageUp' || key === 'PageDown')) { this.page(key === 'PageUp', at); return true; }
@@ -397,24 +403,26 @@ export class Focus<T = any> {
   /** With Ctrl to the first or last cell that way, among the rows of the same kind. */
   private jump(key: string, at: CellPosition<T>): void {
     if (key === 'ArrowUp' || key === 'ArrowDown') {
-      const last = at.rowPinned === null ? this.lastRow : this.pinned(at.rowPinned).length - 1;
-      this.go({ ...at, rowIndex: key === 'ArrowUp' ? 0 : last });
+      this.go({ ...at, rowIndex: this.farthest(key, at) }, false, true);
       return;
     }
     const column = (key === 'ArrowLeft' ? this.view.columns : [...this.view.columns].reverse()).find((c) => this.open({ ...at, column: c }));
-    if (column) this.go({ ...at, column });
+    if (column) this.go({ ...at, column }, false, true);
   }
+
+  /** The first or last row among those of the same kind. */
+  farthest(key: string, at: Pick<CellPosition<T>, 'rowPinned'>): number { const { first, last } = this.parts.find((p) => p.rowPinned === at.rowPinned)!; return key === 'ArrowUp' ? first : last; }
 
   private page(up: boolean, at: CellPosition<T>): void {
     const now = performance.now();
     const way = up ? 'up' : 'down';
-    if (now - this.paged[way] < PAGE_EVERY || this.lastRow < 0) return;
+    if (now - this.paged[way] < PAGE_EVERY || this.lastRow < this.firstRow) return;
     this.paged[way] = now;
-    const { view, lastRow, grid: { lines: places } } = this;
+    const { view, firstRow, lastRow, grid: { lines: places } } = this;
     const h = places.height(at.rowIndex);
     // a scrollbar less than there is to see, as in AG Grid
     const height = view.viewHeight - (view.scroller.offsetHeight - view.scroller.clientHeight);
-    const keep = (i: number) => Math.max(0, Math.min(i, lastRow));
+    const keep = (i: number) => Math.max(firstRow, Math.min(i, lastRow));
     const rowAt = (px: number) => places.at(px);
     const top = places.top(at.rowIndex);
     let edge = rowAt(view.scroller.scrollTop + (up ? 0 : height));
@@ -422,7 +430,7 @@ export class Focus<T = any> {
     if (to === at.rowIndex) edge = to = keep(to + (up ? -1 : 1));
     if (h > height) edge = to;
     view.showRow(edge, up && h <= height ? 'bottom' : 'top');
-    this.go({ rowIndex: to, rowPinned: null, column: at.column });
+    this.go({ rowIndex: to, rowPinned: null, column: at.column }, false, true);
   }
 
   // ── Tab ──────────────────────────────────────────────────────────────────────────────────────
@@ -512,7 +520,7 @@ export class Focus<T = any> {
   private enterBackwards(): boolean {
     const column = this.view.columns[this.view.columns.length - 1];
     if (!column) return false;
-    const rows = this.lastRow >= 0 || this.pinned('top').length + this.pinned('bottom').length > 0;
+    const rows = this.parts.some((p) => p.last >= p.first);
     if (rows && !this.grid.options.suppressCellFocus) return this.goRows(column, true, null);
     return this.headerRows > 0 && this.goHeader({ headerRowIndex: this.headerRows - 1, column }, -1);
   }
@@ -520,10 +528,10 @@ export class Focus<T = any> {
   /** To the first or last row of all, and on from there the way of the key if that cell cannot have it. Without a key only to that cell. */
   private goRows(column: Column<T>, last: boolean, e: KeyboardEvent | null): boolean {
     if (this.grid.options.suppressCellFocus) return false;
-    const ends = [{ rowPinned: 'top' as const, count: this.pinned('top').length }, { rowPinned: null, count: this.lastRow + 1 }, { rowPinned: 'bottom' as const, count: this.pinned('bottom').length }];
-    const end = (last ? ends.reverse() : ends).find((x) => x.count > 0);
+    const ends = this.parts;
+    const end = (last ? ends.reverse() : ends).find((x) => x.last >= x.first);
     if (end === undefined) return false;
-    const at = { rowIndex: last ? end.count - 1 : 0, rowPinned: end.rowPinned, column };
+    const at = { rowIndex: last ? end.last : end.first, rowPinned: end.rowPinned, column };
     if (this.open(at)) return this.go(at);
     if (e === null) return false;
     this.arrow(e.key === 'Tab' ? 'ArrowRight' : e.key, at, null);

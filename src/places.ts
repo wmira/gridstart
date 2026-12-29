@@ -1,3 +1,4 @@
+import type { Engine } from './engine';
 import type { Grid } from './grid';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
@@ -7,7 +8,7 @@ const GUESS = 42;
 /** The most that a line of text is high, whatever the row is: in a higher one it stays at the top. */
 const LINE = 39;
 
-/** Where the lines on display are: which there are, how high each is, and how far down. */
+/** Where the lines on display are: which there are, how high each is, and how far down on their page. */
 export class Places<T = any> {
   /** How far down each line starts and, last, where the final one ends. Null while all are of one height, which needs no list. */
   private tops: Float64Array | null = null;
@@ -15,6 +16,11 @@ export class Places<T = any> {
   private varied = false;
   private seen = -1;
   private stale = true;
+  /** How far down the first line on the page is among all of them. */
+  private above = 0;
+  /** Room above and below the lines of the page, for a grand total that is on another one but sticks here. */
+  lead = 0;
+  tail = 0;
 
   constructor(private grid: Grid<T>) {}
 
@@ -33,18 +39,25 @@ export class Places<T = any> {
   /** Rows are no longer as high as what is in them. */
   release(): void { for (const n of this.grid.everyNode()) n.content = 0; this.grid.heightsChanged(); }
   /** A row got a height of its own. */
-  vary(): void { this.varied = true; }
+  vary(): void { this.varied = this.stale = true; }
 
   /** Whether they are not all of the usual height. */
-  get uneven(): boolean { this.follow(); return this.tops !== null; }
+  get uneven(): boolean { this.look(); return this.tops !== null; }
 
-  private follow(): void {
+  /** Takes in what changed about the lines, and with it which page is on display. */
+  look(): void {
     const { grid } = this;
     const e = grid.synced();
-    if (!this.varied && !(this.varied = this.asks)) { this.tops = null; return; }
-    if (this.tops !== null && !this.stale && this.seen === grid.flushes) return;
+    if (!this.stale && this.seen === grid.flushes) return;
     this.seen = grid.flushes;
     this.stale = false;
+    this.lay(e);
+    grid.pages.work(e);
+    this.above = this.tops === null ? 0 : this.tops[grid.pages.begin];
+  }
+  private lay(e: Engine): void {
+    const { grid } = this;
+    if (!this.varied && !(this.varied = this.asks)) { this.tops = null; return; }
     const n = e.displayed;
     if (this.tops === null || this.tops.length <= n) this.tops = new Float64Array(n + 1 + (n >> 2));
     const { tops } = this;
@@ -66,27 +79,39 @@ export class Places<T = any> {
   lineAt(i: number): number { return this.window(i, 1)[0]; }
   positionOf(line: number): number { return this.grid.synced().positionOf(line); }
 
-  top(i: number): number { this.follow(); return this.tops === null ? i * this.grid.rowHeight : this.tops[i]; }
-  height(i: number): number { this.follow(); return this.tops === null ? this.grid.rowHeight : this.tops[i + 1] - this.tops[i]; }
-  get whole(): number { return this.top(this.count); }
-  /** The line at a height, or the nearest; -1 when there are none. */
+  /** The first line on the page, and the one after its last. */
+  get begin(): number { this.look(); return this.grid.pages.begin; }
+  get end(): number { this.look(); return this.grid.pages.end; }
+
+  /** How far down on the page a line is. Those of earlier pages are above it. */
+  top(i: number): number { this.look(); return this.lead + (this.tops === null ? (i - this.grid.pages.begin) * this.grid.rowHeight : this.tops[i] - this.above); }
+  /** How far down it is among those of all pages. */
+  depth(i: number): number { this.look(); return this.tops === null ? i * this.grid.rowHeight : this.tops[i]; }
+  height(i: number): number { this.look(); return this.tops === null ? this.grid.rowHeight : this.tops[i + 1] - this.tops[i]; }
+  /** Where the last line of the page ends, and how high the page is. */
+  get foot(): number { return this.top(this.end); }
+  get whole(): number { return this.foot + this.tail; }
+  /** Whether a line is on the page, or sticks there. */
+  shows(i: number): boolean { return (i >= this.begin && i < this.end) || (this.lead > 0 && i === 0) || (this.tail > 0 && i === this.count - 1); }
+  /** The line on the page at a height, or the nearest; -1 when there are none. */
   at(y: number): number {
-    this.follow();
-    const n = this.count;
-    if (this.tops === null) return Math.min(Math.max(0, Math.floor(y / this.grid.rowHeight)), n - 1);
-    let lo = 0;
-    let hi = n - 1;
+    this.look();
+    const { begin, end } = this.grid.pages;
+    if (end === begin) return -1;
+    if (this.tops === null) return Math.max(begin, Math.min(begin + Math.floor((y - this.lead) / this.grid.rowHeight), end - 1));
+    const px = y - this.lead + this.above;
+    let lo = begin;
+    let hi = end - 1;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      if (this.tops[mid] <= y) lo = mid; else hi = mid - 1;
+      if (this.tops[mid] <= px) lo = mid; else hi = mid - 1;
     }
-    return n === 0 ? -1 : lo;
+    return lo;
   }
 
   /** Asks for the heights of the lines from one place to another that were not asked for yet. True if any changed. */
   settle(from: number, to: number): boolean {
-    this.follow();
-    if (this.tops === null || this.count === 0) return false;
+    if (!this.uneven || this.begin === this.end) return false;
     let news = false;
     for (;;) {
       const first = this.at(from);
@@ -94,7 +119,6 @@ export class Places<T = any> {
       for (const line of this.window(first, this.at(to) - first + 1).slice()) more = this.size(this.grid.nodeAt(line)) || more;
       if (!more) return news;
       news = this.stale = true;
-      this.follow();
     }
   }
   /** Asks for the height of one line, if that was not done yet. True if it changed. */

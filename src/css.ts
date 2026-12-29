@@ -128,6 +128,20 @@ export const CSS = `
 .gridstart.gridstart :is(.ag-fill-handle,.ag-range-handle){display:block;position:absolute;right:-1px;bottom:-1px;z-index:3;width:6px;height:6px}
 .gridstart.gridstart .ag-status-bar{display:flex;flex:none;justify-content:space-between;overflow:hidden}
 .gridstart.gridstart :is(.ag-status-bar-left,.ag-status-bar-center,.ag-status-bar-right,.ag-status-panel-aggregations){display:inline-flex;align-items:center}
+.gridstart.gridstart .ag-paging-panel{display:flex;flex:none;align-items:center;overflow:auto hidden;scrollbar-width:thin;user-select:none}
+.gridstart.gridstart :is(.ag-paging-panel,.ag-paging-page-size,.ag-paging-panel .ag-hidden).ag-hidden{display:none}
+.gridstart .ag-paging-panel *{box-sizing:border-box}
+.gridstart .ag-paging-panel-content{display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end;min-width:100%}
+.gridstart :is(.ag-paging-page-summary-panel,.ag-paging-page-numbers-panel,.ag-paging-page-numbers,.ag-paging-page-number,.ag-paging-page-number-ellipsis,.ag-paging-page-size .ag-picker-field,.ag-paging-page-size .ag-picker-field-wrapper){display:flex;align-items:center}
+.gridstart :is(.ag-paging-page-number,.ag-paging-page-number-ellipsis){justify-content:center}
+.gridstart :is(.ag-paging-description,.ag-paging-row-summary-content,.ag-paging-page-size){white-space:nowrap}
+.gridstart .ag-paging-description .ag-paging-number{display:inline-block}
+.gridstart .ag-paging-row-summary-panel{display:inline-grid;white-space:nowrap}
+.gridstart .ag-paging-row-summary-panel::before{grid-area:1/1;visibility:hidden;content:var(--ag-internal-pagination-width-string)}
+.gridstart.gridstart :is(.ag-paging-page-size,.ag-paging-row-summary-panel,.ag-paging-page-summary-panel,.ag-paging-button,.ag-paging-page-number){margin:0}
+.gridstart .ag-paging-row-summary-content{grid-area:1/1;justify-self:center}
+.gridstart .ag-paging-panel input{appearance:textfield}
+.gridstart .ag-paging-panel input::-webkit-inner-spin-button{appearance:none;margin:0}
 .gridstart.gridstart :is(.ag-status-bar.ag-hidden,.ag-status-bar .ag-hidden){display:none}
 .gridstart.gridstart .ag-overlay{display:grid;position:absolute;inset:0;place-items:center;pointer-events:none}
 .gridstart.gridstart .ag-overlay[hidden]{display:none}
@@ -361,4 +375,23 @@ export const CSS = `
 :where(.gridstart .ag-status-name-value){margin:0 8px;white-space:nowrap}
 :where(.gridstart .ag-status-name-value-value){font-weight:600;font-variant-numeric:tabular-nums}
 :where(.gridstart .ag-group-child-count){opacity:.7}
+:where(.gridstart .ag-paging-panel){height:var(--ag-pagination-panel-height,42px);border-top:1px solid var(--gs-line)}
+:where(.gridstart .ag-paging-panel-content){gap:32px;padding:0 var(--ag-cell-horizontal-padding,16px)}
+:where(.gridstart .ag-paging-page-summary-panel){gap:12px}
+:where(.gridstart .ag-paging-page-numbers-panel){gap:12px}
+:where(.gridstart .ag-paging-page-numbers){gap:4px}
+:where(.gridstart :is(.ag-paging-page-number,.ag-paging-page-number-ellipsis)){min-width:16px;padding:8px;border-radius:var(--ag-border-radius,4px);line-height:1;font-variant-numeric:tabular-nums}
+:where(.gridstart .ag-paging-page-number-ellipsis){min-width:0;padding:0}
+:where(.gridstart :is(.ag-paging-page-number,.ag-paging-button)){cursor:pointer}
+:where(.gridstart .ag-paging-page-number:hover){background:var(--ag-row-hover-color,color-mix(in srgb,transparent,var(--ag-accent-color,#2196f3) 8%))}
+:where(.gridstart .ag-paging-page-number-current){background:color-mix(in srgb,transparent,currentColor 6%);font-weight:600;cursor:default}
+:where(.gridstart .ag-paging-button.ag-disabled){opacity:.5;cursor:default}
+:where(.gridstart :is(.ag-paging-button,.ag-paging-page-number,.ag-paging-page-size .ag-picker-field-wrapper):focus-visible){outline:0;border-radius:var(--ag-border-radius,4px);box-shadow:0 0 0 2px color-mix(in srgb,transparent,var(--ag-accent-color,#2196f3) 47%)}
+:where(.gridstart :is(.ag-paging-number,.ag-paging-row-summary-panel-number,.ag-paging-row-summary-panel)){font-weight:500;font-variant-numeric:tabular-nums}
+:where(.gridstart :is(.ag-paging-row-summary-content,.ag-paging-number input)){font-weight:400}
+:where(.gridstart .ag-paging-page-size .ag-label){margin-inline-end:8px}
+:where(.gridstart .ag-paging-page-size .ag-picker-field-wrapper){min-width:50px;min-height:24px;padding:0 6px;gap:4px;border:1px solid var(--ag-input-border-color,var(--ag-border-color,#c3c8cd));border-radius:var(--ag-border-radius,4px);background:var(--gs-bg)}
+:where(.gridstart .ag-paging-page-size .ag-picker-field-display){flex:1;min-height:1.2em}
+:where(.gridstart .ag-paging-panel .ag-input-field-input){height:24px;padding:0 4px;border:1px solid var(--ag-input-border-color,var(--ag-border-color,#c3c8cd));border-radius:var(--ag-border-radius,4px);outline:0;background:var(--gs-bg);color:inherit;font:inherit;text-align:end}
+:where(.gridstart .ag-paging-panel .ag-input-field-input:focus){border-color:var(--ag-accent-color,#2196f3);box-shadow:0 0 0 2px color-mix(in srgb,transparent,var(--ag-accent-color,#2196f3) 47%)}
 ${ICON_CSS}`;

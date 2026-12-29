@@ -634,9 +634,16 @@ export interface ColumnsPanelParams<T = any> extends ColumnListParams<T> {
   onStateUpdated?: () => void;
 }
 
+export interface PageSizePanelParams { type: 'pageSize'; paginationPageSize?: number; paginationPageSizeSelector?: number[] | boolean }
+export interface RowSummaryPanelParams { type: 'rowSummary' }
+export interface PageSummaryPanelParams { type: 'pageSummary'; suppressPageInput?: boolean }
+export interface PageNumbersPanelParams { type: 'pageNumbers' }
+export type PaginationPanelParams = PageSizePanelParams | RowSummaryPanelParams | PageSummaryPanelParams | PageNumbersPanelParams;
+export type PaginationPanel = PaginationPanelParams['type'] | PaginationPanelParams;
+
 export const EVENTS = [
   'gridReady', 'firstDataRendered', 'gridPreDestroyed', 'gridSizeChanged', 'viewportChanged', 'bodyScroll',
-  'modelUpdated', 'rowDataUpdated', 'pinnedRowDataChanged', 'virtualColumnsChanged', 'asyncTransactionsFlushed', 'sortChanged', 'filterChanged',
+  'modelUpdated', 'paginationChanged', 'rowDataUpdated', 'pinnedRowDataChanged', 'virtualColumnsChanged', 'asyncTransactionsFlushed', 'sortChanged', 'filterChanged',
   'filterModified', 'filterOpened', 'filterClosed', 'filterDestroyed', 'columnMenuVisibleChanged', 'contextMenuVisibleChanged',
   'rowSelected', 'selectionChanged', 'rowGroupOpened', 'expandOrCollapseAll', 'columnRowGroupChanged', 'columnValueChanged',
   'columnPivotChanged', 'columnPivotModeChanged', 'pivotMaxColumnsExceeded', 'columnGroupOpened', 'columnsReset', 'toolPanelVisibleChanged', 'toolPanelSizeChanged',
@@ -764,6 +771,20 @@ export interface GridOptions<T = any> extends Handlers<T> {
   undoRedoCellEditing?: boolean;
   undoRedoCellEditingLimit?: number;
   statusBar?: { statusPanels: StatusPanelDef<T>[] };
+
+  /** Shows the rows page by page. */
+  pagination?: boolean;
+  paginationPageSize?: number;
+  /** The sizes to pick from; false offers none. */
+  paginationPageSizeSelector?: number[] | boolean;
+  /** Pages with as many rows as fit in view. */
+  paginationAutoPageSize?: boolean;
+  /** Counts the rows in groups too, so that a group may go on on the next page. */
+  paginateChildRows?: boolean;
+  suppressPaginationPanel?: boolean;
+  /** What the line below the rows shows, in this order. */
+  paginationPanels?: PaginationPanel[];
+  paginationNumberFormatter?: (params: { value: number; api: GridApi<T>; context: any }) => string;
 
   /** The menus are there once AG Grid Enterprise's modules were registered, or if one of these says what is to be in them. */
   getContextMenuItems?: GetContextMenuItems<T>;

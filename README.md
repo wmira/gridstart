@@ -34,6 +34,10 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
   `navigateToNextCell`, `tabToNextCell` and their header versions, `suppressNavigable`, `suppressCellFocus`,
   Shift or Alt with arrows on a header to move or resize it.
 - **Rows**: `rowData`, `getRowId`, `applyTransaction`, `applyTransactionAsync`, `setDataValue`, row classes and styles.
+- **Row heights**: `getRowHeight`, `setRowHeight`, `resetRowHeights`, `autoHeight` and `wrapText` for cells, and
+  `autoHeaderHeight` and `wrapHeaderText` for headers.
+- **Pagination**: `pagination` with `paginationPageSize`, `paginationPageSizeSelector`, `paginationAutoPageSize`,
+  `paginateChildRows`, `paginationPanels` and the API. Keys, selection and sticky totals go by the page.
 - **Sorting**: click a header, shift-click for more columns, Enter on a focused header, custom comparators.
 - **Filtering**: text, number and date filters with AND/OR, in popups, in floating filters under the headers and by API;
   buttons, `debounceMs`, `closeOnApply`, `readOnly`, `filterOptions` of your own, filter components of your own,
@@ -89,8 +93,8 @@ Unsupported options and column properties log one warning each, so a page says w
 
 `enableFilterHandlers` and with it the new filters panel, the export entries of the context menu, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
-`groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, per-row heights, row
-animation, pagination, tree data, master/detail, other row models, string expressions, framework wrappers, a
+`groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
+animation, tree data, master/detail, other row models, string expressions, framework wrappers, a
 published build.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
@@ -120,11 +124,15 @@ their rows stay in memory until the grouping changes, and so do pivot keys until
 
 - What is being typed in a floating filter stays while other columns' filters change. AG Grid may empty the input.
 - An open filter goes along with its column when columns before it come or go.
+- From the first row of a later page, Arrow Up and Shift+Tab go to the rows pinned above and the header. In AG Grid they
+  go nowhere.
+- A row pinned to the top shows below the header also when there are no other rows. AG Grid leaves it behind the header.
 
 Compared with Enterprise:
 
-- With `groupAllowUnbalanced`, rows without a group stay in front of the groups when sorted, and in several group columns
-  each row says which group it is in where AG Grid leaves that blank.
+- With `groupAllowUnbalanced` and several group columns, each row says which group it is in where AG Grid leaves that blank.
+- With `groupHideParentOfSingleChild` on its own, a page that starts inside a group does not repeat that group's header.
+- A grand total from another page takes the room of one row, without an empty one after the last.
 - With `groupHideOpenParents` the total rows count their rows as they are now, also after a transaction.
 - Sticky groups never cover pinned rows, nor each other when two of one level meet.
 - Options that only change how groups look, such as `groupTotalRow`, also sort rows that were edited in place.

@@ -1,5 +1,6 @@
 import type { Column } from './columns';
 import { SELECTION_COLUMN } from './columns';
+import { isFoot } from './engine';
 import type { Grid } from './grid';
 import type { RowNode } from './node';
 import type { CheckboxCallback, SelectAllMode, SelectionSource } from './types';
@@ -349,9 +350,11 @@ export class Selection<T = any> {
     else {
       const e = grid.synced();
       const within = (n: RowNode<T>): void => { out.push(n); if (n.group) for (const line of grid.passing(n.tree)) within(grid.nodeAt(line)); };
-      for (const line of grid.lines.window(0, grid.lines.count).slice()) {
-        const n = grid.nodeAt(line);
-        if (line < 0 && !e.isOpen(-1 - line)) within(n);
+      for (const line of grid.lines.window(grid.lines.begin, grid.lines.end - grid.lines.begin).slice()) {
+        const n = this.itself(grid.nodeAt(line));
+        // a total row stands for its group; that of all rows for none
+        if (n.group && n.tree === 0) continue;
+        if (line < 0 && !isFoot(line) && !e.isOpen(-1 - line)) within(n);
         else if (line >= 0 || !this.cascades) out.push(n);
       }
     }

@@ -37,7 +37,7 @@ export class RowNode<T = any> {
     this.sized = height != null;
     this.grid.lines.vary();
   }
-  get rowTop(): number | null { const at = this.rowIndex; return at === null ? null : this.grid.lines.top(at); }
+  get rowTop(): number | null { const at = this.rowIndex; return at === null ? null : this.grid.lines.depth(at); }
   get displayed(): boolean { return this.rowIndex !== null; }
   get level(): number {
     if (this.tree === 0) return -1;

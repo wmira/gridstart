@@ -260,7 +260,7 @@ function linesIn(xs: Row[], level: number, out: Line[]): Line[] {
     if (model.length > 0) out.push({ row: null, path: '', level: 0, open: false, count: xs.length, totals: aggs.map((a) => total(xs, a, -1)), first: 0, members: xs });
     return out;
   }
-  const loose = layout.loose ? xs.filter((x) => chain(x).length === level) : level === groupCols.length ? xs : [];
+  let loose = layout.loose ? xs.filter((x) => chain(x).length === level) : level === groupCols.length ? xs : [];
   if (loose.length > 0 || level === groupCols.length) {
     const cmp = (a: Row, b: Row) => {
       for (const q of sorts) {
@@ -270,9 +270,12 @@ function linesIn(xs: Row[], level: number, out: Line[]): Line[] {
       }
       return a.ord - b.ord;
     };
-    for (const x of loose.slice().sort(cmp)) out.push({ row: x, path: '', level, open: false, count: 0, totals: [], first: 0 });
-    if (loose.length === xs.length) return out;
+    loose = loose.slice().sort(cmp);
   }
+  // rows that are in none of the groups go in among them by what both sort by, before those that are equal
+  const own = (n: number) => { for (const x of loose.splice(0, n)) out.push({ row: x, path: '', level, open: false, count: 0, totals: [], first: 0 }); };
+  if (sorts.length === 0 || loose.length === xs.length) own(loose.length);
+  if (xs.length === 0 || level === groupCols.length) return out;
   const levelOf = (g: { members: Row[] }) => chain(g.members[0])[level].level;
   const gs = groupsIn(xs, level).map((g) => ({ ...g, counted: counted(g.path, level, g.members) })).map((g) => ({
     ...g,
@@ -291,6 +294,14 @@ function linesIn(xs: Row[], level: number, out: Line[]): Line[] {
     return blank(a.path) - blank(b.path) || birth(a, b);
   });
   for (const g of gs) {
+    const after = loose.findIndex((x) => {
+      for (const [j, q] of sorts.entries()) {
+        const n = q.compare ? q.compare(x.v[q.col], g.by[j], 0, 0) : compareValues(x.v[q.col], g.by[j]);
+        if (n) return n * q.dir > 0;
+      }
+      return false;
+    });
+    own(after < 0 ? loose.length : after);
     const at = levelOf(g);
     const open = !(hidden && at === groupCols.length - 1) && (toggled.get(g.path) ?? level < openLevels);
     const all = model.filter((x) => chain(x)[level]?.path === g.path);
@@ -303,6 +314,7 @@ function linesIn(xs: Row[], level: number, out: Line[]): Line[] {
     if (shows) linesIn(g.members, level + 1, out);
     if (foot === 2) out.push(footLine(g.path, at, g.members, g.counted));
   }
+  own(loose.length);
   return out;
 }
 const firstValue = new Map<string, any>();

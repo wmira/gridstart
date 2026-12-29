@@ -131,6 +131,19 @@ export class GridApi<T = any> {
     return { top: scroller.scrollTop, bottom: scroller.scrollTop + viewHeight };
   }
 
+  // pages
+  #paged(): Grid<T>['pages'] { this.#grid.lines.look(); return this.#grid.pages; }
+  paginationIsLastPageFound(): boolean { return true; }
+  paginationGetPageSize(): number { this.#grid.view.paint(); return this.#grid.pages.size; }
+  paginationGetCurrentPage(): number { return this.#paged().page; }
+  paginationGetTotalPages(): number { return this.#paged().total; }
+  paginationGetRowCount(): number { return this.#paged().rows; }
+  paginationGoToPage(page: number): void { this.#paged().go(page); }
+  paginationGoToNextPage(): void { const p = this.#paged(); p.go(p.page + 1); }
+  paginationGoToPreviousPage(): void { const p = this.#paged(); p.go(p.page - 1); }
+  paginationGoToFirstPage(): void { this.#paged().go(0); }
+  paginationGoToLastPage(): void { const p = this.#paged(); p.go(Math.max(0, p.total - 1)); }
+
   // selected cells and the clipboard
   getCellRanges(): CellRange<T>[] | null { return this.#grid.view.ranges.published(); }
   addCellRange(params: CellRangeParams<T>): void { this.#grid.view.ranges.add(params); }

@@ -764,6 +764,7 @@ export class Engine {
     if (this.stale) this.rebuild();
     this.bury();
     this.settleGroups(editsOnly);
+    this.woven.clear();
     this.countLines();
   }
 
@@ -1519,6 +1520,66 @@ export class Engine {
     return c < 0 ? 0 : this.cells.count(c, a);
   }
 
+  // ── rows among groups ────────────────────────────────────────────────────────────────────────
+
+  /** Per group with both, how many of its own rows come before each of its groups. */
+  private readonly woven = new Map<number, Int32Array | null>();
+  /** Where a group's groups go among the rows that are right below it, by their place in `kids`, or null when it has not got both. */
+  private weave(node: number): Int32Array | null {
+    if (!this.layout.loose || this.sorts.length === 0 || this.holdsRows(node)) return null;
+    let cuts = this.woven.get(node);
+    if (cuts !== undefined) return cuts;
+    const kids = this.kids[node];
+    const own = kids[0];
+    // the rows of its own are always the first
+    if (own === undefined || this.bucket[own] === 0 || this.lines[own] === 0 || kids.length < 2) cuts = null;
+    else {
+      const n = this.nodes.size[own];
+      const rows = new Int32Array(n);
+      let m = 0;
+      this.eachRun(own, 0, n, (from, a, b) => { rows.set(from.subarray(a, b), m); m += b - a; });
+      cuts = new Int32Array(kids.length);
+      for (let i = 1, lo = 0; i < kids.length; i++) {
+        for (let hi = n; lo < hi; ) {
+          const mid = (lo + hi) >>> 1;
+          if (this.rowFirst(rows[mid], kids[i])) lo = mid + 1;
+          else hi = mid;
+        }
+        cuts[i] = lo;
+      }
+    }
+    this.woven.set(node, cuts);
+    return cuts;
+  }
+  private rowFirst(row: number, node: number): boolean {
+    for (let j = 0; j < this.sorts.length; j++) {
+      const { compare, dir } = this.sorts[j];
+      const x = this.filed[j][row];
+      const y = this.filedNode[j][node];
+      const c = compare === null ? compareValues(x, y) : Number(compare(x, y, row, -1 - node)) || 0;
+      if (c !== 0) return c * dir < 0;
+    }
+    return true;
+  }
+  /** A group's groups that show anything and the runs of its own rows between them, in order: `from` is the first row of a run. */
+  private eachPart(node: number, part: (kid: number, from: number, size: number) => boolean | void): void {
+    const kids = this.kids[node];
+    const cuts = this.weave(node);
+    if (cuts === null) {
+      for (const kid of kids) if (this.lines[kid] > 0 && part(kid, 0, this.lines[kid]) === true) return;
+      return;
+    }
+    const [own] = kids;
+    let from = 0;
+    for (let i = 1; i <= kids.length; i++) {
+      const to = i < kids.length ? cuts[i] : this.lines[own];
+      if (i < kids.length && this.lines[kids[i]] === 0) continue;
+      if (to > from && part(own, from, to - from) === true) return;
+      from = to;
+      if (i < kids.length && part(kids[i], 0, this.lines[kids[i]]) === true) return;
+    }
+  }
+
   // ── group order and totals ───────────────────────────────────────────────────────────────────
 
   /** Files what a group sorts by among its siblings. True if it changed. */
@@ -1788,11 +1849,16 @@ export class Engine {
   /** Whether a line is the first one in a group, total rows aside: that is where the label of a hidden header goes. */
   isFirstIn(node: number, line: number): boolean {
     for (let at = line >= 0 ? this.groupOf(this.rowLeaf[line]) : this.parent[nodeOf(line)], first = line; ; at = this.parent[at]) {
-      const own = first >= 0 ? this.firstRow(at) === first : this.kids[at].find((kid) => this.lines[kid] > 0) === nodeOf(first);
+      const own = first >= 0 ? this.firstRow(at) === first : this.firstPart(at) === nodeOf(first);
       if (!own || at === 0) return false;
       if (at === node) return true;
       first = -1 - at;
     }
+  }
+  private firstPart(node: number): number {
+    let first = -1;
+    this.eachPart(node, (kid) => { first = kid; return true; });
+    return first;
   }
   private firstRow(leaf: number): number {
     let row = -1;
@@ -1860,7 +1926,21 @@ export class Engine {
 
   /** Child lines of a group in display order, whether or not it is open. */
   childrenOf(node: number): number[] {
-    if (!this.holdsRows(node)) return this.kids[node].filter((kid) => this.sizeOf(kid) > 0).flatMap((kid) => (this.bucket[kid] === 1 ? this.childrenOf(kid) : [-1 - kid]));
+    if (!this.holdsRows(node)) {
+      const kids = this.kids[node].filter((kid) => this.sizeOf(kid) > 0);
+      const cuts = this.weave(node);
+      if (cuts === null) return kids.flatMap((kid) => (this.bucket[kid] === 1 ? this.childrenOf(kid) : [-1 - kid]));
+      const rows = this.childrenOf(kids[0]);
+      const all: number[] = [];
+      let from = 0;
+      this.kids[node].forEach((kid, i) => {
+        if (i === 0 || this.sizeOf(kid) === 0) return;
+        while (from < cuts[i]) all.push(rows[from++]);
+        all.push(-1 - kid);
+      });
+      while (from < rows.length) all.push(rows[from++]);
+      return all;
+    }
     const out: number[] = [];
     this.collectRows(node, out);
     if (!this.rowsHidden) return out;
@@ -1870,17 +1950,31 @@ export class Engine {
     return out;
   }
 
-  /** The group directly in another that has a line, or a hidden header right above it, with the place of its first line. `at` is where the outer one's groups start. */
+  /** The group directly in another that has a line, or a hidden header right above it, with the place of its first line, or of the first of the outer one's own rows that go on without a group. `at` is where the outer one's groups start. */
   groupWith(node: number, at: number, line: number): [node: number, at: number] | null {
     if (this.rootOnly || this.holdsRows(node)) return null;
-    for (const kid of this.kids[node]) {
-      const n = this.lines[kid];
-      if (line < at + n) return [kid, at];
+    let hit: [number, number] | null = null;
+    this.eachPart(node, (kid, _, n) => {
+      if (line < at + n) { hit = [kid, at]; return true; }
       at += n;
-    }
-    return null;
+    });
+    return hit;
   }
   linesOf(node: number): number { return this.lines[node]; }
+  /** Where each group in no other starts, and each row that is in none: null when that is every line. The grand total is one of them. */
+  starts(): number[] | null {
+    if (this.rootOnly || this.holdsRows(0)) return null;
+    const out: number[] = [];
+    let at = 0;
+    if (this.foot[0] === 1) out.push(at++);
+    this.eachPart(0, (kid, _, n) => {
+      if (this.bucket[kid] === 1) for (let i = 0; i < n; i++) out.push(at + i);
+      else out.push(at);
+      at += n;
+    });
+    if (this.foot[0] === 2) out.push(at);
+    return out;
+  }
 
   /** The lines from `first` on, at most `count`; valid until the next call. */
   window(first: number, count: number): Int32Array {
@@ -1905,28 +1999,31 @@ export class Engine {
   }
   private walkInside(node: number): void {
     if (this.holdsRows(node)) {
-      const size = this.nodes.size[node];
-      if (this.skip >= size) {
-        this.skip -= size;
-        return;
-      }
-      const skip = this.skip;
-      this.skip = 0;
-      const take = Math.min(size - skip, this.want - this.nWin);
-      if (take > 0) this.eachRun(node, skip, take, (rows, from, to) => {
-        for (let i = from; i < to; i++) this.win[this.nWin++] = rows[i];
-      });
+      this.putRows(node, 0, this.nodes.size[node]);
       return;
     }
-    for (const kid of this.kids[node]) {
-      if (this.nWin >= this.want) return;
-      if (this.lines[kid] <= this.skip) {
-        this.skip -= this.lines[kid];
-        continue;
+    this.eachPart(node, (kid, from, size) => {
+      if (this.nWin >= this.want) return true;
+      if (size <= this.skip) this.skip -= size;
+      else if (this.bucket[kid] === 1) this.putRows(kid, from, size);
+      else {
+        if (this.head[kid] === 1) this.put(-1 - kid);
+        if (size > this.head[kid]) this.walk(kid);
       }
-      if (this.head[kid] === 1) this.put(-1 - kid);
-      if (this.lines[kid] > this.head[kid]) this.walk(kid);
+    });
+  }
+  /** Some of a lowest group's rows. */
+  private putRows(node: number, from: number, size: number): void {
+    if (this.skip >= size) {
+      this.skip -= size;
+      return;
     }
+    const { skip } = this;
+    this.skip = 0;
+    const take = Math.min(size - skip, this.want - this.nWin);
+    if (take > 0) this.eachRun(node, from + skip, take, (rows, a, b) => {
+      for (let i = a; i < b; i++) this.win[this.nWin++] = rows[i];
+    });
   }
 
   /** Which line shows a row (or `-1 - node`), or -1 when none does. */
@@ -1973,10 +2070,12 @@ export class Engine {
     }
     for (;;) {
       const p = this.parent[node];
-      for (const kid of this.kids[p]) {
-        if (kid === node) break;
-        at += this.lines[kid];
-      }
+      // a run of the rows that are in no group of `p` starts with the row at `from`
+      const own = this.bucket[node] === 1 ? at : -1;
+      this.eachPart(p, (kid, from, n) => {
+        if (kid === node && own < from + n) return true;
+        if (kid !== node) at += n;
+      });
       if (p === 0) return at + top;
       if (this.lines[p] <= this.head[p]) return -1;
       at += this.above(p);

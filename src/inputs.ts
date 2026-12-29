@@ -188,6 +188,13 @@ export class Dropdown {
   set at(i: number) { this.index = i; this.shown.textContent = this.texts[i] ?? ''; if (this.hide) this.light(i); }
   get isOpen(): boolean { return this.hide !== null; }
   label(text: string): void { this.wrap.setAttribute('aria-label', text); }
+  /** A text in front of it. */
+  title(text: string): void {
+    const label = div('ag-label');
+    label.textContent = text;
+    this.el.classList.add('ag-labeled', 'ag-label-align-left');
+    this.el.prepend(label);
+  }
   get disabled(): boolean { return this.off; }
   set disabled(on: boolean) {
     this.off = on;

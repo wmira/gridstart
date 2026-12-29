@@ -6,6 +6,7 @@ import { follow, planFor } from './groupedit';
 import { arrange, married, type ColumnGroup, type HeaderGroup } from './groups';
 import { buildPivot, type PivotResult } from './pivot';
 import { PinnedNode, RowNode } from './node';
+import { Pages } from './pages';
 import { Places } from './places';
 import { Selection } from './selection';
 import { Menus } from './menu';
@@ -34,6 +35,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   processCellFromClipboard processDataFromClipboard sendToClipboard readOnlyEdit statusBar
   editType singleClickEdit suppressClickEdit suppressStartEditOnTab stopEditingWhenCellsLoseFocus enterNavigatesVerticallyAfterEdit enableCellEditingOnBackspace
   invalidEditValueMode getFullRowEditValidationErrors undoRedoCellEditing undoRedoCellEditingLimit
+  pagination paginationPageSize paginationPageSizeSelector paginationAutoPageSize paginateChildRows suppressPaginationPanel paginationPanels paginationNumberFormatter
   pinnedTopRowData pinnedBottomRowData suppressMovableColumns suppressMoveWhenColumnDragging suppressDragLeaveHidesColumns
   colResizeDefault suppressAutoSize autoSizePadding skipHeaderOnAutoSize autoSizeStrategy processUnpinnedColumns
   navigateToNextCell tabToNextCell navigateToNextHeader tabToNextHeader suppressHeaderFocus suppressCellFocus enterNavigatesVertically
@@ -49,7 +51,7 @@ const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug 
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
   'groupSelectsChildren', 'groupSelectsFiltered', 'isRowSelectable'] as const;
 const HANDLERS = new Set(EVENTS.map((e) => `on${e[0].toUpperCase()}${e.slice(1)}`));
-const INITIAL = new Set(['getRowId', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky']);
+const INITIAL = new Set(['getRowId', 'paginateChildRows', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky']);
 /** Options that say how pivot result columns are made. */
 const PIVOT = ['pivotDefaultExpanded', 'pivotMaxGeneratedColumns', 'pivotRowTotals', 'pivotColumnGroupTotals', 'enableStrictPivotColumnOrder',
   'removePivotHeaderRowWhenSingleValueColumn', 'processPivotResultColDef', 'processPivotResultColGroupDef'] as const;
@@ -162,6 +164,7 @@ export class Grid<T = any> {
   /** How often rows have been filed. As long as it stays the same, so do groups and what the filter shows. */
   flushes = 0;
   readonly lines = new Places<T>(this);
+  readonly pages: Pages<T>;
   private staged = true;
   private regroup = true;
   private flushing = false;
@@ -181,6 +184,7 @@ export class Grid<T = any> {
   constructor(host: HTMLElement, options: GridOptions<T>, readonly modules?: unknown[]) {
     this.options = { ...options };
     for (const k of Object.keys(options)) this.check(k);
+    this.pages = new Pages(this);
     this.id = options.gridId ?? String(++grids);
     this.api = new GridApi(this);
     this.pivotMode = this.repivot = options.pivotMode === true;
@@ -191,6 +195,7 @@ export class Grid<T = any> {
     this.setPinnedRows('top');
     this.setPinnedRows('bottom');
     this.view = new View(this, host);
+    this.view.paging.configure();
     if (options.rowData) this.setRowData(options.rowData, true);
     this.view.side.configure(true);
     this.view.columnsChanged();
@@ -205,6 +210,8 @@ export class Grid<T = any> {
       this.emit('rowDataUpdated');
       this.emit('modelUpdated', { newData: true, newPage: false });
     }
+    // once for the grid without rows, and once for them
+    for (const newData of options.rowData ? [false, true] : [false]) this.emit('paginationChanged', { animate: false, newData, newPage: false, newPageSize: false, keepRenderedRows: false });
     this.view.paint();
   }
 
@@ -257,6 +264,8 @@ export class Grid<T = any> {
     if (any('groupDefaultExpanded')) { this.staged = true; this.engine.invalidate(true); this.modelUpdated(); }
     if (any('isExternalFilterPresent', 'doesExternalFilterPass', 'alwaysPassFilter')) this.filterChanged([], 'api');
     if (any('quickFilterText', 'quickFilterParser', 'quickFilterMatcher') || other('includeHiddenColumnsInQuickFilter', 'applyQuickFilterBeforePivotOrAgg')) this.quickFilterChanged(other('includeHiddenColumnsInQuickFilter', 'applyQuickFilterBeforePivotOrAgg'));
+    this.pages.configure((k) => other(k));
+    if (other('paginationPanels', 'paginationPageSizeSelector', 'paginationAutoPageSize')) this.view.paging.configure();
     if (any('statusBar')) this.view.status.configure();
     if (any('sideBar')) this.view.side.configure();
     if (any('editType')) this.view.editing.stop(undefined, { cancel: true, source: 'api' });
@@ -333,7 +342,11 @@ export class Grid<T = any> {
     if (this.pivoting && (this.hears('displayedColumnsChanged') || this.hears('modelUpdated'))) this.synced();
     // and so are selected groups that went, or rows that changed what is selected of a group
     else if (this.groupColumns.length > 0 && this.selection.any && this.hears('selectionChanged')) this.synced();
+    this.lines.changed();
+    // a later page may be gone before anyone looks, even if it is back by then
+    if (this.pages.page > 0) this.lines.look();
     this.emit('modelUpdated', { newData, newPage: false, animate: false, keepRenderedRows: true });
+    this.emit('paginationChanged', { animate: false, newData, newPage: false, newPageSize: false, keepRenderedRows: true });
     this.view.schedule();
   }
 

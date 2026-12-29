@@ -337,11 +337,8 @@ export class Ranges<T = any> {
     const at: CellPosition<T> = { ...r.end, column: r.columns[0] === from.column ? r.columns[r.columns.length - 1] : r.columns[0] };
     let to: CellPosition<T> | null;
     if (!far) to = view.focus.next(key, at);
-    else if (key === 'ArrowUp' || key === 'ArrowDown') {
-      const { body, top, bottom } = this.counts;
-      const count = at.rowPinned === null ? body : at.rowPinned === 'top' ? top : bottom;
-      to = { ...at, rowIndex: key === 'ArrowUp' ? 0 : count - 1 };
-    } else to = { ...at, column: view.columns[key === 'ArrowLeft' ? 0 : view.columns.length - 1] };
+    else if (key === 'ArrowUp' || key === 'ArrowDown') to = { ...at, rowIndex: view.focus.farthest(key, at) };
+    else to = { ...at, column: view.columns[key === 'ArrowLeft' ? 0 : view.columns.length - 1] };
     if (to === null || (!far && same(to, at) && to.column === at.column)) return;
     this.set([this.make(from, from.column, to, to.column)], false, true);
     if (key === 'ArrowLeft' || key === 'ArrowRight') view.showColumn(to.column);

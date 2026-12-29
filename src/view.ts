@@ -12,6 +12,7 @@ import type { Popups } from './popup';
 import { Ranges } from './ranges';
 import { DropPanels } from './droppanels';
 import { SideBar } from './sidebar';
+import { PagingPanel } from './pages';
 import { StatusBar } from './statusbar';
 import { Undo } from './undo';
 import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, CellRendererSelectorResult, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
@@ -73,6 +74,8 @@ export interface Row<T = any> {
   z: string;
   /** Its number for screen readers. */
   aria: number;
+  /** 1 when it is the first of its page or of those pinned, plus 2 when it is the last. */
+  ends: number;
   height: number;
   /** The height of a line of its text. */
   line: number;
@@ -164,6 +167,7 @@ export class View<T = any> {
   get popups(): Popups { return this.editing.popups; }
   readonly undo: Undo<T>;
   readonly status: StatusBar<T>;
+  readonly paging: PagingPanel<T>;
   /** The state of the ranges that the headers were last marked for. */
   private headsAt = -1;
   private overlay = div('ag-overlay');
@@ -209,6 +213,7 @@ export class View<T = any> {
     this.editing = new Editing(grid, this);
     this.undo = new Undo(grid);
     this.status = new StatusBar(grid, this);
+    this.paging = new PagingPanel(grid, grid.pages);
     this.side = new SideBar(grid);
     this.drops = new DropPanels(grid);
     root.setAttribute('grid-id', grid.id);
@@ -219,7 +224,7 @@ export class View<T = any> {
     this.main.append(this.focus.before, scroller, this.focus.after, overlay);
     const middle = div('ag-root-wrapper-body', 'presentation');
     middle.append(this.main, this.side.el);
-    root.append(style, this.drops.el, middle, this.status.el);
+    root.append(style, this.drops.el, middle, this.status.el, this.paging.el);
     host.append(root);
     const at = { left: 0 };
     scroller.addEventListener('scroll', () => {
@@ -258,6 +263,7 @@ export class View<T = any> {
     this.ranges.destroy();
     this.editing.destroy();
     this.status.destroy();
+    this.paging.destroy();
     this.side.destroy();
     this.drops.destroy();
     for (const r of this.everyRow()) this.empty(r);
@@ -749,10 +755,12 @@ export class View<T = any> {
     if (this.dirty) this.takeColumns(null);
     else this.showColumns(false);
     focus.note();
-    focus.settle(grid.lines.count);
+    grid.pages.fit(this.viewHeight);
+    const { lines: places } = grid;
+    this.makeWay();
+    focus.settle();
     focus.note();
     this.ranges.prepare();
-    const { lines: places } = grid;
     const h = grid.rowHeight;
     const buffer = grid.options.rowBuffer ?? 10;
     this.drawPinned('top');
@@ -768,8 +776,9 @@ export class View<T = any> {
       if (![...stick.keys()].some((i) => places.settleLine(i))) break;
     } while (true);
     const above = this.groupRows.length + 2 + grid.pinnedRows.top.length;
-    const first = this.auto ? 0 : places.uneven ? Math.max(0, places.at(top - buffer * h)) : Math.max(0, Math.min(Math.floor(top / h), places.count - 1) - buffer);
-    const last = this.auto ? places.count : places.uneven ? places.at(top + view + buffer * h) + 1 : Math.ceil((top + view) / h) + buffer;
+    const by = places.uneven ? [buffer * h, 0] : [0, buffer];
+    const first = this.auto ? places.begin : Math.max(places.begin, places.at(top - by[0]) - by[1]);
+    const last = this.auto ? places.end : Math.min(places.end, places.at(top + view + by[0] - 0.01) + 1 + by[1]);
     const lines = Array.from(places.window(first, Math.max(0, last - first)));
     this.first = first;
     this.count = lines.length;
@@ -783,7 +792,7 @@ export class View<T = any> {
     if (this.editing.busy) for (const n of this.editing.kept().keys()) if (n.rowPinned === null && !n.destroyed) far.add(places.positionOf(n.line));
     const seen = lines.length;
     for (const i of stick.keys()) far.add(i);
-    for (const i of far) if (i >= 0 && i < places.count && (i < first || i >= first + seen)) {
+    for (const i of far) if (places.shows(i) && (i < first || i >= first + seen)) {
       lines.push(places.lineAt(i));
       at.push(i);
     }
@@ -816,7 +825,7 @@ export class View<T = any> {
       else if (r.el.parentNode !== into) this.rehouse(r.el, into);
       const z = place ? place.z : '';
       if (r.z !== z) r.el.style.zIndex = r.z = z;
-      this.placeRow(r, at[i], places.height(at[i]), above, '', place?.y ?? places.top(at[i]));
+      this.placeRow(r, at[i], places.height(at[i]), above, '', place?.y ?? places.top(at[i]), places.begin, places.end - 1);
       this.drawRow(r, n, version, fresh);
     });
     // what is in them may make them higher, and so bring others into view
@@ -830,6 +839,7 @@ export class View<T = any> {
     this.ranges.handle.place();
     if (this.headsAt !== this.ranges.version) { this.headsAt = this.ranges.version; this.ranges.markHeads(); }
     this.status.update();
+    this.paging.update();
 
     this.main.setAttribute('aria-rowcount', String(places.count + this.groupRows.length + 1 + grid.pinnedRows.top.length + grid.pinnedRows.bottom.length));
     this.main.setAttribute('aria-colcount', String(this.columns.length));
@@ -856,6 +866,21 @@ export class View<T = any> {
     });
   }
 
+  /** Whether nothing sticks, however it scrolls. */
+  private get loose(): boolean { const { options: o } = this.grid; return this.auto || o.groupHideOpenParents === true || o.paginateChildRows === true; }
+  /** How much of the view may be rows that stick. */
+  private get most(): number { return this.viewHeight * Math.max(0, Math.min(this.grid.options.stickyRowsMaxViewportRatio ?? 0.5, 1)); }
+  /** On pages without it the grand total sticks from one end to the other, and takes room of its own. */
+  private makeWay(): void {
+    const { lines: places, options: { suppressStickyTotalRow: off } } = this.grid;
+    const e = this.grid.synced();
+    const grand = this.loose || off === true || off === 'grand' || e.displayed === 0 ? 0 : e.footAt(0);
+    const line = grand === 1 ? 0 : places.count - 1;
+    const h = grand === 0 || (line >= places.begin && line < places.end) || places.height(line) > this.most ? 0 : places.height(line);
+    places.lead = grand === 1 ? h : 0;
+    places.tail = grand === 2 ? h : 0;
+  }
+
   /**
    * The lines that stay in view although they would have scrolled out of it, and where in it: at the top the groups that the
    * rows there are in, and at the bottom the total rows of those that the rows there are in. The end of a group pushes its
@@ -867,12 +892,12 @@ export class View<T = any> {
     const { options, lines: places } = grid;
     const e = grid.synced();
     stuck.top = stuck.bottom = 0;
-    if (this.auto || options.groupHideOpenParents || view <= 0 || e.displayed === 0) return out;
+    if (this.loose || view <= 0 || e.displayed === 0) return out;
     const heads = !options.suppressGroupRowsSticky;
     const { suppressStickyTotalRow: off } = options;
     const feet = off !== true && off !== 'group';
     const grand = e.footAt(0);
-    const most = view * Math.max(0, Math.min(options.stickyRowsMaxViewportRatio ?? 0.5, 1));
+    const { most } = this;
     const slots = { top: 0, bottom: 0 };
     // the outermost cover those inside them
     const add = (where: 'top' | 'bottom', line: number, y: number) => {
@@ -883,11 +908,11 @@ export class View<T = any> {
     };
     const inside = Number(grand === 1);
     // below the last there is none
-    const under = (px: number) => (px >= places.whole ? places.count : places.at(px));
+    const under = (px: number) => (px >= places.foot ? places.end : places.at(px));
 
     // where what sticks so far ends: one that ends no lower is wholly behind it
     let last = -Infinity;
-    if (grand === 1 && off !== true && off !== 'grand' && top > 0 && places.height(0) <= most) { add('top', 0, 0); last = places.height(0); }
+    if (grand === 1 && off !== true && off !== 'grand' && (top > 0 || places.lead > 0) && places.height(0) <= most) { add('top', 0, 0); last = places.height(0); }
     for (let node = 0, at = inside; ; ) {
       const px = top + slots.top;
       const hit = e.groupWith(node, at, under(px));
@@ -912,7 +937,7 @@ export class View<T = any> {
 
     last = view;
     const final = places.count - 1;
-    if (grand === 2 && off !== true && off !== 'grand' && places.whole > top + view && places.height(final) <= most) add('bottom', final, last = view - places.height(final));
+    if (grand === 2 && off !== true && off !== 'grand' && (places.whole > top + view || places.tail > 0) && places.height(final) <= most) add('bottom', final, last = view - places.height(final));
     for (let node = 0, at = inside; feet; ) {
       const px = top + view - slots.bottom;
       const hit = e.groupWith(node, at, under(px));
@@ -1055,7 +1080,7 @@ export class View<T = any> {
         r.el.classList.add('ag-row-pinned');
         pen.append(r.el);
       }
-      this.placeRow(r, i, n.rowHeight, above, `${where[0]}-`, y);
+      this.placeRow(r, i, n.rowHeight, above, `${where[0]}-`, y, 0, nodes.length - 1);
       y += n.rowHeight;
       this.drawRow(r, n, n.group ? this.grid.synced().nodeVersion[0] : n.version, fresh);
     });
@@ -1072,7 +1097,7 @@ export class View<T = any> {
   private newRow(): Row<T> {
     const el = div('ag-row', 'row');
     el.tabIndex = -1;
-    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, y: -1, z: '', aria: 0, height: 0, line: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false, wide: null, level: NaN };
+    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, y: -1, z: '', aria: 0, ends: 0, height: 0, line: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false, wide: null, level: NaN };
     this.fitCells(r);
     return r;
   }
@@ -1144,8 +1169,15 @@ export class View<T = any> {
   }
 
   /** `above` is the number the first row of its kind has for screen readers. */
-  private placeRow(r: Row<T>, pos: number, h: number, above: number, prefix: string, y: number): void {
+  /** `first` and `last` are where the rows it is among begin and end. */
+  private placeRow(r: Row<T>, pos: number, h: number, above: number, prefix: string, y: number, first: number, last: number): void {
     const { el } = r;
+    const ends = Number(pos === first) + 2 * Number(pos === last);
+    if (r.ends !== ends) {
+      r.ends = ends;
+      el.classList.toggle('ag-row-first', pos === first);
+      el.classList.toggle('ag-row-last', pos === last);
+    }
     if (r.aria !== above + pos) el.setAttribute('aria-rowindex', String((r.aria = above + pos)));
     if (r.y !== y) el.style.transform = `translateY(${(r.y = y)}px)`;
     const line = this.grid.lines.lineOf(r.node!);
@@ -1498,7 +1530,7 @@ export class View<T = any> {
     const within = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
     const px = within(x, left + 1, left + Math.min(scroller.clientWidth, widths.left + widths.centre + widths.right) - 1);
     let py = within(y, top + this.headerHeight + 1, top + scroller.clientHeight - 1);
-    if (this.grid.pinnedRows.bottom.length === 0) py = Math.min(py, body.getBoundingClientRect().top + this.grid.lines.whole - 1);
+    if (this.grid.pinnedRows.bottom.length === 0) py = Math.min(py, body.getBoundingClientRect().top + this.grid.lines.foot - 1);
     const el = (root.getRootNode() as Document | ShadowRoot).elementFromPoint(px, py);
     const r = el && root.contains(el) ? this.rowOf(el) : undefined;
     if (!r?.node) return null;
@@ -1552,6 +1584,7 @@ export class View<T = any> {
     const { scroller } = this;
     const { lines: places } = this.grid;
     const view = this.viewHeight;
+    this.makeWay();
     this.body.style.height = `${places.whole}px`;
     // which rows stick depends on where it scrolls to, and where to scroll on what sticks there
     for (let i = 0; i < 10; i++) {
