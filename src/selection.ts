@@ -1,5 +1,5 @@
 import type { Column } from './columns';
-import { AUTO_COLUMN, SELECTION_COLUMN } from './columns';
+import { SELECTION_COLUMN } from './columns';
 import type { Grid } from './grid';
 import type { RowNode } from './node';
 import type { CheckboxCallback, SelectAllMode, SelectionSource } from './types';
@@ -123,18 +123,23 @@ export class Selection<T = any> {
 
   private get cascades(): boolean { return this.rules.groups !== 'self'; }
 
+  /** A total row is selected as its group is. */
+  private itself(node: RowNode<T>): RowNode<T> { return node.footer ? this.grid.groupNode(node.tree) : node; }
+
   isSelected(node: RowNode<T>): boolean | undefined {
+    node = this.itself(node);
     if (!node.group || !this.cascades) return this.chosen.has(node);
-    if (node.line === -1) return false;
+    if (node.tree === 0) return false;
     this.grid.synced();
-    const state = this.told[-1 - node.line] ?? NONE;
+    const state = this.told[node.tree] ?? NONE;
     return state === SOME ? undefined : state === ALL;
   }
 
   isSelectable(node: RowNode<T>): boolean {
+    node = this.itself(node);
     const f = this.rules.selectable;
     if (!node.group) return node.destroyed || (this.marks[node.line] & BARRED) === 0;
-    if (f === undefined || node.line === -1) return true;
+    if (f === undefined || node.tree === 0) return true;
     if (!this.cascades) return !!(f(node) ?? true);
     if (this.barred === 0) return true;
     const e = this.grid.synced();
@@ -145,7 +150,7 @@ export class Selection<T = any> {
       for (let g = groups.length - 1; g > 0; g--) groups[e.parentOf(g)] |= groups[g];
       this.able = { key, groups };
     }
-    return this.able.groups[-1 - node.line] === 1;
+    return this.able.groups[node.tree] === 1;
   }
 
   /** Whether a change of the groups may be news here. */
@@ -205,7 +210,7 @@ export class Selection<T = any> {
 
   /** Selects or deselects one line. False if that changes nothing. */
   private put(node: RowNode<T>, on: boolean, source: SelectionSource, event: Event | null = null): boolean {
-    if (this.chosen.has(node) === on || (on && (node.destroyed || node.line === -1 || !this.isSelectable(node)))) return false;
+    if (this.chosen.has(node) === on || (on && (node.destroyed || node.tree === 0 || !this.isSelectable(node)))) return false;
     if (on) this.chosen.add(node);
     else this.chosen.delete(node);
     if (!node.group) {
@@ -239,7 +244,7 @@ export class Selection<T = any> {
 
   /** Says of a group that stands for its rows what it is from here on. False if it was that already. */
   private mark(group: RowNode<T>, state: number, source: SelectionSource, event: Event | null): boolean {
-    const node = -1 - group.line;
+    const node = group.tree;
     if ((this.told[node] ?? NONE) === state || (state === ALL && !this.isSelectable(group))) return false;
     if (node >= this.told.length) this.told = grownTo(this.told, node + 1);
     this.told[node] = state;
@@ -268,7 +273,7 @@ export class Selection<T = any> {
 
   private inside(group: RowNode<T>): RowNode<T>[] {
     const { grid } = this;
-    const node = -1 - group.line;
+    const node = group.tree;
     return (this.rules.groups === 'filteredRows' ? grid.passing(node) : grid.membersOf(node)).map((line) => grid.nodeAt(line));
   }
 
@@ -285,9 +290,9 @@ export class Selection<T = any> {
     for (const node of [...this.chosen]) {
       if (node === kept || (whole && this.isUnder(node, kept))) continue;
       n += Number(this.put(node, false, source));
-      if (this.cascades && node.parent && node.parent.line !== -1) homes.add(node.parent);
+      if (this.cascades && node.parent && node.parent.tree !== 0) homes.add(node.parent);
     }
-    for (const home of homes) this.mark(home, this.groupState(-1 - home.line), source, null);
+    for (const home of homes) this.mark(home, this.groupState(home.tree), source, null);
     return n;
   }
 
@@ -317,6 +322,7 @@ export class Selection<T = any> {
 
   /** `clear` makes these the only ones selected. */
   set(nodes: RowNode<T>[], on: boolean, source: SelectionSource = 'api', clear = false, event: Event | null = null, inside = this.rules.mode === 'multi'): void {
+    if (nodes.some((n) => n.footer)) nodes = nodes.map((n) => this.itself(n));
     const { mode } = this.rules;
     if (nodes.length === 0) return;
     if (on && mode === null) { warnOnce('rows cannot be selected without the "rowSelection" option'); return; }
@@ -342,7 +348,7 @@ export class Selection<T = any> {
     else if (which === 'filtered') api.forEachNodeAfterFilter((n) => out.push(n));
     else {
       const e = grid.synced();
-      const within = (n: RowNode<T>): void => { out.push(n); if (n.group) for (const line of grid.passing(-1 - n.line)) within(grid.nodeAt(line)); };
+      const within = (n: RowNode<T>): void => { out.push(n); if (n.group) for (const line of grid.passing(n.tree)) within(grid.nodeAt(line)); };
       for (const line of e.window(0, e.displayed).slice()) {
         const n = grid.nodeAt(line);
         if (line < 0 && !e.isOpen(-1 - line)) within(n);
@@ -370,6 +376,7 @@ export class Selection<T = any> {
   // ── clicks, keys and ranges ──────────────────────────────────────────────────────────────────
 
   act(node: RowNode<T>, event: MouseEvent | KeyboardEvent, source: 'rowClicked' | 'checkboxSelected' | 'spaceKey'): void {
+    node = this.itself(node);
     const { mode, clickOn, clickOff, loose, groups } = this.rules;
     if (mode === null || node.rowPinned !== null || node.destroyed || !this.isSelectable(node)) return;
     const multi = mode === 'multi';
@@ -393,7 +400,7 @@ export class Selection<T = any> {
   }
 
   private lacksSome(node: RowNode<T>): boolean {
-    return this.isSelected(node) === false || (node.group && this.grid.passing(-1 - node.line).some((line) => this.lacksSome(this.grid.nodeAt(line))));
+    return this.isSelected(node) === false || (node.group && this.grid.passing(node.tree).some((line) => this.lacksSome(this.grid.nodeAt(line))));
   }
 
   /** Shift: the range between the anchor and here is selected, and what the last one had beyond it is not. */
@@ -462,7 +469,7 @@ export class Selection<T = any> {
 
   /** All rows in a group, whatever the filter hides. */
   private rowsIn(group: RowNode<T>, out: RowNode<T>[]): void {
-    for (const line of this.grid.membersOf(-1 - group.line)) {
+    for (const line of this.grid.membersOf(group.tree)) {
       const n = this.grid.nodeAt(line);
       if (n.group) this.rowsIn(n, out);
       else out.push(n);
@@ -471,7 +478,7 @@ export class Selection<T = any> {
 
   /** The line itself, or the closed group it is in. */
   private visible(node: RowNode<T> | null | undefined): RowNode<T> | null {
-    while (node && node.line !== -1) {
+    while (node && node.tree !== 0) {
       if (node.rowIndex !== null) return node;
       node = node.parent;
     }
@@ -592,7 +599,7 @@ export class Selection<T = any> {
       const rank = new Map<number, number>([[0, Infinity]]);
       const walk = (node: number): void => { for (const kid of e.groupsIn(node)) { walk(kid); rank.set(kid, rank.size); } };
       walk(0);
-      const place = new Map([...groups, ...rows].map((n) => [n, n.group ? [rank.get(-1 - n.line) ?? 0, -1] : [rank.get(e.homeOf(n.line)) ?? 0, e.orderOf(n.line)]]));
+      const place = new Map([...groups, ...rows].map((n) => [n, n.group ? [rank.get(n.tree) ?? 0, -1] : [rank.get(e.homeOf(n.line)) ?? 0, e.orderOf(n.line)]]));
       rows = [...groups, ...rows].sort((a, b) => { const [p, q] = [place.get(a)!, place.get(b)!]; return p[0] - q[0] || p[1] - q[1]; });
     } else rows = [...groups, ...rows];
     let n = 0;
@@ -653,8 +660,8 @@ export class Selection<T = any> {
   /** Whether cells of a column have a checkbox, or who decides that row by row. */
   boxIn(c: Column<T>): boolean | CheckboxCallback<T> {
     const { mode, boxes, byColumn, boxesInGroupColumn } = this.rules;
-    if (byColumn) return (c.colDef.checkboxSelection || (c.colId === AUTO_COLUMN && c.colDef.cellRendererParams?.checkbox)) ?? false;
-    return mode !== null && c.colId === (boxesInGroupColumn && this.grid.groupColumns.length > 0 ? AUTO_COLUMN : SELECTION_COLUMN) && boxes;
+    if (byColumn) return (c.colDef.checkboxSelection || (c === this.grid.autoColumn && c.colDef.cellRendererParams?.checkbox)) ?? false;
+    return mode !== null && (boxesInGroupColumn && this.grid.autoColumn ? c === this.grid.autoColumn : c.colId === SELECTION_COLUMN) && boxes;
   }
 
   /** How a row's checkbox in a column looks, or null without one. */
@@ -673,7 +680,7 @@ export class Selection<T = any> {
   headerBox(c: Column<T>): SelectAllMode | null {
     const { mode, headerBox, byColumn, boxesInGroupColumn, all } = this.rules;
     const d = c.colDef;
-    if (!byColumn) return headerBox && c.colId === (boxesInGroupColumn && this.grid.groupColumns.length > 0 ? AUTO_COLUMN : SELECTION_COLUMN) ? all : null;
+    if (!byColumn) return headerBox && (boxesInGroupColumn && this.grid.autoColumn ? c === this.grid.autoColumn : c.colId === SELECTION_COLUMN) ? all : null;
     const { api, options } = this.grid;
     if (mode !== 'multi' || !(typeof d.headerCheckboxSelection === 'function' ? d.headerCheckboxSelection({ api, context: options.context, column: c, colDef: d }) : d.headerCheckboxSelection)) return null;
     return d.headerCheckboxSelectionCurrentPageOnly ? 'currentPage' : d.headerCheckboxSelectionFilteredOnly ? 'filtered' : 'all';

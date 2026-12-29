@@ -5,7 +5,7 @@
  * With no arguments, every case runs in its own process, in parallel. `bun test/engine.ts 3` runs one;
  * COVER=1 also counts how often each internal path ran, and SEED=n tries other random edits.
  */
-import { Engine, compareValues, type AggSpec, type Compare, type SortSpec } from '../src/engine';
+import { Engine, compareValues, footOf, isFoot, nodeOf, type GroupLayout, type AggSpec, type Compare, type SortSpec } from '../src/engine';
 
 interface Case {
   rows: number; edits: number; flushes: number; view: number; distinct: number;
@@ -14,6 +14,8 @@ interface Case {
   groups?: number[]; adds?: number; drain?: boolean; wild?: boolean;
   /** How many keys each column has that may be pivoted by. */
   pivots?: number[];
+  /** Total rows, hidden headers and rows outside of groups. */
+  layouts?: boolean;
 }
 const cases: Case[] = [
   { rows: 3, edits: 2, flushes: 4000, view: 6, distinct: 3, churn: 0.05, adds: 2 },
@@ -31,6 +33,9 @@ const cases: Case[] = [
   { rows: 250, edits: 12, flushes: 1200, view: 20, distinct: 30, churn: 0.03, adds: 4, groups: [4, 5, 2], pivots: [5, 3] },
   { rows: 3000, edits: 200, flushes: 150, view: 30, distinct: 1e6, churn: 0.03, adds: 10, groups: [8, 20], pivots: [6, 9] },
   { rows: 400, edits: 40, flushes: 1500, view: 20, distinct: 1e6, churn: 0.002, groups: [3, 4], pivots: [7] },
+  { rows: 12, edits: 3, flushes: 6000, view: 16, distinct: 4, churn: 0.05, adds: 2, groups: [3, 2, 2], layouts: true },
+  { rows: 200, edits: 10, flushes: 2500, view: 30, distinct: 30, churn: 0.03, adds: 4, groups: [4, 40, 3], layouts: true },
+  { rows: 40, edits: 6, flushes: 2500, view: 20, distinct: 30, churn: 0.03, adds: 3, groups: [3, 9], pivots: [3], layouts: true },
 ];
 
 const only = process.argv[2];
@@ -106,6 +111,15 @@ type Sort = { col: number; dir: 1 | -1; compare: Compare | null; path?: string }
 type Agg = { col: number; kind: AggSpec['kind'] };
 let sorts: Sort[] = [], pass: ((x: Row) => boolean) | null = null, groupCols: number[] = [], aggs: Agg[] = [], openLevels = 0;
 let pivotCols: number[] = [], hidden = false;
+/** Total rows by path, '' for the grand total. */
+let layout = { feet: 0, grand: 0, hideOpen: false, solo: 0, loose: false };
+const footFor = (path: string, level: number) => (layout.feet === 3 ? (path.length * 7 + level) % 3 : layout.feet);
+function applyLayout() {
+  const { grand, hideOpen, solo, loose } = layout;
+  const pathTo = (node: number): string => { const p = e.parentOf(node), key = loose ? `${e.levelOf(node)} ${e.keyOfNode(node)}` : e.keyOfNode(node); return p === 0 ? key : `${pathTo(p)}/${key}`; };
+  const made: GroupLayout = { foot: (node) => (node === 0 ? grand : footFor(pathTo(node), e.levelOf(node))), hideOpen, solo, loose, root: grand > 0, always: false };
+  e.setLayout(made);
+}
 /** Pivot columns by their keys, as the engine last numbered them. */
 let columns = new Map<string, number>();
 let columnsSeen = -1;
@@ -118,6 +132,8 @@ const byLength: Compare = (a, b) => lengthOf(a) - lengthOf(b);
 const wild: Compare = (a, b) => (a > b ? 1 : 0) || (((String(a).length * 7) % 3) - 1);
 
 function applySorts() {
+  // a column that is gone has no number to sort by
+  sorts = sorts.filter((x) => x.path === undefined || columns.has(x.path));
   e.setSorts(sorts.map((x): SortSpec => ({
     dir: x.dir, compare: x.compare, value: (row) => (x.path === undefined ? at(row).v[x.col] : undefined),
     column: x.path === undefined ? -1 : columns.get(x.path)!, agg: aggs.findIndex((a) => a.col === x.col), levels: groupCols.flatMap((g, l) => (g === x.col ? [l] : [])),
@@ -128,7 +144,7 @@ function applyGroups(reset: boolean) {
   e.setGroups(groupCols.map((col) => ({ value: (row) => at(row).v[col], key: keyText })), aggs.map((a) => ({ kind: a.kind, value: (row) => at(row).v[a.col] })), openLevels, reset);
 }
 
-interface Line { row: Row | null; path: string; level: number; open: boolean; count: number; totals: any[]; first: number; members?: Row[] }
+interface Line { foot?: boolean; row: Row | null; path: string; level: number; open: boolean; count: number; totals: any[]; first: number; members?: Row[] }
 const num = (v: any) => (v instanceof Date ? v.getTime() : v);
 const has = (v: any) => typeof v === 'number' || v instanceof Date;
 const pivotPath = (x: Row, depth = pivotCols.length) => pivotCols.slice(0, depth).map((g) => keyText(x.v[g])).join('/');
@@ -179,22 +195,44 @@ let births = 0;
 /** Rows the engine has filed before. */
 let filed = new Set<Row>();
 const blank = (path: string) => Number(path.slice(path.lastIndexOf('/') + 1) === '');
-const pathOf = (x: Row, level: number) => groupCols.slice(0, level + 1).map((g) => keyText(x.v[g])).join('/');
+/** The groups a row is in, from the top. */
+const chain = (x: Row): { path: string; level: number }[] => {
+  const out: { path: string; level: number }[] = [];
+  groupCols.forEach((g, level) => {
+    const key = keyText(x.v[g]);
+    if (layout.loose && key === '') return;
+    const name = layout.loose ? `${level} ${key}` : key;
+    out.push({ path: out.length === 0 ? name : `${out[out.length - 1].path}/${name}`, level });
+  });
+  return out;
+};
 function groupsIn(xs: Row[], level: number) {
   const by = new Map<string, Row[]>();
   for (const x of xs) {
-    const p = pathOf(x, level);
+    const p = chain(x)[level]?.path;
+    if (p === undefined) continue;
     if (by.has(p)) by.get(p)!.push(x);
     else by.set(p, [x]);
   }
   return [...by].map(([path, members]) => ({ path, members, first: seen.get(path)! })).sort((a, b) => blank(a.path) - blank(b.path) || a.first - b.first);
 }
+const footLine = (path: string, level: number, xs: Row[]): Line => ({ foot: true, row: null, path, level, open: false, count: xs.length, totals: aggs.map((a) => total(xs, a, path === '' ? -1 : level)), first: 0, members: xs });
 function lines(xs: Row[], level: number, out: Line[]): Line[] {
+  const { grand } = layout;
+  const all = linesIn(xs, level, []);
+  if (level > 0 || grand === 0 || all.length === 0 || (hidden && groupCols.length === 0)) return linesIn(xs, level, out);
+  if (grand === 1) out.push(footLine('', 0, xs));
+  linesIn(xs, level, out);
+  if (grand === 2) out.push(footLine('', 0, xs));
+  return out;
+}
+function linesIn(xs: Row[], level: number, out: Line[]): Line[] {
   if (hidden && groupCols.length === 0) {
     if (model.length > 0) out.push({ row: null, path: '', level: 0, open: false, count: xs.length, totals: aggs.map((a) => total(xs, a, -1)), first: 0, members: xs });
     return out;
   }
-  if (level === groupCols.length) {
+  const loose = layout.loose ? xs.filter((x) => chain(x).length === level) : level === groupCols.length ? xs : [];
+  if (loose.length > 0 || level === groupCols.length) {
     const cmp = (a: Row, b: Row) => {
       for (const q of sorts) {
         if (q.path !== undefined) continue;
@@ -203,15 +241,16 @@ function lines(xs: Row[], level: number, out: Line[]): Line[] {
       }
       return a.ord - b.ord;
     };
-    for (const x of xs.slice().sort(cmp)) out.push({ row: x, path: '', level, open: false, count: 0, totals: [], first: 0 });
-    return out;
+    for (const x of loose.slice().sort(cmp)) out.push({ row: x, path: '', level, open: false, count: 0, totals: [], first: 0 });
+    if (loose.length === xs.length) return out;
   }
+  const levelOf = (g: { members: Row[] }) => chain(g.members[0])[level].level;
   const gs = groupsIn(xs, level).map((g) => ({
     ...g,
     by: sorts.map((q) => {
       const a = aggs.find((y) => y.col === q.col);
       if (q.path !== undefined) return a ? cell(g.members, a, level, q.path) : null;
-      return a ? total(g.members, a, level) : groupCols[level] === q.col ? firstValue.get(g.path) : null;
+      return a ? total(g.members, a, level) : groupCols[levelOf(g)] === q.col ? firstValue.get(g.path) : null;
     }),
   }));
   gs.sort((a, b) => {
@@ -223,9 +262,17 @@ function lines(xs: Row[], level: number, out: Line[]): Line[] {
     return blank(a.path) - blank(b.path) || a.first - b.first;
   });
   for (const g of gs) {
-    const open = !(hidden && level === groupCols.length - 1) && (toggled.get(g.path) ?? level < openLevels);
-    out.push({ row: null, path: g.path, level, open, count: g.members.length, totals: aggs.map((a) => total(g.members, a, level)), first: g.first, members: g.members });
-    if (open) lines(g.members, level + 1, out);
+    const at = levelOf(g);
+    const open = !(hidden && at === groupCols.length - 1) && (toggled.get(g.path) ?? level < openLevels);
+    const all = model.filter((x) => chain(x)[level]?.path === g.path);
+    const below = all.filter((x) => chain(x).length === level + 1).length + groupsIn(all, level + 1).length;
+    const solo = below === 1 && (layout.solo === 1 || (layout.solo === 2 && level === groupCols.length - 1));
+    if (!solo && !(layout.hideOpen && open)) out.push({ row: null, path: g.path, level: at, open, count: g.members.length, totals: aggs.map((a) => total(g.members, a, level)), first: g.first, members: g.members });
+    const shows = open || (solo && !(hidden && at === groupCols.length - 1));
+    const foot = shows ? footFor(g.path, at) : 0;
+    if (foot === 1) out.push(footLine(g.path, at, g.members));
+    if (shows) linesIn(g.members, level + 1, out);
+    if (foot === 2) out.push(footLine(g.path, at, g.members));
   }
   return out;
 }
@@ -237,15 +284,14 @@ function seeColumns(xs: Row[]) {
 /** Groups come in the order of the edits, or of the rows when they are counted afresh. Without rows, filtered or not, they are forgotten. */
 function see(edited: Row[], afresh: boolean) {
   const source = model.slice().sort((a, b) => a.ord - b.ord);
-  const live = new Set(model.flatMap((x) => groupCols.map((_, l) => pathOf(x, l))));
+  const live = new Set(model.flatMap((x) => chain(x).map((g) => g.path)));
   if (afresh) seen.clear();
   for (const m of [seen, toggled, firstValue]) for (const p of m.keys()) if (!live.has(p)) m.delete(p);
   for (const x of afresh ? source : [...edited, ...source])
-    for (let l = 0; l < groupCols.length; l++) {
-      const p = pathOf(x, l);
+    for (const { path: p, level } of chain(x)) {
       if (seen.has(p)) continue;
       seen.set(p, ++births);
-      if (!firstValue.has(p)) firstValue.set(p, x.v[groupCols[l]]);
+      if (!firstValue.has(p)) firstValue.set(p, x.v[groupCols[level]]);
     }
 }
 const close = (a: any, b: any) => a === b || (a == null && b == null) || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-15 * Math.abs(b));
@@ -271,9 +317,17 @@ for (let f = 0; f < c.flushes && !bad; f++) {
     e.setFilter(pass && ((row) => pass!(at(row))));
     full = true;
   }
-  if (c.groups && (f === 0 || r() < c.churn)) {
+  let relaid = false;
+  if (c.layouts && (f === 0 || r() < c.churn)) {
+    const was = layout.loose;
+    layout = { feet: int(4), grand: int(3), hideOpen: r() < 0.3, solo: r() < 0.5 ? 0 : 1 + int(2), loose: !c.pivots && r() < 0.4 };
+    applyLayout();
+    full = true;
+    relaid = was !== layout.loose;
+  }
+  if (c.groups && (relaid || f === 0 || r() < c.churn)) {
     const pool = c.groups.map((_, i) => GROUP + i).sort(() => r() - 0.5);
-    const reset = f === 0 || r() < 0.6;
+    const reset = relaid || f === 0 || r() < 0.6;
     if (reset) {
       afresh = true;
       groupCols = pool.slice(0, f === 0 ? 2 : int(pool.length + 1));
@@ -292,8 +346,8 @@ for (let f = 0; f < c.flushes && !bad; f++) {
       sorts = sorts.filter((x) => x.path === undefined);
       e.setPivots(pivotCols.map((col) => ({ value: (row) => at(row).v[col], key: keyText })), hidden);
     }
-    const kinds: AggSpec['kind'][] = ['sum', 'avg', 'min', 'max', 'count', last];
-    aggs = groupCols.length === 0 && !hidden ? [] : [0, 1, 3, 0, 1].filter(() => r() < 0.7).map((col) => ({ col, kind: kinds[int(6)] }));
+    const kinds: AggSpec['kind'][] = ['sum', 'avg', 'min', 'max', 'count', layout.loose ? 'sum' : last];
+    aggs = groupCols.length === 0 && !hidden && !c.layouts ? [] : [0, 1, 3, 0, 1].filter(() => r() < 0.7).map((col) => ({ col, kind: kinds[int(6)] }));
     applyGroups(reset);
     full = true;
   }
@@ -366,7 +420,7 @@ for (let f = 0; f < c.flushes && !bad; f++) {
       for (const p of seen.keys()) toggled.set(p, p.split('/').length - 1 < depth);
     } else {
       const p = int(want.length), line = want[p];
-      if (!line.row) {
+      if (!line.row && !line.foot) {
         if (hidden && line.level >= groupCols.length - 1) continue;
         toggled.set(line.path, !line.open);
         e.setOpen(-1 - e.window(p, 1)[0], !line.open);
@@ -385,13 +439,14 @@ for (let f = 0; f < c.flushes && !bad; f++) {
     if (id >= 0 !== (line.row !== null)) { bad = `${where} should be a ${line.row ? 'row' : 'group'}`; return; }
     if (e.positionOf(id) !== first + i) bad = `${where} says it is at ${e.positionOf(id)}`;
     if (id >= 0) { if (at(id) !== line.row) bad ||= `${where} shows row ${id}, want ${line.row!.id}`; return; }
-    const node = -1 - id;
+    const node = nodeOf(id);
+    if (isFoot(id) !== (line.foot === true) || (line.foot && id !== footOf(node))) { bad ||= `${where} should ${line.foot ? '' : 'not '}be a total row`; return; }
     if (node !== 0 && hidden && line.level === groupCols.length - 1 && r() < 0.05) {
       const depth = groupCols.length;
       const all = groupCols;
       groupCols = [];
       hidden = false;
-      const right = lines(line.members!, 0, []).map((x) => x.row!.id).join();
+      const right = linesIn(line.members!, 0, []).map((x) => x.row!.id).join();
       groupCols = all;
       hidden = true;
       if (e.childrenOf(node).join() !== right) bad ||= `${where} (depth ${depth}) holds rows ${e.childrenOf(node)}, want ${right}`;
@@ -401,9 +456,9 @@ for (let f = 0; f < c.flushes && !bad; f++) {
       const got = e.cellValue(node, y.x, y.i);
       if (!close(num(got), num(y.want))) bad ||= `${where} in column ${y.path} total ${y.i} (${typeof aggs[y.i].kind === 'function' ? 'custom' : aggs[y.i].kind}) is ${got}, want ${y.want}`;
     }
-    if (e.levelOf(node) !== line.level || e.sizeOf(node) !== line.count || e.isOpen(node) !== line.open || e.keyOfNode(node) !== line.path.split('/')[line.level])
+    if (node === 0 && line.foot ? line.path !== '' || e.sizeOf(0) !== line.count : e.levelOf(node) !== line.level || e.sizeOf(node) !== line.count || (!line.foot && e.isOpen(node) !== line.open) || (layout.loose ? `${line.level} ${e.keyOfNode(node)}` : e.keyOfNode(node)) !== line.path.slice(line.path.lastIndexOf('/') + 1))
       bad ||= `${where} is ${e.keyOfNode(node)} (${e.sizeOf(node)}) level ${e.levelOf(node)} open ${e.isOpen(node)}, want ${line.path} (${line.count}) ${line.open}`;
-    const looks = JSON.stringify([line.path, line.count, line.open, line.totals, cells.filter((y) => y.want != null).map((y) => [y.path, y.i, y.want])]), before = drawn.get(node);
+    const looks = JSON.stringify([line.path, line.count, line.foot ? e.isOpen(node) : line.open, line.totals, cells.filter((y) => y.want != null).map((y) => [y.path, y.i, y.want])]), before = drawn.get(node);
     if (before && before.looks !== looks && before.version === e.nodeVersion[node]) bad ||= `${where} changed without a new version`;
     drawn.set(node, { looks, version: e.nodeVersion[node] });
     line.totals.forEach((t, a) => {

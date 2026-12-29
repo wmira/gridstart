@@ -13,7 +13,7 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   initialWidth minWidth maxWidth flex initialFlex suppressSizeToFit sortable sort initialSort sortIndex initialSortIndex sortingOrder
   comparator filter filterParams filterValueGetter floatingFilter floatingFilterComponent floatingFilterComponentParams suppressFloatingFilterButton
   suppressHeaderFilterButton getQuickFilterText dateComponent dateComponentParams rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
-  pivot initialPivot pivotIndex initialPivotIndex pivotComparator pivotSort initialPivotSort pivotKeys pivotValueColumn columnGroupShow
+  pivot initialPivot pivotIndex initialPivotIndex pivotComparator pivotSort initialPivotSort pivotKeys pivotValueColumn columnGroupShow showRowGroup
   valueParser editable cellEditor cellEditorParams cellEditorSelector cellEditorPopup cellEditorPopupPosition singleClickEdit suppressPaste suppressFillHandle useValueFormatterForExport useValueParserForImport
   onCellClicked onCellDoubleClicked onCellValueChanged checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
   headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes pinned initialPinned lockPinned lockPosition lockVisible resizable
@@ -176,8 +176,13 @@ export class Column<T = any> {
 
   /** The value a line shows: a row's own, or a group's total. */
   value(node: RowNode<T>): any {
+    if (this.showsGroups) {
+      const shown = this.grid.shownIn(node, this);
+      if (shown !== null && (node.group || !this.ownValues)) return shown.node.tree === 0 ? null : shown.node.groupValue;
+      return node.group ? undefined : this.dataValue(node);
+    }
     if (!node.group) return this.dataValue(node);
-    if (this.colId === AUTO_COLUMN) return node.line === -1 ? undefined : node.groupValue;
+    if (node.blank) return undefined;
     if (this.pivotKeys !== null) return this.grid.pivotValue(node, this);
     return this.aggFunc !== null ? node.aggData?.[this.colId] : undefined;
   }
@@ -296,7 +301,7 @@ export class Column<T = any> {
   getActualWidth(): number { return this.width; }
   getLeft(): number { return this.left; }
   getFlex(): number | null { return this.flex; }
-  isVisible(): boolean { return !this.hide; }
+  isVisible(): boolean { return !this.hide && !this.grid.tucked(this); }
   isSortable(): boolean { return this.colDef.sortable !== false; }
   getSort(): SortDirection { return this.sort; }
   getSortIndex(): number | null { return this.sortIndex; }
@@ -309,8 +314,14 @@ export class Column<T = any> {
   isPrimary(): boolean { return this.pivotKeys === null; }
   /** Whether the group column has something to show in rows too. */
   get ownValues(): boolean { return this.colDef.field !== undefined || this.colDef.valueGetter !== undefined; }
-  /** Whether the grid made it for itself: the group column or the one with the checkboxes. */
-  get service(): boolean { return this.colId === AUTO_COLUMN || this.colId === SELECTION_COLUMN; }
+  /** Whether it is a group column that the grid made. */
+  get auto(): boolean { return this.colId.startsWith(AUTO_COLUMN) && this.userDef === null; }
+  /** Whether it says which groups there are, and of which columns. */
+  get showsGroups(): boolean { return !!this.colDef.showRowGroup; }
+  shows(by: Column<T> | null): boolean { const { showRowGroup } = this.colDef; return by !== null && (showRowGroup === true || showRowGroup === by.colId); }
+  isRowGroupDisplayed(colId: string): boolean { const { showRowGroup } = this.colDef; return showRowGroup === true || showRowGroup === colId; }
+  /** Whether the grid made it for itself: a group column or the one with the checkboxes. */
+  get service(): boolean { return this.auto || this.colId === SELECTION_COLUMN; }
   getOriginalParent(): ColumnGroup<T> | null { return this.group; }
   getMinWidth(): number { return this.colDef.minWidth ?? 36; }
   getMaxWidth(): number { return this.colDef.maxWidth ?? Infinity; }
@@ -330,7 +341,7 @@ export class Column<T = any> {
 
   /** The header's text: "sum(Price)" for a totalled column while grouping or pivoting. */
   title(): string {
-    const f = this.pivotKeys !== null ? (this.aggInTitle ? this.valueColumn?.aggFunc ?? null : null) : this.colId === AUTO_COLUMN || !this.grid.aggregating ? null : this.aggFunc;
+    const f = this.pivotKeys !== null ? (this.aggInTitle ? this.valueColumn?.aggFunc ?? null : null) : this.showsGroups || !(this.grid.pivotMode || this.grid.groupColumns.length > 0) ? null : this.aggFunc;
     if (f === null || this.grid.options.suppressAggFuncInHeader) return this.name;
     return `${typeof f === 'string' ? f : 'func'}(${this.name})`;
   }
@@ -340,7 +351,7 @@ export class Column<T = any> {
     const at = grid.groupColumns.indexOf(this);
     const pivotAt = grid.pivotColumns.indexOf(this);
     return {
-      colId: this.colId, width: this.width, hide: this.hide, pinned: this.pinned, sort: this.sort, sortIndex: this.sortIndex,
+      colId: this.colId, width: this.width, hide: !this.isVisible(), pinned: this.pinned, sort: this.sort, sortIndex: this.sortIndex,
       aggFunc: this.aggFunc, rowGroup: this.rowGroup, rowGroupIndex: at < 0 ? null : at,
       pivot: this.pivot, pivotIndex: pivotAt < 0 ? null : pivotAt, pivotSort: this.pivotSort === undefined ? 'asc' : this.pivotSort, flex: this.flex,
     };

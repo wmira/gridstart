@@ -1,10 +1,10 @@
-import type { Column } from './columns';
 import { Clipboard } from './clipboard';
 import { Drag } from './drag';
 import { Focus } from './focus';
-import { AUTO_COLUMN, sameValue } from './columns';
+import { Column, sameValue } from './columns';
 import { CSS } from './css';
 import { Editing, type Open } from './editing';
+import { nodeOf } from './engine';
 import type { Grid } from './grid';
 import type { HeaderGroup } from './groups';
 import type { RowNode } from './node';
@@ -72,6 +72,9 @@ export interface Row<T = any> {
   shaded: boolean;
   /** Whether it was last marked as being edited. */
   edited: boolean;
+  /** What is in it in place of cells, when one renderer has all of the row. */
+  wide: Cell<T> | null;
+  level: number;
 }
 
 /** A header on display. */
@@ -330,6 +333,7 @@ export class View<T = any> {
     const { left, centre, right, scroller, body, header, pens, root } = this;
     const place = (cols: Column<T>[]) => { let at = 0; for (const c of cols) { c.left = at; at += c.width; } return at; };
     this.laidOut = scroller.clientWidth;
+    body.style.setProperty('--gs-view', `${this.laidOut}px`);
     this.widths.left = place(left);
     this.widths.right = place(right);
     this.reflexed = resized === 'held' ? [] : flexColumns(centre, this.laidOut - this.widths.left - this.widths.right, Math.max(-1, ...resized.map((c) => centre.indexOf(c))) + 1);
@@ -648,7 +652,7 @@ export class View<T = any> {
     nodes.forEach((n, i) => {
       let r = this.byNode.get(n);
       const line = lines[i];
-      const version = line >= 0 ? e.rowVersion[line] : e.nodeVersion[-1 - line];
+      const version = line >= 0 ? e.rowVersion[line] : e.nodeVersion[nodeOf(line)];
       const fresh = r === undefined;
       if (r === undefined) {
         r = this.spare.pop();
@@ -695,27 +699,74 @@ export class View<T = any> {
     const out = cell !== null && cell.column.index >= 0 && this.columns[cell.column.index] === cell.column && !this.drawn.includes(cell.column) && !this.grid.options.suppressCellFocus;
     const r = (out && this.rowAt(cell.rowIndex, cell.rowPinned)) || null;
     const was = this.stretched;
-    if (r === was && (r === null || r.cells.some((c) => c.col === cell!.column))) return;
+    if (r === was && (r === null || r.wide !== null || r.cells.some((c) => c.col === cell!.column))) return;
     this.stretched = r;
     for (const x of new Set([was, r])) if (x) { this.fitCells(x); if (x.node) this.drawRow(x, x.node, x.version, false); }
   }
 
   /** Writes into a row what is new about it since it was last drawn. */
   private drawRow(r: Row<T>, n: RowNode<T>, version: number, fresh: boolean): void {
+    if (r.version !== version || fresh) this.widen(r, n);
     this.ranges.shade(r);
-    if (r.version === version && !fresh && !r.fresh) { this.markRow(r); return; }
+    if (r.version === version && !fresh && !r.fresh) {
+      // which groups a row names depends on rows and groups around it
+      if (this.renames) for (const c of r.cells) if (c.col.showsGroups) this.drawCell(c, n, r.pos, false, true);
+      this.markRow(r);
+      return;
+    }
     const full = fresh || r.version === -1;
     const changed = r.version !== version;
     r.version = version;
     r.fresh = false;
     if (changed) this.styleRow(r, n);
     if (r.edited || this.editing.busy || fresh) this.editing.dress(r);
+    if (r.wide !== null && changed) this.drawWide(r, r.wide, n, full);
     for (const c of r.cells) {
       if (changed || c.fresh) this.drawCell(c, n, r.pos, full || c.fresh, true);
       c.fresh = false;
     }
     r.mark = -1;
     this.markRow(r);
+  }
+
+  private get renames(): boolean {
+    const { options } = this.grid;
+    return options.groupHideOpenParents === true || options.showOpenedGroup === true || options.groupHideParentOfSingleChild !== undefined || options.groupRemoveSingleChildren === true || options.groupRemoveLowestSingleChildren === true;
+  }
+
+  /** Gives a row the one renderer that is to have all of it, or its cells back. */
+  private widen(r: Row<T>, n: RowNode<T>): void {
+    const wide = this.grid.isFullWidth(n);
+    if (wide === (r.wide !== null)) return;
+    r.el.classList.toggle('ag-full-width-row', wide);
+    if (wide) {
+      const el = div('ag-full-width-anchor', 'presentation');
+      const col = (this.wideColumn ??= new Column<T>(this.grid, 'gridstart-full-width', null, {}));
+      r.wide = { el, into: el, box: null, boxed: false, col, value: undefined, text: null, comp: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
+    } else {
+      this.dropComp(r.wide!);
+      r.wide!.el.remove();
+      r.wide = null;
+    }
+    this.fitCells(r);
+    if (r.wide) r.el.append(r.wide.el);
+  }
+  private wideColumn: Column<T> | null = null;
+
+  private drawWide(r: Row<T>, c: Cell<T>, n: RowNode<T>, remake: boolean): void {
+    const { grid } = this;
+    const { api, options: o } = grid;
+    const group = n.group && !n.footer && grid.groupRows;
+    const extra = group ? o.groupRowRendererParams : o.fullWidthCellRendererParams;
+    const params: any = {
+      api, context: o.context, fullWidth: true, data: n.data, node: n, value: group ? n.groupValue ?? null : n.key, valueFormatted: group ? grid.titleOf(n) : n.key,
+      eGridCell: r.el, eParentOfValue: r.el, pinned: null,
+    };
+    Object.assign(params, typeof extra === 'function' ? extra(params) : extra);
+    const renderer = this.rendererOf(group ? o.groupRowRenderer : o.fullWidthCellRenderer);
+    if (renderer) this.make(c, c.into, renderer, params, remake);
+    else if (group) this.drawGroup(c, n, { node: n, whole: true }, params, remake);
+    else warnOnce('isFullWidthRow needs a fullWidthCellRenderer');
   }
 
   /** Pinned rows and the line between them and the others. */
@@ -748,7 +799,7 @@ export class View<T = any> {
         pen.append(r.el);
       }
       this.placeRow(r, i, h, above, `${where[0]}-`);
-      this.drawRow(r, n, n.version, fresh);
+      this.drawRow(r, n, n.group ? this.grid.synced().nodeVersion[0] : n.version, fresh);
     });
   }
 
@@ -763,7 +814,7 @@ export class View<T = any> {
   private newRow(): Row<T> {
     const el = div('ag-row', 'row');
     el.tabIndex = -1;
-    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false };
+    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false, wide: null, level: NaN };
     this.fitCells(r);
     return r;
   }
@@ -774,13 +825,13 @@ export class View<T = any> {
     const { selection } = this.grid;
     const old = new Map(r.cells.map((c) => [c.col, c]));
     for (const side of ['left', 'right'] as const) {
-      if (this[side].length === 0) { r[side]?.remove(); r[side] = null; continue; }
+      if (this[side].length === 0 || r.wide !== null) { r[side]?.remove(); r[side] = null; continue; }
       const pen = (r[side] ??= this.pen(side)!);
       pen.style.width = `${this.widths[side]}px`;
       if (pen.parentNode === null) r.el.insertBefore(pen, side === 'left' ? r.el.firstChild : null);
     }
-    const cols = this.drawn.slice();
-    const stay = r === this.stretched ? [this.focus.cell?.column] : [];
+    const cols = r.wide !== null ? [] : this.drawn.slice();
+    const stay = r.wide !== null ? [] : r === this.stretched ? [this.focus.cell?.column] : [];
     for (const c of r.cells) if (c.edit && this.columns[c.col.index] === c.col) stay.push(c.col);
     for (const column of stay) if (column && column.index >= 0 && !cols.includes(column)) {
       const i = cols.findIndex((c) => c.index > column.index);
@@ -815,6 +866,7 @@ export class View<T = any> {
         else into.insertBefore(c.el, at);
       }
     };
+    if (r.wide !== null) return;
     const l = this.left.length;
     const n = r.cells.length - this.right.length;
     if (r.left) fill(r.left, r.cells.slice(0, l), r.left.firstChild);
@@ -822,7 +874,7 @@ export class View<T = any> {
     fill(r.el, r.cells.slice(l, n), r.left ? r.left.nextSibling : r.el.firstChild);
   }
 
-  private empty(r: Row<T>): void { for (const c of r.cells) { if (c.edit && !this.grid.destroyed) this.editing.detach(c); this.dropComp(c); } }
+  private empty(r: Row<T>): void { for (const c of r.cells) { if (c.edit && !this.grid.destroyed) this.editing.detach(c); this.dropComp(c); } if (r.wide) this.dropComp(r.wide); }
 
   private placeCell(c: Cell<T>): void {
     c.el.style.left = `${this.offset(c.col)}px`;
@@ -848,6 +900,15 @@ export class View<T = any> {
   private styleRow(r: Row<T>, n: RowNode<T>): void {
     const { options, api } = this.grid;
     const { el } = r;
+    const { level } = n;
+    if (level !== r.level) {
+      el.classList.remove(`ag-row-level-${r.level}`);
+      el.classList.add(`ag-row-level-${level}`);
+      el.setAttribute('aria-level', String(level + 1));
+      r.level = level;
+    }
+    el.classList.toggle('ag-row-footer', n.footer);
+    el.classList.toggle('ag-row-grand-total', n.footer && level === -1);
     el.classList.toggle('ag-row-group', n.isExpandable());
     if (n.isExpandable()) el.setAttribute('aria-expanded', String(n.expanded));
     else el.removeAttribute('aria-expanded');
@@ -866,16 +927,17 @@ export class View<T = any> {
     // what is typed in it is not to be drawn over
     if (c.edit !== null && !c.edit.popup) return;
     const d = col.colDef;
-    const auto = col.colId === AUTO_COLUMN && node.group;
-    // a group row says where it is in the group column and shows totals elsewhere
+    // a group row says where it is in its group column and shows totals elsewhere
+    const shown = col.showsGroups ? this.grid.shownIn(node, col) : null;
+    const auto = col.showsGroups && (d.cellRenderer === undefined ? col.auto : d.cellRenderer === 'agGroupCellRenderer') && (shown !== null ? node.group || !col.ownValues || shown.whole : c.group !== '' || (!node.group && col.ownValues));
     const { editing } = this;
-    const value = auto ? node.groupValue : editing.batch ? editing.shown(node, col) : col.value(node);
+    const value = editing.batch ? editing.shown(node, col) : col.value(node);
     this.markWaiting(c, node);
     const changed = force || auto || !(d.equals && c.value != null && value != null ? d.equals(c.value, value) : sameValue(c.value, value));
     c.value = value;
     if (!auto && c.box !== null && c.into.parentElement?.parentElement !== el) this.makeRoom(c, node, c.box);
     if (changed) {
-      if (auto) this.drawGroup(c, node);
+      if (auto) this.drawGroup(c, node, shown, this.groupParams(c, node, value), force && remake);
       else this.drawValue(c, node, value, force && remake);
     }
     if (!changed && !d.cellClassRules && typeof d.cellClass !== 'function' && typeof d.cellStyle !== 'function') return;
@@ -890,7 +952,7 @@ export class View<T = any> {
   private makeRoom(c: Cell<T>, node: RowNode<T>, box: Box): void {
     const wrap = div('ag-cell-wrapper', 'presentation');
     // below their groups' checkboxes
-    if (c.col.colId === AUTO_COLUMN) wrap.style.paddingLeft = `${node.level * 24 + 24}px`;
+    if (c.col.auto) wrap.style.paddingLeft = `${node.uiLevel * 24 + 24}px`;
     c.into.className = 'ag-group-value';
     c.group = '';
     wrap.append(box.el, c.into);
@@ -899,15 +961,19 @@ export class View<T = any> {
 
   private drawValue(c: Cell<T>, node: RowNode<T>, value: any, remake: boolean): void {
     const { col } = c;
-    let renderer = col.colDef.cellRenderer as any;
-    if (typeof renderer === 'string') {
-      const found = this.grid.options.components?.[renderer];
-      if (!found && !BUILT_IN.has(renderer)) warnOnce(`cell renderer "${renderer}" is not registered; showing the value instead`);
-      renderer = found;
-    }
+    const renderer = this.rendererOf(col.colDef.cellRenderer);
     if (renderer) { this.render(c, node, value, renderer, remake); return; }
     if (col.dataType === 'boolean' && !col.formatter && !node.group) { this.drawCheckbox(c, node, value); return; }
-    this.setText(c, col.format(value, node));
+    const shown = col.showsGroups ? this.grid.shownIn(node, col) : null;
+    this.setText(c, shown !== null && (node.group || !col.ownValues) ? this.grid.titleOf(shown.node) : col.format(value, node));
+  }
+
+  /** A component by its name, undefined for one of the grid's own. */
+  private rendererOf(renderer: any): any {
+    if (typeof renderer !== 'string') return renderer;
+    const found = this.grid.options.components?.[renderer];
+    if (!found && !BUILT_IN.has(renderer)) warnOnce(`cell renderer "${renderer}" is not registered; showing the value instead`);
+    return found;
   }
 
   private setText(c: Cell<T>, text: string): void {
@@ -940,15 +1006,24 @@ export class View<T = any> {
   }
 
   private render(c: Cell<T>, node: RowNode<T>, value: any, renderer: any, remake: boolean): void {
+    this.make(c, c.into, renderer, this.rendererParams(c, node, value), remake);
+  }
+
+  private rendererParams(c: Cell<T>, node: RowNode<T>, value: any): ICellRendererParams<T> {
     const { col, el, into } = c;
     const { grid } = this;
+    const shown = col.showsGroups ? grid.shownIn(node, col) : null;
     const extra = col.colDef.cellRendererParams;
     const params: ICellRendererParams<T> = {
-      ...col.params(node), node, value, valueFormatted: col.formats ? col.format(value, node) : null, eGridCell: el, eParentOfValue: into,
+      ...col.params(node), node, value, valueFormatted: shown !== null && (node.group || !col.ownValues) ? grid.titleOf(shown.node) : col.formats ? col.format(value, node) : null, eGridCell: el, eParentOfValue: into,
       getValue: () => col.value(node), setValue: (v) => { grid.editCell(node, col, v); }, formatValue: (v) => col.format(v, node),
       refreshCell: () => this.refreshCells([node], [col], true),
     };
-    Object.assign(params, typeof extra === 'function' ? extra(params) : extra);
+    return Object.assign(params, typeof extra === 'function' ? extra(params) : extra);
+  }
+
+  /** Has a renderer fill an element. */
+  private make(c: Cell<T>, into: HTMLElement, renderer: any, params: any, remake: boolean): void {
     if (c.comp && !remake && c.comp.refresh(params)) return;
     this.dropComp(c);
     c.text = null;
@@ -990,29 +1065,32 @@ export class View<T = any> {
     this.ranges.handle.place();
   }
 
-  private drawGroup(c: Cell<T>, node: RowNode<T>): void {
-    const { col, el } = c;
-    const params = col.colDef.cellRendererParams;
-    if (typeof col.colDef.cellRenderer === 'function') {
-      if (c.box !== null && c.into.parentElement?.parentElement !== el) this.makeRoom(c, node, c.box);
-      this.render(c, node, node.groupValue, col.colDef.cellRenderer, true);
-      return;
-    }
-    const group = node.rowGroupColumn!;
-    const label = node.key === '' ? '(Blanks)' : group.colDef.keyCreator ? node.key! : group.format(node.groupValue, node);
-    const open = node.expanded;
-    const expandable = node.isExpandable();
-    const count = params?.suppressCount ? '' : `(${node.allChildrenCount})`;
-    const shown = `${node.level} ${open} ${expandable} ${count} ${label}`;
-    if (shown === c.group && el.firstElementChild?.classList.contains('ag-cell-wrapper')) return;
-    c.group = shown;
-    this.dropComp(c);
-    c.text = null;
-    let toggle = el.querySelector<HTMLButtonElement>(':scope > .ag-row-group > .ag-group-toggle');
-    let wrap = toggle?.parentElement as HTMLElement | null;
-    if (!toggle || !wrap) {
+  private groupParams(c: Cell<T>, node: RowNode<T>, value: any): any { return c.col.colDef.cellRendererParams === undefined ? null : this.rendererParams(c, node, value); }
+
+  /** Draws the sign that opens a group, its name and its count. `params` are what a renderer would get, or null for none that are special. */
+  private drawGroup(c: Cell<T>, node: RowNode<T>, shown: { node: RowNode<T>; whole: boolean } | null, params: any, remake: boolean): void {
+    const { grid } = this;
+    const of = shown?.node ?? node;
+    const whole = shown !== null && shown.whole && !of.footer;
+    const label = shown === null ? (node.group ? '' : c.col.format(c.value, node))
+      : of.footer && params?.totalValueGetter ? String(params.totalValueGetter(params) ?? '') : grid.titleOf(of);
+    const open = whole && of.expanded;
+    const expandable = whole && of.isExpandable();
+    const count = whole && !params?.suppressCount ? `(${of.allChildrenCount})` : '';
+    const level = params?.suppressPadding ? 0 : node.uiLevel;
+    // what cannot be opened starts where the names of those that can do
+    const leaf = !whole && !node.group;
+    const looks = `${level} ${leaf} ${of.id} ${open} ${expandable} ${count} ${label}`;
+    const picked = params?.innerRendererSelector?.(params);
+    const inner = shown === null ? undefined : this.rendererOf(picked?.component ?? params?.innerRenderer);
+    const there = c.el.firstElementChild?.classList.contains('ag-cell-wrapper') === true && c.el.querySelector(':scope > .ag-cell-wrapper > .ag-group-toggle') !== null;
+    if (there && looks === c.group && (!inner || !remake)) return;
+    c.group = looks;
+    let wrap = c.el.firstElementChild as HTMLElement;
+    if (!there) {
+      this.dropComp(c);
       wrap = document.createElement('span');
-      toggle = document.createElement('button');
+      const toggle = document.createElement('button');
       toggle.type = 'button';
       toggle.tabIndex = -1;
       const value = document.createElement('span');
@@ -1020,18 +1098,24 @@ export class View<T = any> {
       const counter = document.createElement('span');
       counter.className = 'ag-group-child-count';
       wrap.append(toggle, ...(c.box ? [c.box.el] : []), value, counter);
-      el.replaceChildren(wrap);
+      c.el.replaceChildren(wrap);
     }
-    wrap.className = `ag-cell-wrapper ag-row-group ag-row-group-indent-${node.level}`;
-    wrap.style.paddingLeft = `${node.level * 24}px`;
+    c.text = null;
+    const toggle = wrap.firstElementChild as HTMLButtonElement;
+    const [value, counter] = [...wrap.children].slice(-2) as HTMLElement[];
+    wrap.className = `ag-cell-wrapper${expandable ? ' ag-cell-expandable ag-row-group' : ''}${leaf ? ' ag-row-group-leaf-indent' : ''} ag-row-group-indent-${level}`;
+    wrap.style.paddingLeft = `${level * 24}px`;
     toggle.className = `ag-group-toggle ${open ? 'ag-group-expanded' : 'ag-group-contracted'}`;
+    toggle.style.display = whole || leaf ? '' : 'none';
     toggle.style.visibility = expandable ? '' : 'hidden';
     toggle.textContent = open ? '▾' : '▸';
     toggle.setAttribute('aria-expanded', String(open));
     toggle.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${label}`);
-    const last = wrap.children.length - 1;
-    wrap.children[last - 1].textContent = label;
-    wrap.children[last].textContent = count;
+    counter.textContent = count;
+    if (!inner) { this.dropComp(c); value.textContent = label; return; }
+    const extra = picked?.params ?? params.innerRendererParams;
+    const told = { ...params, value: c.col === this.wideColumn || shown === null ? params.value : of.groupValue ?? null, valueFormatted: label };
+    this.make(c, value, inner, Object.assign(told, typeof extra === 'function' ? extra(told) : extra), remake);
   }
 
   // ── input ────────────────────────────────────────────────────────────────────────────────────
@@ -1051,9 +1135,8 @@ export class View<T = any> {
       return;
     }
     const onToggle = target.closest('.ag-group-toggle') !== null;
-    if (cell && node.group && cell.col.colId === AUTO_COLUMN) {
-      if (what === 'Clicked' ? onToggle : !onToggle) node.setExpanded(!node.expanded);
-    }
+    const group = cell ? this.opens(node, cell.col) : r.wide && node.isExpandable() ? node : null;
+    if (group !== null && (what === 'Clicked' ? onToggle : !onToggle && !this.groupSetting(cell?.col ?? null, 'suppressDoubleClickExpand'))) group.setExpanded(!group.expanded);
     const common = { node, data: node.data, rowIndex: r.pos, rowPinned: node.rowPinned, event: e, eventPath: e.composedPath(), isEventHandlingSuppressed: false };
     if (cell) {
       const { col } = cell;
@@ -1065,6 +1148,17 @@ export class View<T = any> {
     }
     grid.emit(`row${what}`, common);
     if (what === 'Clicked' && !onToggle) grid.selection.act(node, e, 'rowClicked');
+  }
+
+  /** The group that a cell opens and closes. */
+  opens(node: RowNode<T>, col: Column<T>): RowNode<T> | null {
+    const { cellRenderer } = col.colDef;
+    const shown = (cellRenderer === undefined ? col.auto : cellRenderer === 'agGroupCellRenderer') || (col.auto && node.group) ? this.grid.shownIn(node, col) : null;
+    return shown !== null && shown.whole && shown.node.isExpandable() ? shown.node : null;
+  }
+  groupSetting(col: Column<T> | null, key: 'suppressDoubleClickExpand' | 'suppressEnterExpand'): boolean {
+    const params = col ? col.colDef.cellRendererParams : this.grid.options.groupRowRendererParams;
+    return typeof params === 'object' && params?.[key] === true;
   }
 
   /** The row and the cell an element of the page is in. */

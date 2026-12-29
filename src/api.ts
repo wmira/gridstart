@@ -94,7 +94,8 @@ export class GridApi<T = any> {
     if (!c) return undefined;
     const v = this.#grid.view.editing.valueFor(rowNode, c, from);
     if (!useFormatter) return v;
-    if (rowNode.group && rowNode.rowGroupColumn && c === this.#grid.autoColumn) return rowNode.rowGroupColumn.format(v, rowNode);
+    const shown = c.showsGroups && (rowNode.group || !c.ownValues) ? this.#grid.shownIn(rowNode, c) : null;
+    if (shown) return this.#grid.titleOf(shown.node);
     // text has no formatter of its own, so there is nothing to turn a blank into
     return v == null && !c.formats ? null : c.format(v, rowNode);
   }

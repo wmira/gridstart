@@ -1,5 +1,4 @@
 import type { Column } from './columns';
-import { AUTO_COLUMN } from './columns';
 import type { Grid } from './grid';
 import type { ColumnGroup } from './groups';
 import type { RowNode } from './node';
@@ -127,11 +126,12 @@ export class Focus<T = any> {
     const row = el?.closest<HTMLElement>('.ag-row') ?? null;
     if (el !== null) this.placed = true;
     if (this.marked[0] === el && this.marked[1] === row) return;
-    this.marked[0]?.classList.remove('ag-cell-focus');
+    this.marked[0]?.classList.remove('ag-cell-focus', 'ag-full-width-focus');
     this.marked[1]?.classList.remove('ag-row-focus');
     this.marked = [];
     if (el === null || row === null) return;
     if (el !== row) el.classList.add('ag-cell-focus');
+    else if (row.matches('.ag-full-width-row')) row.classList.add('ag-full-width-focus');
     row.classList.add('ag-row-focus');
     this.marked = [el, row];
   }
@@ -150,7 +150,7 @@ export class Focus<T = any> {
     if (!still) this.bring(this.cell);
   }
   tell(forceBrowserFocus: boolean, sourceEvent?: Event, preventScrollOnBrowserFocus = false): void {
-    const told = { ...this.cell!, isFullWidthCell: false };
+    const told = { ...this.cell!, isFullWidthCell: this.wideAt(this.cell!) };
     this.grid.emit('cellFocused', { ...told, ...(this.told ? { previousParams: this.told } : {}), forceBrowserFocus, preventScrollOnBrowserFocus, sourceEvent });
     const from = this.told as CellPosition<T> | undefined;
     this.told = told;
@@ -193,9 +193,11 @@ export class Focus<T = any> {
   nodeAt({ rowIndex, rowPinned }: CellPosition<T>): RowNode<T> | undefined {
     return rowPinned !== null ? this.pinned(rowPinned)[rowIndex] : this.grid.api.getDisplayedRowAtIndex(rowIndex);
   }
+  /** Whether a row is one renderer's, with no cells to go to. */
+  private wideAt(at: CellPosition<T>): boolean { const node = this.nodeAt(at); return node !== undefined && this.grid.isFullWidth(node); }
   private open(at: CellPosition<T>): boolean {
     const node = this.nodeAt(at);
-    return node !== undefined && !at.column.isSuppressNavigable(node);
+    return node !== undefined && (this.grid.isFullWidth(node) || !at.column.isSuppressNavigable(node));
   }
 
   /** The row above or below, on from the pinned ones into the others and back. */
@@ -256,9 +258,15 @@ export class Focus<T = any> {
   private onMouseDown(e: MouseEvent): void {
     const r = this.view.rowOf(e.target as Element);
     const cell = r?.cells.find((c) => c.el.contains(e.target as Node));
-    if (!r?.node || !cell) return;
-    const at = { rowIndex: r.pos, rowPinned: r.node.rowPinned, column: cell.col };
+    if (!r?.node) return;
     const { ranges, editing } = this.view;
+    if (r.wide !== null && this.view.columns.length > 0) {
+      if (ranges.on) ranges.clear();
+      this.set({ rowIndex: r.pos, rowPinned: r.node.rowPinned, column: this.view.columns[0] }, false, e);
+      return;
+    }
+    if (!cell) return;
+    const at = { rowIndex: r.pos, rowPinned: r.node.rowPinned, column: cell.col };
     const stretch = e.shiftKey && ranges.on && ranges.list.length > 0;
     const other = !this.there || this.cell!.column !== at.column || this.cell!.rowIndex !== at.rowIndex || this.cell!.rowPinned !== at.rowPinned;
     // marking text in an editor is no selecting of cells
@@ -282,6 +290,7 @@ export class Focus<T = any> {
     const r = this.view.rowOf(target);
     const col = r?.cells.find((c) => c.el.contains(target))?.col;
     if (!r?.node) return;
+    if (r.wide !== null && this.there) { this.wideKey(e, r.node, { rowIndex: r.pos, rowPinned: r.node.rowPinned, column: this.cell!.column }, target === r.el); return; }
     if (!col) {
       // cells cannot have the focus, so there is nothing more in here for Tab
       if (e.key === 'Tab') this.pass(e.shiftKey);
@@ -306,6 +315,23 @@ export class Focus<T = any> {
       if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !open && target.matches('.ag-cell')) editing.typed(e, node, col);
     }
     grid.emit('cellKeyDown', { node, data: node.data, rowIndex: at.rowIndex, rowPinned: at.rowPinned, column: col, colDef: col.colDef, value: col.value(node), event: e });
+  }
+
+  /** A key pressed in a row without cells. What is in it keeps the ones that are for the row alone. */
+  private wideKey(e: KeyboardEvent, node: RowNode<T>, at: CellPosition<T>, onRow: boolean): void {
+    const { grid, view } = this;
+    const { key } = e;
+    const { column } = at;
+    if (!this.leaves(e, node, column, false)) {
+      let took = false;
+      if (key === 'Tab') took = onRow && this.tabbed(e, at);
+      else if (!onRow) took = false;
+      else if (key === 'Enter') { took = node.isExpandable() && !view.groupSetting(null, 'suppressEnterExpand'); if (took) node.setExpanded(!node.expanded); }
+      else if (key !== 'ArrowLeft' && key !== 'ArrowRight' && (ARROWS.has(key) || /^(Home|End|PageUp|PageDown)$/.test(key))) took = this.cellKey(e, at, node, false) === true;
+      else if (key === ' ') { view.pressed(e); took = true; }
+      if (took) e.preventDefault();
+    }
+    grid.emit('cellKeyDown', { node, data: node.data, rowIndex: at.rowIndex, rowPinned: at.rowPinned, event: e });
   }
 
   /** Whether the page keeps a key press from the grid. */
@@ -347,7 +373,8 @@ export class Focus<T = any> {
     }
     if (plain && (key === 'PageUp' || key === 'PageDown')) { this.page(key === 'PageUp', at); return true; }
     if (key === 'Enter') {
-      if (!open && node.isExpandable() && at.column.colId === AUTO_COLUMN && !grid.options.enterNavigatesVertically) { node.setExpanded(!node.expanded); return true; }
+      const group = open || grid.options.enterNavigatesVertically || view.groupSetting(at.column, 'suppressEnterExpand') ? null : view.opens(node, at.column);
+      if (group !== null) { group.setExpanded(!group.expanded); return true; }
       if (editing.enter(e, node, at.column)) return null;
       if (grid.options.enterNavigatesVertically) { const to = this.next(e.shiftKey ? 'ArrowUp' : 'ArrowDown', at); if (to) this.go(to); return null; }
     }
@@ -421,7 +448,7 @@ export class Focus<T = any> {
     let at = from;
     for (;;) {
       let to: CellPosition<T> | null;
-      const column = this.sideways(at.column, backwards ? -1 : 1);
+      const column = this.wideAt(at) ? undefined : this.sideways(at.column, backwards ? -1 : 1);
       if (column) to = { ...at, column };
       else {
         const row = this.beside(at, backwards ? -1 : 1);
@@ -436,7 +463,7 @@ export class Focus<T = any> {
       if (to.rowIndex < 0) return this.go(to);
       this.reveal(to);
       // told to stay on a cell that cannot have it
-      const fits = (editing && editType !== 'fullRow' ? to.column.isCellEditable(this.nodeAt(to)!) : true) && this.open(to);
+      const fits = (editing && editType !== 'fullRow' && !this.wideAt(to) ? to.column.isCellEditable(this.nodeAt(to)!) : true) && this.open(to);
       if (!fits && to === at) return null;
       at = to;
       if (fits) return at;

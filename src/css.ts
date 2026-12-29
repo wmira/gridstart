@@ -48,6 +48,8 @@ export const CSS = `
 .gridstart.gridstart .ag-selection-checkbox::before,.gridstart.gridstart .ag-header-select-all::before{content:"";position:absolute;inset:-8px}
 .gridstart.gridstart :is(.ag-selection-checkbox,.ag-header-select-all) .ag-checkbox-input{position:relative;width:16px;height:16px;margin:0;opacity:1;appearance:auto;accent-color:var(--ag-accent-color,#2196f3);cursor:pointer}
 .gridstart.gridstart :is(.ag-selection-checkbox,.ag-header-select-all) .ag-checkbox-input:disabled{cursor:auto}
+.gridstart.gridstart .ag-full-width-anchor{display:block;position:sticky;left:0;flex:none;width:var(--gs-view,100%);height:100%;overflow:hidden}
+.gridstart.gridstart .ag-full-width-anchor>.ag-cell-wrapper{padding-right:var(--ag-cell-horizontal-padding,16px);border-left:var(--ag-cell-horizontal-padding,16px) solid transparent}
 .gridstart.gridstart .ag-group-value{overflow:hidden;text-overflow:ellipsis}
 .gridstart.gridstart :is(.ag-fill-handle,.ag-range-handle){display:block;position:absolute;right:-1px;bottom:-1px;z-index:3;width:6px;height:6px}
 .gridstart.gridstart .ag-status-bar{display:flex;flex:none;justify-content:space-between;overflow:hidden}

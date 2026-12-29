@@ -1,4 +1,4 @@
-import { AUTO_COLUMN, type Column } from './columns';
+import type { Column } from './columns';
 import type { Filters } from './filtering';
 import type { Grid } from './grid';
 import type { RowNode } from './node';
@@ -38,7 +38,7 @@ export class QuickFilter<T = any> {
   private columns(): Column<T>[] {
     const { grid, onTotals } = this;
     const all = onTotals ? grid.pivotColumnsMade : grid.columns;
-    const auto = grid.groupColumns.length > 0 && grid.autoColumn && (onTotals || grid.autoColumn.ownValues) ? [...all, grid.autoColumn] : all;
+    const auto = [...all, ...grid.autoColumns.filter((c) => onTotals || c.ownValues)];
     return grid.options.includeHiddenColumnsInQuickFilter ? auto : auto.filter((c) => !c.hide || c.rowGroup);
   }
   private say(col: Column<T>, node: RowNode<T>, value: any): string | null {
@@ -65,6 +65,6 @@ export class QuickFilter<T = any> {
   totalTest(total: (n: number, c: Column<T>) => any): ((n: number) => boolean) | null {
     if (!this.on || !this.onTotals) return null;
     const cols = this.columns();
-    return (n) => { const node = this.grid.groupNode(n); return this.passes(() => cols.map((c) => this.say(c, node, c.colId === AUTO_COLUMN ? node.groupValue : total(n, c)))); };
+    return (n) => { const node = this.grid.groupNode(n); return this.passes(() => cols.map((c) => this.say(c, node, c.auto ? c.value(node) : total(n, c)))); };
   }
 }

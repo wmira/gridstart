@@ -148,6 +148,8 @@ export interface ColDef<T = any, V = any> {
   /** False pastes text as it is. */
   useValueParserForImport?: boolean;
   keyCreator?: (params: KeyCreatorParams<T, V>) => string;
+  /** Shows the groups of the column with this id, or with true those of every column. */
+  showRowGroup?: string | boolean;
   equals?: (a: V, b: V) => boolean;
   refData?: Record<string, string>;
 
@@ -572,7 +574,37 @@ export interface GridOptions<T = any> extends Handlers<T> {
   groupDefaultExpanded?: number;
   /** Grouping by a column hides it and ungrouping shows it again, unless this says not to. */
   suppressGroupChangesColumnVisibility?: boolean | 'suppressHideOnGroup' | 'suppressShowOnUngroup';
-  groupDisplayType?: 'singleColumn';
+  /** Groups in one column, one column for each level, rows across all columns, or columns of the page's own with `showRowGroup`. */
+  groupDisplayType?: 'singleColumn' | 'multipleColumns' | 'groupRows' | 'custom';
+  /** Draws group rows for 'groupRows' in place of the grid. */
+  groupRowRenderer?: any;
+  groupRowRendererParams?: any;
+  /** Adds a row with a group's totals while it is open. */
+  groupTotalRow?: 'top' | 'bottom' | ((params: { node: RowNode<T>; api: GridApi<T>; context: any }) => 'top' | 'bottom' | undefined);
+  /** Adds a row with the totals of all rows. */
+  grandTotalRow?: 'top' | 'bottom' | 'pinnedTop' | 'pinnedBottom';
+  alwaysShowGrandTotalRow?: boolean;
+  /** Open groups show their totals even when they have a total row. */
+  groupSuppressBlankHeader?: boolean;
+  alwaysAggregateAtRootLevel?: boolean;
+  /** Rows also say which group they are in. */
+  showOpenedGroup?: boolean;
+  /** Groups of one give way to the one. */
+  groupHideParentOfSingleChild?: boolean | 'leafGroupsOnly';
+  /** @deprecated Use `groupHideParentOfSingleChild`. */
+  groupRemoveSingleChildren?: boolean;
+  /** @deprecated Use `groupHideParentOfSingleChild: 'leafGroupsOnly'`. */
+  groupRemoveLowestSingleChildren?: boolean;
+  /** Open groups have no row; the first row in them says which ones they are. */
+  groupHideOpenParents?: boolean;
+  /** With a column for each level: only those down to the first closed one. */
+  groupHideColumnsUntilExpanded?: boolean;
+  /** Rows without a value stay next to the groups rather than in one called "(Blanks)". */
+  groupAllowUnbalanced?: boolean;
+  /** Rows that a renderer has all to itself, across all columns. */
+  isFullWidthRow?: (params: { rowNode: RowNode<T>; api: GridApi<T>; context: any }) => boolean;
+  fullWidthCellRenderer?: any;
+  fullWidthCellRendererParams?: any;
   aggFuncs?: Record<string, IAggFunc<T>>;
   suppressAggFuncInHeader?: boolean;
 

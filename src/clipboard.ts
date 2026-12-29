@@ -1,4 +1,4 @@
-import { AUTO_COLUMN, SELECTION_COLUMN, type Column } from './columns';
+import { SELECTION_COLUMN, type Column } from './columns';
 import type { Grid } from './grid';
 import type { RowNode } from './node';
 import type { Range } from './ranges';
@@ -169,9 +169,9 @@ export class Clipboard<T = any> {
   /** What a copy of a cell is. */
   private copied(node: RowNode<T>, c: Column<T>, type: 'csv' | 'dragCopy', accumulatedRowIndex?: number): any {
     const { api, options: { context, processCellForClipboard } } = this.grid;
-    const by = c.colId === AUTO_COLUMN && node.group ? node.rowGroupColumn : null;
-    const value = c.colId === AUTO_COLUMN && node.group ? node.groupValue : this.view.editing.shown(node, c);
-    const format = (v: any) => (by ? (by.colDef.keyCreator ? node.key! : by.format(v, node)) : c.format(v, node));
+    const shown = c.showsGroups && (node.group || !c.ownValues) ? this.grid.shownIn(node, c) : null;
+    const value = shown ? c.value(node) : this.view.editing.shown(node, c);
+    const format = (v: any) => (shown ? this.grid.titleOf(shown.node) : c.format(v, node));
     if (processCellForClipboard) return processCellForClipboard({ value, node, column: c, api, context, type, accumulatedRowIndex, formatValue: format, parseValue: (v) => c.parse(node, v) });
     return c.colDef.useValueFormatterForExport === false ? value : format(value);
   }

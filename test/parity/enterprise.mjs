@@ -1,4 +1,4 @@
-/** node test/parity/enterprise.mjs [entGroups|entPivots|entSelection|entRanges|entEdits|entFilters]: (FROM=n for other seeds, ONLY=n for one run in full) against AG Grid Enterprise, with the licence in .env. */
+/** node test/parity/enterprise.mjs [entGroups|entPivots|entLayouts|entSelection|entRanges|entEdits|entFilters]: (FROM=n for other seeds, ONLY=n for one run in full) against AG Grid Enterprise, with the licence in .env. */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { launch, serve } from '../../scripts/chrome.mjs';
@@ -16,7 +16,7 @@ const server = await serve({ '/': ['text/html', () => page], '/page.js': ['text/
 const chrome = await launch();
 let bad = 0;
 try {
-  await Promise.all([['entGroups'], ['entPivots'], ['entSelection'], ...(process.env.ONLY ? [0] : [0, 3, 6, 9, 12]).map((at) => ['entRanges', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entEdits', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entFilters', at])].filter(([n]) => !process.argv[2] || process.argv[2] === n).map(async ([name, at = 0]) => {
+  await Promise.all([['entGroups'], ['entPivots'], ...(process.env.ONLY ? [0] : [0, 16]).map((at) => ['entLayouts', at]), ['entSelection'], ...(process.env.ONLY ? [0] : [0, 3, 6, 9, 12]).map((at) => ['entRanges', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entEdits', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entFilters', at])].filter(([n]) => !process.argv[2] || process.argv[2] === n).map(async ([name, at = 0]) => {
     const tab = await chrome.open(`${server.origin}/`);
     await tab.ready(name);
     if (['entRanges', 'entEdits', 'entFilters'].includes(name)) await tab.takeInput();

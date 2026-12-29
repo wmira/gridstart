@@ -53,6 +53,30 @@ export interface GroupSpec {
   key(value: any, row: number): string;
 }
 
+/** What is shown of groups besides their rows and headers. */
+export interface GroupLayout {
+  /** Where a group has its total row: 1 first, 2 last, 0 nowhere. The root's is the grand total. */
+  foot(node: number): number;
+  /** Open groups have no header of their own. */
+  hideOpen: boolean;
+  /** Which groups give way to their only child: 0 none, 1 any, 2 only the lowest ones. */
+  solo: number;
+  /** Rows without a key skip that level instead of making a group. */
+  loose: boolean;
+  /** Whether to total up all rows as well, which pivot mode does in any case. */
+  root: boolean;
+  /** The grand total shows without rows too. */
+  always: boolean;
+}
+export const PLAIN: GroupLayout = { foot: () => 0, hideOpen: false, solo: 0, loose: false, root: false, always: false };
+
+/** The line of a group's total row is this less the group's number. */
+const FOOT = -(2 ** 30);
+export const isFoot = (line: number): boolean => line <= FOOT;
+export const footOf = (node: number): number => FOOT - node;
+/** The group that a header or total line is of. */
+export const nodeOf = (line: number): number => (line <= FOOT ? FOOT : -1) - line;
+
 interface Block { rows: Int32Array; keys: Float64Array; n: number }
 
 /** Ascending; missing values first. */
@@ -321,6 +345,12 @@ export class Engine {
   /** Lines below the node's own when open, and lines it shows in all. */
   /** Rows of a group that are left after `passTotals`. */
   private kept = new Uint32Array(0);
+  private layout = PLAIN;
+  /** Whether a group shows a header, and where its total row is. */
+  private head = new Uint8Array(0);
+  private foot = new Uint8Array(0);
+  /** Holds the rows that skipped levels, without being a group to anyone outside. */
+  private bucket = new Uint8Array(0);
   private inner = new Uint32Array(0);
   private lines = new Uint32Array(0);
   private groupKey: string[] = [];
@@ -471,6 +501,12 @@ export class Engine {
     this.stale = true;
   }
 
+  /** Changing `loose` takes a `setGroups` with `reset` as well. */
+  setLayout(layout: GroupLayout): void {
+    this.layout = layout;
+    this.stale = true;
+  }
+
   /** Pivot columns by these keys. With `rowsHidden`, rows only show up in totals. Groups stay as they are. */
   setPivots(pivots: GroupSpec[], rowsHidden: boolean): void {
     this.pivots = pivots;
@@ -501,9 +537,17 @@ export class Engine {
     this.countLines();
   }
 
-  /** Without groups to show, pivot mode shows the grand total. */
+  /** Whether all rows together have totals. */
+  private get rooted(): boolean { return this.rowsHidden || this.layout.root; }
+  /** Whether the totals of all rows can have a row, which without other ones to show they have only on request. */
+  get hasGrand(): boolean { return !this.rootOnly && (this.inner[0] > 0 || this.layout.always); }
   private get rootOnly(): boolean { return this.rowsHidden && this.groups.length === 0; }
-  private countLines(): void { this.displayed = this.rootOnly ? Number(this.showRoot) : this.inner[0]; }
+  private countLines(): void {
+    // without groups to show, pivot mode shows the grand total
+    this.displayed = this.rootOnly ? Number(this.showRoot) : this.inner[0];
+    this.foot[0] = this.hasGrand ? this.layout.foot(0) : 0;
+    if (this.foot[0] !== 0) this.displayed++;
+  }
 
   private reorder(): void {
     this.staleOrder = false;
@@ -529,6 +573,7 @@ export class Engine {
       const leaf = this.bucketFor(row);
       if (member[row] === 0 || this.groupOf(old) !== this.groupOf(leaf)) {
         this.held[this.groupOf(leaf)]++;
+        this.heldOther(this.groupOf(leaf));
         if (member[row] === 1) this.lose(this.groupOf(old));
         member[row] = 1;
       }
@@ -851,6 +896,7 @@ export class Engine {
     this.alive[id] = 1;
     this.held[id] = 0;
     this.inner[id] = this.lines[id] = 0;
+    this.head[id] = this.foot[id] = this.bucket[id] = 0;
     this.touchedFlag[id] = this.movedFlag[id] = this.resortFlag[id] = 0;
     this.nodeVersion[id]++;
     this.groupKey[id] = key;
@@ -872,6 +918,9 @@ export class Engine {
     this.held = grow(this.held);
     if (this.born.length < cap) this.born = grown(this.born, cap);
     this.kept = grow(this.kept);
+    this.head = grow(this.head);
+    this.foot = grow(this.foot);
+    this.bucket = grow(this.bucket);
     this.inner = grow(this.inner);
     this.lines = grow(this.lines);
     this.nodeVersion = grow(this.nodeVersion);
@@ -883,15 +932,20 @@ export class Engine {
   /** The leaf group for a row's current group values, made on first sight. */
   private leafFor(row: number): number {
     const { groups } = this;
+    const { loose } = this.layout;
     let node = 0;
+    let depth = -1;
     for (let l = 0; l < groups.length; l++) {
       const value = groups[l].value(row);
       const key = groups[l].key(value, row);
-      let kid = this.kidOf[node].get(key);
+      if (loose && key === '') continue;
+      const name = loose ? `${l} ${key}` : key;
+      depth++;
+      let kid = this.kidOf[node].get(name);
       if (kid === undefined || this.alive[kid] === 0) {
         if (kid === undefined) {
           kid = this.addNode(node, key, value, l, 0);
-          this.kidOf[node].set(key, kid);
+          this.kidOf[node].set(name, kid);
           this.kids[node].push(kid);
         } else {
           // the same key after a time without: a new group in an old place
@@ -899,8 +953,9 @@ export class Engine {
           this.groupValue[kid] = value;
           this.nodeVersion[kid]++;
         }
-        this.open[kid] = this.onGroup?.(kid) ?? l < this.openLevels ? 1 : 0;
+        this.open[kid] = this.onGroup?.(kid) ?? depth < this.openLevels ? 1 : 0;
         this.held[node]++;
+        this.heldOther(node);
         this.born[kid] = this.naming ? ++this.births : 0;
         if (!this.naming) this.nameless++;
         this.fileNode(kid);
@@ -908,7 +963,22 @@ export class Engine {
       }
       node = kid;
     }
-    return node;
+    if (!loose || this.holdsRows(node)) return node;
+    let kid = this.kidOf[node].get('');
+    if (kid === undefined) {
+      kid = this.addNode(node, '', undefined, groups.length - 1, 1);
+      this.bucket[kid] = 1;
+      this.kidOf[node].set('', kid);
+      this.kids[node].push(kid);
+    } else if (this.alive[kid] === 1) return kid;
+    this.alive[kid] = 1;
+    this.held[node]++;
+    this.heldOther(node);
+    this.born[kid] = this.naming ? ++this.births : 0;
+    if (!this.naming) this.nameless++;
+    this.fileNode(kid);
+    this.markMoved(kid);
+    return kid;
   }
   /** Off while walking all rows, where the order of the walk may not be the order groups came in. */
   private naming = true;
@@ -919,6 +989,7 @@ export class Engine {
 
   private lose(group: number): void {
     if (group !== 0 && --this.held[group] === 0) this.emptied.push(group);
+    this.heldOther(group);
   }
 
   /** Ends groups that have no rows left, and with them those they were the last of. */
@@ -928,6 +999,7 @@ export class Engine {
         this.alive[node] = 0;
         this.gone.push(node);
         this.held[this.parent[node]]--;
+        this.heldOther(this.parent[node]);
       }
     this.emptied.length = 0;
   }
@@ -953,7 +1025,7 @@ export class Engine {
 
   /** The order of groups nothing sorts: as they came, those of rows without a value last. */
   private byBirth(a: number, b: number): number {
-    return Number(this.groupKey[a] === '') - Number(this.groupKey[b] === '') || this.born[a] - this.born[b];
+    return this.bucket[b] - this.bucket[a] || Number(this.groupKey[a] === '') - Number(this.groupKey[b] === '') || this.born[a] - this.born[b];
   }
 
   /** Whether the node's children are data rows rather than groups. */
@@ -988,7 +1060,7 @@ export class Engine {
       this.touch(node);
       nodes.change(node, a, old, v);
     }
-    if (!this.rowsHidden) return;
+    if (!this.rooted) return;
     this.touch(0);
     nodes.change(0, a, old, v);
   }
@@ -1009,7 +1081,7 @@ export class Engine {
       nodes.join(node, row, filedAgg);
     }
     this.touch(0);
-    if (this.rowsHidden) nodes.join(0, row, filedAgg);
+    if (this.rooted) nodes.join(0, row, filedAgg);
     else nodes.size[0]++;
   }
 
@@ -1029,7 +1101,7 @@ export class Engine {
       nodes.leave(node, row, filedAgg);
     }
     this.touch(0);
-    if (this.rowsHidden) nodes.leave(0, row, filedAgg);
+    if (this.rooted) nodes.leave(0, row, filedAgg);
     else nodes.size[0]--;
   }
 
@@ -1184,6 +1256,7 @@ export class Engine {
 
   private before(a: number, b: number): number {
     const { sorts, filedNode } = this;
+    if (this.bucket[a] !== this.bucket[b]) return this.bucket[b] - this.bucket[a];
     for (let j = 0; j < sorts.length; j++) {
       const { compare, dir } = sorts[j];
       const x = filedNode[j][a];
@@ -1201,9 +1274,35 @@ export class Engine {
     this.kept[node] = n;
   }
 
+  /** Whether a group's children stand in for it. */
+  private givesWay(node: number): boolean {
+    if (this.bucket[node] === 1) return true;
+    const { solo } = this.layout;
+    if (solo === 0 || (solo === 2 && this.depthOf(node) !== this.groups.length - 1)) return false;
+    // what the filter hides counts too
+    const own = this.layout.loose && !this.holdsRows(node) ? this.kidOf[node].get('') : undefined;
+    return this.held[node] + (own !== undefined && this.alive[own] === 1 ? this.held[own] - 1 : 0) === 1;
+  }
+
+  /** What is in a group changed, which decides whether it gives way to an only child. */
+  private heldOther(node: number): void {
+    // and with that the lines of all it is in
+    if (this.layout.solo !== 0) for (let at = node; at !== 0; at = this.parent[at]) this.touch(at);
+  }
+
   /** Recomputes the lines a node shows and hands the difference to its parent. */
   private recountLines(node: number): void {
-    const v = this.sizeOf(node) === 0 ? 0 : 1 + (this.open[node] !== 0 ? this.inner[node] : 0);
+    let v = 0;
+    this.head[node] = this.foot[node] = 0;
+    if (this.sizeOf(node) > 0) {
+      const solo = this.givesWay(node);
+      const open = this.isOpen(node);
+      if (!solo && !(this.layout.hideOpen && open)) this.head[node] = 1;
+      // one that gives way shows what is in it even when it is closed
+      const shows = open || (solo && !(this.rowsHidden && this.holdsRows(node)));
+      if (shows && this.bucket[node] === 0) this.foot[node] = this.layout.foot(node);
+      v = this.head[node] + (solo || open ? this.inner[node] + Number(this.foot[node] !== 0) : 0);
+    }
     this.inner[this.parent[node]] += v - this.lines[node];
     this.lines[node] = v;
   }
@@ -1318,12 +1417,12 @@ export class Engine {
 
   /** Totals the buckets from their rows, then rolls everything up and sorts the groups. */
   private totalUp(rows: Int32Array): void {
-    const { nodes, cells, inner, parent, aggs, filedAgg, rowLeaf, cellIn, cellUp, cellGroup, rowsHidden } = this;
+    const { nodes, cells, inner, parent, aggs, filedAgg, rowLeaf, cellIn, cellUp, cellGroup, rowsHidden, rooted } = this;
     const w = aggs.length;
     const store = this.pivots.length > 0 ? cells : nodes;
     this.filedNode = this.sorts.map(() => []);
     for (const row of rows) store.size[rowLeaf[row]]++;
-    if (this.groups.length > 0 || rowsHidden)
+    if (this.groups.length > 0 || rooted)
       for (let a = 0; a < w; a++) {
         if (typeof aggs[a].kind === 'function' || aggs[a].kind === 'count') continue;
         const xs = filedAgg[a];
@@ -1351,13 +1450,13 @@ export class Engine {
       this.nodeVersion[node]++;
       for (let a = 0; a < w; a++) {
         if (typeof aggs[a].kind === 'function') nodes.setCustom(node, a, nodes.size[node] === 0 ? undefined : this.runCustom(node, a));
-        else if (p !== 0 || rowsHidden) nodes.absorb(p, a, nodes, node);
+        else if (p !== 0 || rooted) nodes.absorb(p, a, nodes, node);
       }
       if (this.passTotals !== null) this.keep(node);
       this.recountLines(node);
       this.fileNode(node);
     }
-    if (rowsHidden && nodes.size[0] > 0)
+    if (rooted && nodes.size[0] > 0)
       for (let a = 0; a < w; a++) if (typeof aggs[a].kind === 'function') nodes.setCustom(0, a, this.runCustom(0, a));
     if (this.passTotals !== null) this.keep(0);
     this.nodeVersion[0]++;
@@ -1376,11 +1475,40 @@ export class Engine {
   get nodeCount(): number { return this.nNodes; }
   isAlive(node: number): boolean { return this.alive[node] === 1; }
   /** A group's groups, whatever the filter hides, before sorting. */
-  groupsIn(node: number): number[] { return this.holdsRows(node) ? [] : this.kids[node].filter((kid) => this.alive[kid] === 1).sort((a, b) => this.byBirth(a, b)); }
+  groupsIn(node: number): number[] { return this.holdsRows(node) ? [] : this.kids[node].filter((kid) => this.alive[kid] === 1 && this.bucket[kid] === 0).sort((a, b) => this.byBirth(a, b)); }
   isLowest(node: number): boolean { return this.holdsRows(node); }
+  /** Whether rows can be right below any group. */
+  get loose(): boolean { return this.layout.loose; }
   /** How many rows a group shows, or would if it were open. */
   sizeOf(node: number): number { return this.passTotals === null ? this.nodes.size[node] : this.kept[node]; }
   levelOf(node: number): number { return this.level[node]; }
+  /** How many groups a group is in, which is its level unless some were skipped. */
+  depthOf(node: number): number {
+    if (node === 0) return -1;
+    if (!this.layout.loose) return this.level[node];
+    let n = -1;
+    for (let at = node; at !== 0; at = this.parent[at]) n++;
+    return n;
+  }
+  /** Whether it only holds the rows of its parent that are in no group. */
+  isBucket(node: number): boolean { return this.bucket[node] === 1; }
+  /** Whether it shows a header, and where it shows its total row. */
+  hasHead(node: number): boolean { return this.head[node] === 1; }
+  footAt(node: number): number { return this.foot[node]; }
+  /** Whether a line is the first one in a group, total rows aside: that is where the label of a hidden header goes. */
+  isFirstIn(node: number, line: number): boolean {
+    for (let at = line >= 0 ? this.groupOf(this.rowLeaf[line]) : this.parent[nodeOf(line)], first = line; ; at = this.parent[at]) {
+      const own = first >= 0 ? this.firstRow(at) === first : this.kids[at].find((kid) => this.lines[kid] > 0) === nodeOf(first);
+      if (!own || at === 0) return false;
+      if (at === node) return true;
+      first = -1 - at;
+    }
+  }
+  private firstRow(leaf: number): number {
+    let row = -1;
+    this.eachRun(leaf, 0, 1, (rows, from) => { row = rows[from]; });
+    return row;
+  }
   parentOf(node: number): number { return this.parent[node]; }
   keyOfNode(node: number): string { return this.groupKey[node]; }
   valueOfNode(node: number): any { return this.groupValue[node]; }
@@ -1390,7 +1518,10 @@ export class Engine {
   leafOf(row: number): number { return this.inIndex[row] === 1 ? this.groupOf(this.rowLeaf[row]) : -1; }
 
   /** The group a row belongs to, whether or not the filter shows the row. */
-  homeOf(row: number): number { return this.groupOf(this.rowLeaf[row]); }
+  homeOf(row: number): number {
+    const node = this.groupOf(this.rowLeaf[row]);
+    return this.bucket[node] === 1 ? this.parent[node] : node;
+  }
 
   setOpen(node: number, open: boolean): void {
     this.open[node] = open ? 1 : 0;
@@ -1403,7 +1534,7 @@ export class Engine {
     // children first: each hands its difference to a parent that has not been counted yet
     for (let node = this.nNodes - 1; node > 0; node--) {
       if (!lowest && this.holdsRows(node)) continue;
-      this.open[node] = open(this.level[node]) ? 1 : 0;
+      this.open[node] = open(this.depthOf(node)) ? 1 : 0;
       this.nodeVersion[node]++;
       this.recountLines(node);
     }
@@ -1433,7 +1564,7 @@ export class Engine {
 
   /** Child lines of a group in display order, whether or not it is open. */
   childrenOf(node: number): number[] {
-    if (!this.holdsRows(node)) return this.kids[node].filter((kid) => this.sizeOf(kid) > 0).map((kid) => -1 - kid);
+    if (!this.holdsRows(node)) return this.kids[node].filter((kid) => this.sizeOf(kid) > 0).flatMap((kid) => (this.bucket[kid] === 1 ? this.childrenOf(kid) : [-1 - kid]));
     const out: number[] = [];
     this.collectRows(node, out);
     if (!this.rowsHidden) return out;
@@ -1456,6 +1587,15 @@ export class Engine {
 
   /** Appends the lines below `node` to the window, after passing over `skip` of them. */
   private walk(node: number): void {
+    if (this.foot[node] === 1) this.put(footOf(node));
+    this.walkInside(node);
+    if (this.foot[node] === 2) this.put(footOf(node));
+  }
+  private put(line: number): void {
+    if (this.skip > 0) this.skip--;
+    else if (this.nWin < this.want) this.win[this.nWin++] = line;
+  }
+  private walkInside(node: number): void {
     if (this.holdsRows(node)) {
       const size = this.nodes.size[node];
       if (this.skip >= size) {
@@ -1464,7 +1604,8 @@ export class Engine {
       }
       const skip = this.skip;
       this.skip = 0;
-      this.eachRun(node, skip, Math.min(size - skip, this.want - this.nWin), (rows, from, to) => {
+      const take = Math.min(size - skip, this.want - this.nWin);
+      if (take > 0) this.eachRun(node, skip, take, (rows, from, to) => {
         for (let i = from; i < to; i++) this.win[this.nWin++] = rows[i];
       });
       return;
@@ -1475,9 +1616,8 @@ export class Engine {
         this.skip -= this.lines[kid];
         continue;
       }
-      if (this.skip === 0) this.win[this.nWin++] = -1 - kid;
-      else this.skip--;
-      if (this.isOpen(kid)) this.walk(kid);
+      if (this.head[kid] === 1) this.put(-1 - kid);
+      if (this.lines[kid] > this.head[kid]) this.walk(kid);
     }
   }
 
@@ -1485,6 +1625,7 @@ export class Engine {
   positionOf(id: number): number {
     if (id === -1) return this.rootOnly && this.displayed > 0 ? 0 : -1;
     if (id >= 0 && this.rowsHidden) return -1;
+    const top = this.foot[0] === 1 ? 1 : 0;
     let node: number;
     let at = 0;
     if (id >= 0) {
@@ -1511,12 +1652,16 @@ export class Engine {
         while (rowLeaf[blocks[o].rows[from]] < node) from++;
         at -= from;
       }
-      if (node === 0) return at;
-      if (this.open[node] === 0) return -1;
-      at++;
+      if (node === 0) return at + top;
+      if (this.lines[node] <= this.head[node]) return -1;
+      at += this.above(node);
     } else {
-      node = -1 - id;
-      if (this.sizeOf(node) === 0) return -1;
+      node = nodeOf(id);
+      if (isFoot(id)) {
+        if (node >= this.nNodes || this.foot[node] === 0) return -1;
+        if (node === 0) return top === 1 ? 0 : this.displayed - 1;
+        at = this.foot[node] === 1 ? this.head[node] : this.lines[node] - 1;
+      } else if (this.sizeOf(node) === 0 || this.head[node] === 0) return -1;
     }
     for (;;) {
       const p = this.parent[node];
@@ -1524,10 +1669,12 @@ export class Engine {
         if (kid === node) break;
         at += this.lines[kid];
       }
-      if (p === 0) return at;
-      if (this.open[p] === 0) return -1;
-      at++;
+      if (p === 0) return at + top;
+      if (this.lines[p] <= this.head[p]) return -1;
+      at += this.above(p);
       node = p;
     }
   }
+  /** Lines a group has before those of its children. */
+  private above(node: number): number { return this.head[node] + Number(this.foot[node] === 1); }
 }

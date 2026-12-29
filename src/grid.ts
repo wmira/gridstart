@@ -1,5 +1,5 @@
 import { AUTO_COLUMN, SELECTION_COLUMN, AggResult, Column, buildColumns, mergeDef } from './columns';
-import { Engine, type AggSpec, type Compare, type SortSpec } from './engine';
+import { Engine, PLAIN, footOf, isFoot, nodeOf, type AggSpec, type Compare, type GroupLayout, type SortSpec } from './engine';
 import { Filters } from './filtering';
 import { GridApi } from './api';
 import { arrange, married, type ColumnGroup, type HeaderGroup } from './groups';
@@ -16,7 +16,9 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   accentedSort sortingOrder suppressMultiSort alwaysMultiSort multiSortKey isExternalFilterPresent doesExternalFilterPass
   quickFilterText quickFilterParser quickFilterMatcher cacheQuickFilter includeHiddenColumnsInQuickFilter applyQuickFilterBeforePivotOrAgg alwaysPassFilter
   floatingFiltersHeight suppressSetFilterByDefault localeText getLocaleText
-  groupDefaultExpanded groupDisplayType suppressGroupChangesColumnVisibility aggFuncs suppressAggFuncInHeader pivotMode pivotDefaultExpanded pivotMaxGeneratedColumns
+  groupDefaultExpanded groupDisplayType groupRowRenderer groupRowRendererParams groupTotalRow grandTotalRow alwaysShowGrandTotalRow groupSuppressBlankHeader
+  alwaysAggregateAtRootLevel showOpenedGroup groupHideParentOfSingleChild groupRemoveSingleChildren groupRemoveLowestSingleChildren groupHideOpenParents
+  groupHideColumnsUntilExpanded groupAllowUnbalanced isFullWidthRow fullWidthCellRenderer fullWidthCellRendererParams suppressGroupChangesColumnVisibility aggFuncs suppressAggFuncInHeader pivotMode pivotDefaultExpanded pivotMaxGeneratedColumns
   pivotRowTotals pivotColumnGroupTotals suppressExpandablePivotGroups enableStrictPivotColumnOrder removePivotHeaderRowWhenSingleValueColumn
   processPivotResultColDef processPivotResultColGroupDef hidePaddedHeaderRows rowHeight headerHeight groupHeaderHeight pivotHeaderHeight pivotGroupHeaderHeight suppressColumnVirtualisation rowBuffer domLayout loading
   rowSelection selectionColumnDef rowMultiSelectWithClick suppressRowClickSelection suppressRowDeselection groupSelectsChildren
@@ -44,6 +46,14 @@ const INITIAL = new Set(['getRowId', 'gridId', 'rowModelType', 'components', 'st
 /** Options that say how pivot result columns are made. */
 const PIVOT = ['pivotDefaultExpanded', 'pivotMaxGeneratedColumns', 'pivotRowTotals', 'pivotColumnGroupTotals', 'enableStrictPivotColumnOrder',
   'removePivotHeaderRowWhenSingleValueColumn', 'processPivotResultColDef', 'processPivotResultColGroupDef'] as const;
+
+/** Options that say which rows and columns groups have. */
+const GROUPING = ['groupDisplayType', 'groupTotalRow', 'grandTotalRow', 'alwaysShowGrandTotalRow', 'groupSuppressBlankHeader', 'alwaysAggregateAtRootLevel', 'showOpenedGroup',
+  'groupHideParentOfSingleChild', 'groupRemoveSingleChildren', 'groupRemoveLowestSingleChildren', 'groupHideOpenParents', 'groupHideColumnsUntilExpanded', 'groupAllowUnbalanced',
+  'groupRowRenderer', 'groupRowRendererParams', 'isFullWidthRow', 'fullWidthCellRenderer', 'fullWidthCellRendererParams'] as const;
+
+/** Those of them that change which rows there are. */
+const RELINING = ['groupDisplayType', 'groupTotalRow', 'grandTotalRow', 'alwaysShowGrandTotalRow', 'groupHideParentOfSingleChild', 'groupRemoveSingleChildren', 'groupRemoveLowestSingleChildren', 'groupHideOpenParents', 'groupAllowUnbalanced'] as const;
 
 /** An event on its way, with the listeners it had when it was raised. */
 interface Delivery<T> { event: GridEvent<T>; listeners: GridListener<T>[]; globals: ((type: string, event: GridEvent<T>) => void)[] }
@@ -77,11 +87,19 @@ export class Grid<T = any> {
   destroyed = false;
 
   columns: Column<T>[] = [];
-  autoColumn: Column<T> | null = null;
+  /** The group columns the grid made: one, or one for each column grouped by. */
+  autoColumns: Column<T>[] = [];
+  /** Those there are with how many other columns come before each, among the defined ones and among those a pivot makes. */
+  private places: Record<'defined' | 'made', { col: Column<T>; at: number }[]> = { defined: [], made: [] };
+  get autoColumn(): Column<T> | null { return this.autoColumns[0] ?? null; }
+  /** Every column that shows groups. */
+  get showing(): Column<T>[] { return this.options.groupDisplayType === 'custom' ? this.columns.filter((c) => c.showsGroups) : this.autoColumns; }
+  /** Whether each level of groups has a column of its own. */
+  get multiColumn(): boolean { return this.options.groupHideOpenParents === true || this.options.groupDisplayType === 'multipleColumns'; }
+  /** Whether group rows go across all columns. */
+  get groupRows(): boolean { return !this.pivotMode && this.options.groupDisplayType === 'groupRows'; }
   /** The column with the checkboxes, while there is one. */
   selectionColumn: Column<T> | null = null;
-  /** How many columns come before the group column, among the defined ones and among those a pivot makes. */
-  private autoAt = { defined: 0, made: 0 };
   groupColumns: Column<T>[] = [];
   /** The groups in the column definitions. */
   columnGroups = new Map<string, ColumnGroup<T>>();
@@ -117,6 +135,8 @@ export class Grid<T = any> {
   private byData: Map<T, RowNode<T>> | null = null;
   readonly rows: RowNode<T>[] = [];
   private groups: RowNode<T>[] = [];
+  /** Total rows, by the group they are of. */
+  private feet: RowNode<T>[] = [];
   private aggCache: { version: number; data: Record<string, any> }[] = [];
   private nextId = 0;
   private nextOrder = 0;
@@ -177,7 +197,6 @@ export class Grid<T = any> {
     if (value === undefined || value === null || value === false) return;
     if (!OPTIONS.has(key) && !QUIET.has(key) && !HANDLERS.has(key)) warnOnce(`grid option "${key}" is not supported yet`);
     else if (key === 'rowModelType' && value !== 'clientSide') warnOnce(`rowModelType "${value}" is not supported yet; using clientSide`);
-    else if (key === 'groupDisplayType' && value !== 'singleColumn') warnOnce(`groupDisplayType "${value}" is not supported yet; using singleColumn`);
     else if (key === 'domLayout' && value === 'print') warnOnce('domLayout "print" is not supported yet; using normal');
   }
 
@@ -190,10 +209,13 @@ export class Grid<T = any> {
         warnOnce(`grid option "${k}" can only be set when the grid is created`);
         delete (changes = { ...changes })[k];
       }
-    Object.assign(this.options, changes);
+    const before = this.options;
+    this.options = { ...before, ...changes };
     for (const k of keys) this.check(k);
+    const other = (...ks: readonly (keyof GridOptions<T>)[]) => ks.some((k) => k in changes && changes[k] !== before[k]);
     const any = (...ks: (keyof GridOptions<T>)[]) => ks.some((k) => k in changes);
     if (any('columnDefs', 'defaultColDef', 'defaultColGroupDef', 'columnTypes', 'autoGroupColumnDef')) this.setColumns(true);
+    if (other(...GROUPING)) this.regrouped(other('groupAllowUnbalanced'), other('groupDisplayType', 'groupHideOpenParents'), other(...RELINING));
     if (any(...SELECTING)) this.reselect();
     if (any('pivotMode')) this.setPivotMode(this.options.pivotMode === true);
     if (any(...PIVOT) && this.pivoting) {
@@ -294,7 +316,8 @@ export class Grid<T = any> {
 
   node(id: string): RowNode<T> | undefined { return this.byId.get(id); }
   get rowCount(): number { return this.byId.size === 0 ? 0 : this.engine.rowCount; }
-  nodeAt(line: number): RowNode<T> { return line >= 0 ? this.rows[line] : this.groupNode(-1 - line); }
+  nodeAt(line: number): RowNode<T> { return line >= 0 ? this.rows[line] : isFoot(line) ? this.footNode(nodeOf(line)) : this.groupNode(-1 - line); }
+  footNode(node: number): RowNode<T> { return (this.feet[node] ??= new RowNode<T>(this, `rowGroupFooter_${this.groupNode(node).id}`, undefined, footOf(node), true)); }
 
   groupNode(node: number): RowNode<T> {
     const known = this.groups[node];
@@ -316,7 +339,7 @@ export class Grid<T = any> {
     if (this.kept !== null) return;
     const { engine } = this;
     this.kept = new Map();
-    for (let n = 1; n < engine.nodeCount; n++) if (engine.isAlive(n)) { const node = this.groupNode(n); this.kept.set(node.id, { node, open: engine.isOpen(n, true) }); }
+    for (let n = 1; n < engine.nodeCount; n++) if (engine.isAlive(n) && !engine.isBucket(n)) { const node = this.groupNode(n); this.kept.set(node.id, { node, open: engine.isOpen(n, true) }); }
   }
 
   /** A group is new to the engine. */
@@ -326,7 +349,7 @@ export class Grid<T = any> {
     const was = this.kept.get(id);
     if (!was) return undefined;
     this.kept.delete(id);
-    this.selection.regrouped(-1 - was.node.line, n);
+    this.selection.regrouped(was.node.tree, n);
     was.node.line = -1 - n;
     this.groups[n] = was.node;
     return was.open;
@@ -338,6 +361,8 @@ export class Grid<T = any> {
     for (const n of gone) {
       if (this.groups[n]) this.groups[n].destroyed = true;
       delete this.groups[n];
+      if (this.feet[n]) this.feet[n].destroyed = true;
+      delete this.feet[n];
       delete this.aggCache[n];
       this.selection.groupEnded(n);
     }
@@ -351,7 +376,8 @@ export class Grid<T = any> {
   /** What is below a group whatever the filter hides, in the order it came. */
   membersOf(node: number): number[] {
     const e = this.synced();
-    if (!e.isLowest(node)) return e.groupsIn(node).map((n) => -1 - n);
+    const groups = e.isLowest(node) ? [] : e.groupsIn(node).map((n) => -1 - n);
+    if (!e.isLowest(node) && !e.loose) return groups;
     if (this.rowsIn.at !== this.flushes) {
       const by = new Map<number, number[]>();
       for (const row of this.sourceRows()) {
@@ -362,7 +388,8 @@ export class Grid<T = any> {
       }
       this.rowsIn = { at: this.flushes, by };
     }
-    return this.rowsIn.by.get(node) ?? [];
+    const rows = this.rowsIn.by.get(node) ?? [];
+    return groups.length === 0 ? rows : [...rows, ...groups];
   }
   /** The same without what the filters hide. */
   passing(node: number): number[] {
@@ -373,6 +400,11 @@ export class Grid<T = any> {
 
   /** A group by its row id, which spells out the keys on the way to it. */
   groupById(id: string): RowNode<T> | undefined {
+    if (String(id).startsWith('rowGroupFooter_')) {
+      const of = id.slice('rowGroupFooter_'.length);
+      const n = of === 'ROOT_NODE_ID' ? 0 : this.groupById(of)?.tree;
+      return n !== undefined && this.synced().footAt(n) !== 0 ? this.footNode(n) : undefined;
+    }
     if (this.groupColumns.length === 0 || !String(id).startsWith('row-group-')) return undefined;
     const engine = this.synced();
     const look = (node: number): RowNode<T> | undefined => {
@@ -445,6 +477,11 @@ export class Grid<T = any> {
   }
 
   /** Rows with the ids of ones that were there go on as those. */
+  private pinsGrand(where: 'top' | 'bottom'): boolean { return this.options.grandTotalRow === (where === 'top' ? 'pinnedTop' : 'pinnedBottom'); }
+  /** The totals of all rows are only there with rows to go with them. */
+  private followGrand(): void {
+    for (const where of ['top', 'bottom'] as const) if (this.pinnedRows[where].some((n) => n.group) !== (this.pinsGrand(where) && this.engine.hasGrand)) this.setPinnedRows(where);
+  }
   private setPinnedRows(where: 'top' | 'bottom'): void {
     const { getRowId, context } = this.options;
     const before = new Map(this.pinnedRows[where].map((n) => [n.id, n]));
@@ -454,6 +491,12 @@ export class Grid<T = any> {
       if (next.has(id)) { warnOnce(`pinned row id "${id}" is used more than once; ids must be unique`); continue; }
       const node = before.get(id) ?? new PinnedNode<T>(this, id, data, where);
       if (node.data !== data) { node.data = data; node.version++; }
+      node.at = next.size;
+      next.set(id, node);
+    }
+    if (this.pinsGrand(where) && this.engine.hasGrand) {
+      const id = `${where[0]}-${where}-rowGroupFooter_ROOT_NODE_ID`;
+      const node = before.get(id) ?? new PinnedNode<T>(this, id, undefined, where, footOf(0));
       node.at = next.size;
       next.set(id, node);
     }
@@ -487,6 +530,7 @@ export class Grid<T = any> {
       // the groups of other rows are other groups, open or closed as they come
       if (!first && this.groupColumns.length > 0) {
         this.groups.forEach((g, n) => { if (n > 0) g.destroyed = true; });
+        this.feet.forEach((g, n) => { if (n > 0) g.destroyed = true; });
         this.regroup = this.staged = true;
       }
       // rows without ids are all new ones, so there is no place to stay at
@@ -702,13 +746,13 @@ export class Grid<T = any> {
   // ── columns ──────────────────────────────────────────────────────────────────────────────────
 
   byColId(id: string): Column<T> | null {
-    return id === AUTO_COLUMN ? this.autoColumn : id === SELECTION_COLUMN ? this.selectionColumn : this.columns.find((c) => c.colId === id) ?? this.result?.byId.get(id) ?? null;
+    return this.autoColumns.find((c) => c.colId === id) ?? (id === SELECTION_COLUMN ? this.selectionColumn : null) ?? this.columns.find((c) => c.colId === id) ?? this.result?.byId.get(id) ?? null;
   }
 
   /** A column by id, by field when no id matches, or by its definition. */
   column(key: ColKey<T>): Column<T> | null {
     if (key instanceof Column) return key;
-    const all = this.autoColumn ? [this.autoColumn, ...this.columns] : this.columns;
+    const all = [...this.autoColumns, ...this.columns];
     if (typeof key === 'string') return this.byColId(key) ?? all.find((c) => c.colDef.field === key) ?? null;
     return all.find((c) => c.userDef === key) ?? null;
   }
@@ -724,7 +768,7 @@ export class Grid<T = any> {
     for (const c of all) {
       c.index = -1;
       if (c === this.selectionColumn) { if (totals || !c.hide) alone = c; continue; }
-      if (c !== this.autoColumn && (totals ? c.aggFunc === null : c.hide)) continue;
+      if (c.auto ? this.tucked(c) : totals ? c.aggFunc === null && !c.showsGroups : c.hide) continue;
       if (alone !== null) { laneOf(alone).push(alone); alone = null; }
       laneOf(c).push(c);
     }
@@ -743,8 +787,14 @@ export class Grid<T = any> {
   /** Every column in the order it has when nothing is pinned. */
   ordered(): Column<T>[] {
     const { pivoting, selectionColumn } = this;
-    const out = [...(pivoting ? this.resultColumns : this.columns)];
-    if (this.groupColumns.length > 0) out.splice(this.autoAt[pivoting ? 'made' : 'defined'], 0, this.autoColumn!);
+    const own = pivoting ? this.resultColumns : this.columns;
+    const autos = this.places[pivoting ? 'made' : 'defined'];
+    const out: Column<T>[] = [];
+    let k = 0;
+    for (let i = 0; i <= own.length; i++) {
+      while (k < autos.length && (autos[k].at <= i || i === own.length)) out.push(autos[k++].col);
+      if (i < own.length) out.push(own[i]);
+    }
     if (selectionColumn) out.unshift(selectionColumn);
     return out;
   }
@@ -767,21 +817,24 @@ export class Grid<T = any> {
     const before = this.ordered();
     if (next.every((c, i) => c === before[i])) return false;
     const { pivoting } = this;
-    const rest = next.filter((c) => !c.service);
-    const auto = next.filter((c) => c !== this.selectionColumn).indexOf(this.autoColumn!);
-    if (auto >= 0) this.autoAt[pivoting ? 'made' : 'defined'] = auto;
+    const rest: Column<T>[] = [];
+    const autos: { col: Column<T>; at: number }[] = [];
+    for (const c of next) if (c.auto) autos.push({ col: c, at: rest.length }); else if (!c.service) rest.push(c);
+    if (autos.length > 0) this.places[pivoting ? 'made' : 'defined'] = autos;
     if (pivoting) this.pivotResult!.columns = rest;
     else this.columns = rest;
     return true;
   }
   /** The columns the grid makes for itself. */
   get serviceColumns(): Column<T>[] {
-    return [this.selectionColumn, this.groupColumns.length > 0 ? this.autoColumn : null].filter((c) => c !== null);
+    return [...(this.selectionColumn ? [this.selectionColumn] : []), ...this.autoColumns];
   }
   get displayedColumns(): Column<T>[] { const { left, centre, right } = this.arranged(); return [...left, ...centre, ...right]; }
 
-  /** Whether groups, or the grand total of pivot mode, show totals. */
-  get aggregating(): boolean { return this.pivotMode || this.groupColumns.length > 0; }
+  /** Whether there are totals of groups or of all rows. */
+  get aggregating(): boolean { return this.rooted || this.groupColumns.length > 0; }
+  /** Whether there are totals of all rows. */
+  get rooted(): boolean { return this.pivotMode || !!this.options.grandTotalRow || this.options.alwaysAggregateAtRootLevel === true; }
   /** Whether columns made from the data stand in for the defined ones. */
   get pivoting(): boolean { return this.pivotMode && this.pivotColumns.length > 0; }
   private get result(): PivotResult<T> | null { this.synced(); return this.pivotResult; }
@@ -802,14 +855,13 @@ export class Grid<T = any> {
     const old = this.columns;
     ({ columns: this.columns, groups: this.columnGroups } = buildColumns(this, this.options.columnDefs ?? [], this.columns, this.columnGroups));
     this.columns = lockedInPlace(this.columns);
-    this.autoAt.defined = this.options.maintainColumnOrder ? this.autoPlace(old, this.autoAt.defined, this.columns) : 0;
+    this.placeAutos('defined', this.options.maintainColumnOrder ? (at) => this.autoPlace(old, at, this.columns) : () => 0);
     if (this.inferred) for (const c of this.columns) if (c.dataType === null) c.infer(this.byId.values());
-    if (this.autoColumn) this.autoColumn.redefine(null, this.autoDef());
-    else this.autoColumn = new Column(this, AUTO_COLUMN, null, this.autoDef());
     this.makeSelectionColumn(true);
     const refiltered = this.filters.redefine((id) => this.known(id));
     this.filters.quick.forget();
     this.setGroupColumns(this.groupOrder());
+    this.makeAutos(true);
     this.setPivotColumns(this.pivotOrder());
     this.followValues();
     this.redefine = this.staged = true;
@@ -830,13 +882,112 @@ export class Grid<T = any> {
     this.modelUpdated();
   }
 
+  /** Groups are to show in another way. */
+  private regrouped(afresh: boolean, columns: boolean, lines: boolean): void {
+    if (afresh) { this.keepGroups(); this.regroup = true; }
+    this.staged = true;
+    this.engine.invalidate(columns);
+    this.view.editing.leave();
+    this.makeAutos();
+    this.makeSelectionColumn();
+    if (this.relayout()) this.emit('displayedColumnsChanged');
+    this.view.redraw();
+    if (lines) this.modelUpdated();
+    else this.synced();
+  }
+
   /** Whether the group column sorts through the columns it stands for, rather than with a comparator of its own. */
   get coupled(): boolean { return !this.options.autoGroupColumnDef?.comparator; }
 
-  private autoDef(): ColDef<T> {
-    const def = { headerName: 'Group', ...mergeDef(this, this.options.autoGroupColumnDef ?? {}) };
+  private autoDef(by: Column<T> | null): ColDef<T> {
+    const def = { headerName: by === null ? this.say('group', 'Group') : by.name, ...mergeDef(this, this.options.autoGroupColumnDef ?? {}), showRowGroup: by === null ? true : by.colId };
     if (this.coupled) delete def.initialSort;
     return def;
+  }
+
+  /** Has the group columns that the groups and the options ask for. True if there are other ones now. */
+  private makeAutos(redefine = false): boolean {
+    const had = this.autoColumns;
+    const wanted: (Column<T> | null)[] = this.groupColumns.length === 0 || this.groupRows ? [] : this.multiColumn ? this.groupColumns : this.options.groupDisplayType === 'custom' ? [] : [null];
+    const next = wanted.map((by) => {
+      const id = by === null ? AUTO_COLUMN : `${AUTO_COLUMN}-${by.colId}`;
+      const known = had.find((c) => c.colId === id);
+      if (known && redefine) known.redefine(null, this.autoDef(by));
+      return known ?? new Column(this, id, null, this.autoDef(by));
+    });
+    if (next.length === had.length && next.every((c, i) => c === had[i])) return false;
+    this.autoColumns = next;
+    // those that stay share out the places they had, and new ones go next to the one before them
+    for (const which of ['defined', 'made'] as const) {
+      const at = this.places[which].filter(({ col }) => next.includes(col)).map((p) => p.at);
+      const stay = next.filter((c) => had.includes(c));
+      const list = stay.map((col, i) => ({ col, at: at[i] ?? 0 }));
+      next.forEach((col, i) => {
+        if (stay.includes(col)) return;
+        const k = i === 0 ? 0 : list.findIndex((p) => p.col === next[i - 1]) + 1;
+        list.splice(k, 0, { col, at: list[i === 0 ? 0 : k - 1]?.at ?? 0 });
+      });
+      this.places[which] = list;
+    }
+    return true;
+  }
+  private placeAutos(which: 'defined' | 'made', to: (at: number) => number): void {
+    this.places[which] = this.places[which].map(({ col, at }) => ({ col, at: to(at) })).sort((a, b) => a.at - b.at);
+  }
+
+  /** How many levels have an open group, for columns that wait for one. */
+  private opened = 0;
+  tucked(c: Column<T>): boolean {
+    return c.auto && this.options.groupHideColumnsUntilExpanded === true && this.multiColumn && this.autoColumns.indexOf(c) > this.opened;
+  }
+  /** True if that changes which columns there are to see. */
+  private followOpened(): boolean {
+    const was = this.opened;
+    this.opened = 0;
+    if (!this.options.groupHideColumnsUntilExpanded || !this.multiColumn) return false;
+    const e = this.engine;
+    // parents come before what is in them
+    const open = new Uint8Array(e.nodeCount).fill(1, 0, 1);
+    for (let n = 1; n < e.nodeCount; n++) {
+      if (!e.isAlive(n) || !e.isOpen(n) || e.isBucket(n) || open[e.parentOf(n)] === 0) continue;
+      open[n] = 1;
+      this.opened = Math.max(this.opened, e.depthOf(n) + 1);
+    }
+    this.opened = Math.min(this.opened, this.groupColumns.length - 1);
+    return was !== this.opened;
+  }
+
+  /**
+   * The group that a line names in a column: its own, or one it is in whose own row is hidden or that is to be
+   * named again. Only a `whole` one has a sign to open or close it and a count.
+   */
+  shownIn(node: RowNode<T>, c: Column<T>): { node: RowNode<T>; whole: boolean } | null {
+    if (!c.showsGroups) return null;
+    if (node.group && node.tree === 0) return node.footer && c === this.showing[0] ? { node, whole: true } : null;
+    if (node.group && c.shows(node.rowGroupColumn)) return { node, whole: true };
+    const { groupHideOpenParents: hide, showOpenedGroup: again } = this.options;
+    if ((!hide && !again) || node.rowPinned !== null) return null;
+    const e = this.synced();
+    for (let at = node.parent; at !== null && at.tree !== 0; at = at.parent) {
+      if (!c.shows(at.rowGroupColumn)) continue;
+      if (hide && !node.footer && !e.hasHead(at.tree) && e.isFirstIn(at.tree, node.line)) return { node: at, whole: true };
+      return again ? { node: at, whole: false } : null;
+    }
+    return null;
+  }
+  /** What a group is called where groups are shown. */
+  labelOf(node: RowNode<T>): string {
+    const by = node.rowGroupColumn;
+    return by === null ? '' : node.key === '' ? this.say('blanks', '(Blanks)') : by.colDef.keyCreator ? node.key! : by.format(node.groupValue, node);
+  }
+  /** That, or for a total row what it is the total of. */
+  titleOf(node: RowNode<T>): string { return node.footer ? `${this.say('footerTotal', 'Total')} ${this.labelOf(node)}` : this.labelOf(node); }
+
+  /** Whether a row is one renderer's to draw across all columns. */
+  isFullWidth(node: RowNode<T>): boolean {
+    if (node.group && !node.footer && node.rowPinned === null && this.groupRows) return true;
+    const { isFullWidthRow, context } = this.options;
+    return isFullWidthRow !== undefined && isFullWidthRow({ rowNode: node, api: this.api, context }) === true;
   }
 
   /** Adds or takes away the column with the checkboxes. True if that changed anything. */
@@ -862,7 +1013,7 @@ export class Grid<T = any> {
   }
 
   private columnStates(): Map<Column<T>, ColumnState> {
-    return new Map([...this.columns, ...(this.autoColumn ? [this.autoColumn] : []), ...(this.selectionColumn ? [this.selectionColumn] : []), ...(this.pivotResult?.columns ?? [])].map((c) => [c, c.state()]));
+    return new Map([...this.columns, ...this.autoColumns, ...(this.selectionColumn ? [this.selectionColumn] : []), ...(this.pivotResult?.columns ?? [])].map((c) => [c, c.state()]));
   }
 
   /** Raises what changed since `before` for columns that were already there; returns those whose sort did. */
@@ -893,14 +1044,7 @@ export class Grid<T = any> {
 
   private setGroupColumns(cols: Column<T>[]): boolean {
     const same = cols.length === this.groupColumns.length && cols.every((c, i) => c === this.groupColumns[i]);
-    if (!same) {
-      this.keepGroups();
-      // the group column starts afresh each time there is something to group by again
-      if (this.groupColumns.length === 0 && this.autoColumn) {
-        this.autoColumn = new Column(this, AUTO_COLUMN, null, this.autoDef());
-        this.autoAt = { defined: 0, made: 0 };
-      }
-    }
+    if (!same) this.keepGroups();
     this.groupColumns = cols;
     for (const c of this.columns) {
       const i = cols.indexOf(c);
@@ -908,6 +1052,7 @@ export class Grid<T = any> {
       c.rowGroupIndex = i >= 0 ? i : null;
     }
     if (!same) this.regroup = this.staged = true;
+    this.makeAutos();
     // checkboxes in the group column move out when that goes
     this.makeSelectionColumn();
     return !same;
@@ -955,7 +1100,9 @@ export class Grid<T = any> {
     if (on === this.pivotMode) return;
     this.settleEdits();
     this.engine.invalidate(true);
+    if (this.options.groupAllowUnbalanced) { this.keepGroups(); this.regroup = true; }
     this.pivotMode = on;
+    this.makeAutos();
     this.repivots();
     this.relayout();
     this.emit('displayedColumnsChanged', { source: 'api' });
@@ -1162,7 +1309,7 @@ export class Grid<T = any> {
       if (s.pivotIndex !== undefined) { c.pivotIndex = s.pivotIndex; if (s.pivot === undefined) c.pivot = s.pivotIndex !== null; }
       if (s.pivotSort !== undefined && s.pivotSort !== (c.pivotSort === undefined ? 'asc' : c.pivotSort)) { c.pivotSort = s.pivotSort; if (c.pivot) this.reorderPivot = this.staged = true; }
     };
-    const service = [...(this.groupColumns.length > 0 || this.columns.some((c) => c.rowGroup) ? [this.autoColumn!] : []), ...(this.selectionColumn ? [this.selectionColumn] : [])];
+    const service = [...this.autoColumns, ...(this.selectionColumn ? [this.selectionColumn] : [])];
     const defined = new Map([...this.columns, ...service].map((c) => [c.colId, c]));
     const rest: ColumnState[] = [];
     const apply = (c: Column<T>, s: ColumnState) => {
@@ -1192,11 +1339,11 @@ export class Grid<T = any> {
     const was = this.ordered();
     if (applyOrder) {
       const mine = new Set(was);
-      const rest = was.filter((c) => !named.has(c) && c !== this.autoColumn);
+      const rest = was.filter((c) => !named.has(c) && !c.auto);
       const place = new Map(state.map((s, i) => [s.colId, i]));
       const next = [...[...named].filter((c) => mine.has(c)).sort((a, b) => place.get(a.colId)! - place.get(b.colId)!), ...rest];
-      // the group column stays in front unless told otherwise
-      if (mine.has(this.autoColumn!) && !named.has(this.autoColumn!)) next.unshift(this.autoColumn!);
+      // the group columns stay in front unless told otherwise
+      next.unshift(...was.filter((c) => c.auto && !named.has(c)));
       const order = lockedInPlace(next);
       if (married(order, this.activeGroups)) this.setOrder(order);
       else warnOnce('applyColumnState: this order would part columns of a group with marryChildren');
@@ -1236,16 +1383,16 @@ export class Grid<T = any> {
     if (!col.isSortable()) return;
     const order = col.colDef.sortingOrder ?? this.options.sortingOrder ?? ['asc', 'desc', null];
     const next = order[(order.indexOf(col.sort) + 1) % order.length] ?? null;
-    const auto = this.coupled && this.groupColumns.length > 0 ? this.autoColumn : null;
-    // the group column and the columns it stands for take each other along
-    const changed = [col, ...(col === auto ? this.groupColumns.filter((c) => c.isSortable()) : [])];
+    const auto = this.coupled ? (col.showsGroups ? col : this.showerOf(col)) : null;
+    // a group column and the columns it stands for take each other along
+    const changed = [col, ...(col === auto ? this.groupColumns.filter((c) => auto.shows(c) && c.isSortable()) : [])];
     for (const c of changed) c.sort = next;
-    const follows = auto !== null && this.groupColumns.includes(col);
+    const follows = auto !== null && auto !== col;
     if (follows) changed.push(auto);
-    const all = [this.autoColumn!, ...(this.selectionColumn ? [this.selectionColumn] : []), ...this.columns, ...(this.pivotResult?.columns ?? [])];
+    const all = [...this.autoColumns, ...(this.selectionColumn ? [this.selectionColumn] : []), ...this.columns, ...(this.pivotResult?.columns ?? [])];
     const cleared = add ? [] : all.filter((c) => c.sort !== null && !changed.includes(c));
     for (const c of cleared) c.sort = null;
-    if (follows) auto.sort = this.groupColumns.find((c) => c.sort !== null)?.sort ?? null;
+    if (follows) auto.sort = this.groupColumns.find((c) => auto.shows(c) && c.sort !== null)?.sort ?? null;
     // the column clicked last matters least, even if it was already part of the order
     const last = follows ? auto : col;
     const ranked = [...this.sortedColumns().filter((c) => c !== auto && c !== last), ...(last.sort === null ? [] : [last])];
@@ -1254,16 +1401,19 @@ export class Grid<T = any> {
     this.sortChanged([...cleared, ...changed], 'uiColumnSorted');
   }
 
+  /** The column that shows the groups of one. */
+  private showerOf(c: Column<T>): Column<T> | null { return this.groupColumns.includes(c) ? this.showing.find((x) => x.shows(c)) ?? null : null; }
+
   /** What a header says about its column's sort. The group column's goes by the columns it stands for. */
   shownSort(c: Column<T>): SortDirection | 'mixed' {
-    if (c !== this.autoColumn || !this.coupled || this.groupColumns.length === 0) return c.sort;
-    const first = c.ownValues ? c.sort : this.groupColumns[0].sort;
-    return this.groupColumns.every((g) => g.sort === first) ? first : 'mixed';
+    const by = c.showsGroups && this.coupled ? this.groupColumns.filter((g) => c.shows(g)) : [];
+    if (by.length === 0) return c.sort;
+    const first = c.ownValues ? c.sort : by[0].sort;
+    return by.every((g) => g.sort === first) ? first : 'mixed';
   }
   /** Sorted columns as headers number them: those behind the group column share its number. */
   sortOrder(): Column<T>[] {
-    const auto = this.coupled && this.groupColumns.length > 0 ? this.autoColumn : null;
-    return [...new Set(this.sortedColumns().map((c) => (auto !== null && this.groupColumns.includes(c) ? auto : c)))];
+    return [...new Set(this.sortedColumns().map((c) => (this.coupled && this.showerOf(c)) || c))];
   }
 
   filterChanged(columns: Column<T>[] = [], source = 'api', extra: object = {}): void {
@@ -1283,13 +1433,13 @@ export class Grid<T = any> {
   anyFilter(): boolean { return this.filters.columnFilters || this.filters.quick.on || this.externalFilter(); }
 
   /** A column that a filter may be on, as far as the columns are known by now. */
-  known(id: string): Column<T> | undefined { return this.columns.find((c) => c.colId === id) ?? (id === AUTO_COLUMN ? this.autoColumn ?? undefined : this.pivotResult?.byId.get(id)); }
+  known(id: string): Column<T> | undefined { return this.columns.find((c) => c.colId === id) ?? this.autoColumns.find((c) => c.colId === id) ?? this.pivotResult?.byId.get(id); }
   filterable(id: string): Column<T> | undefined { return this.known(id) ?? (this.pivoting ? this.result?.byId.get(id) : undefined); }
   /** In pivot mode there are only totals to see, so what filters them goes by those; next to pivot columns
    * a value column shows up as many, and a filter on it goes by the rows. */
   filtersTotals(c: Column<T>): boolean { return c.pivotKeys !== null || (this.pivotMode && !this.pivoting && c.aggFunc !== null); }
   /** Whether any column, on display or not, asks for a floating filter. */
-  floats(): boolean { return [...(this.pivoting ? this.pivotColumnsMade : this.columns), ...(this.groupColumns.length > 0 && this.autoColumn ? [this.autoColumn] : [])].some((c) => c.colDef.floatingFilter); }
+  floats(): boolean { return [...(this.pivoting ? this.pivotColumnsMade : this.columns), ...this.autoColumns].some((c) => c.colDef.floatingFilter); }
   get pivotColumnsMade(): Column<T>[] { return this.pivotResult?.columns ?? []; }
 
   /** One of the grid's own texts, or what the page has in place of it. */
@@ -1309,14 +1459,23 @@ export class Grid<T = any> {
 
   expand(node: RowNode<T>, open: boolean): void {
     if (node.expanded === open) return;
-    this.synced().setOpen(-1 - node.line, open);
+    this.synced().setOpen(node.tree, open);
+    this.unfolded();
     this.emit('rowGroupOpened', { node, data: undefined, expanded: open, rowIndex: node.rowIndex, rowPinned: null });
     this.modelUpdated();
+  }
+
+  /** Groups opened or closed, which may bring columns or take them away. */
+  private unfolded(): void {
+    if (!this.followOpened()) return;
+    this.view.columnsStale();
+    this.emit('displayedColumnsChanged');
   }
 
   expandAll(open: boolean): void {
     // next to pivot columns the lowest groups stay as they were, for when the rows are back
     this.synced().setAllOpen(() => open, !this.pivoting);
+    this.unfolded();
     this.modelUpdated();
     this.emit('expandOrCollapseAll', { source: open ? 'expandAll' : 'collapseAll' });
   }
@@ -1324,7 +1483,7 @@ export class Grid<T = any> {
   /** A group's totals by column, made when asked for and kept until they change. */
   aggData(node: RowNode<T>): Record<string, any> {
     const e = this.synced();
-    const n = -1 - node.line;
+    const n = node.tree;
     const cached = this.aggCache[n];
     if (cached && cached.version === e.nodeVersion[n]) return cached.data;
     const data: Record<string, any> = {};
@@ -1345,7 +1504,7 @@ export class Grid<T = any> {
   /** What a group shows in a pivot result column. */
   pivotValue(node: RowNode<T>, c: Column<T>): any {
     const e = this.synced();
-    const n = -1 - node.line;
+    const n = node.tree;
     const a = c.valueColumn === null ? undefined : this.aggAt.get(c.valueColumn);
     if (a === undefined) return undefined;
     const total = this.totalled(c, a);
@@ -1418,7 +1577,6 @@ export class Grid<T = any> {
     if (user === undefined && c.dataType === 'object') user = (a, b) => { const [x, y] = [a, b].map((v) => (v == null ? '' : c.format(v, null))); return x === y ? 0 : x > y ? 1 : -1; };
     if (user !== undefined && user.length > 2) this.fickleSort = true;
     const compare: Compare | null = user === undefined ? null : (a, b, x, y) => user(a, b, this.nodeAt(x), this.nodeAt(y), desc);
-    const auto = c === this.autoColumn;
     const level = this.coupled ? this.groupColumns.indexOf(c) : -1;
     // rows are never seen next to a pivot result column, so there is no use in sorting them by it
     if (c.pivotKeys !== null) {
@@ -1431,7 +1589,7 @@ export class Grid<T = any> {
       dir: desc ? -1 : 1, compare, value: (row) => c.dataValue(this.rows[row]),
       // next to pivot columns a value column's own total does not exist
       agg: this.pivoting ? -1 : this.aggAt.get(c) ?? -1,
-      levels: auto && !this.coupled ? this.groupColumns.map((_, l) => l) : level >= 0 ? [level] : [],
+      levels: c.showsGroups && !this.coupled ? this.groupColumns.flatMap((g, l) => (c.shows(g) ? [l] : [])) : level >= 0 ? [level] : [],
     };
   }
 
@@ -1453,7 +1611,9 @@ export class Grid<T = any> {
         this.dropGroups();
         this.flushes++;
         news = this.followColumns() || news;
+        news = this.followOpened() || news;
       } while (this.staged || this.resort);
+      this.followGrand();
       this.selection.follow();
     } finally { this.flushing = false; }
     if (news) {
@@ -1487,7 +1647,7 @@ export class Grid<T = any> {
     if (next === null && !this.tooManyColumns) this.emit('pivotMaxColumnsExceeded', { message: `the pivot would make more than ${this.options.pivotMaxGeneratedColumns} columns` });
     this.tooManyColumns = next === null;
     this.pivotResult = next ?? { columns: [], made: [], byId: new Map(), groups: new Map(), ids: new Map(), owners: new Map(), prefix: '', values: [], unplaced: false };
-    if (before) this.autoAt.made = this.autoPlace(before.columns, this.autoAt.made, this.pivotResult.columns);
+    if (before) this.placeAutos('made', (at) => this.autoPlace(before.columns, at, this.pivotResult!.columns));
     if (sorts.some(({ c, read }) => this.pivotResult!.byId.get(c.colId) !== c || reads(c) !== read)) this.resort = true;
     this.dropFilters(before);
     if (filters.some(({ c, read }) => this.pivotResult!.byId.get(c.colId) === c && reads(c) !== read)) this.staged = true;
@@ -1515,19 +1675,38 @@ export class Grid<T = any> {
   private stageSorts(): void {
     this.resort = this.fickleSort = false;
     // coupled to the columns it stands for, the group column itself only sorts rows, by values of its own
-    this.engine.setSorts(this.sortedColumns().filter((c) => c !== this.autoColumn || !this.coupled || c.ownValues).map((c) => this.sortSpec(c)));
+    this.engine.setSorts(this.sortedColumns().filter((c) => !c.showsGroups || !this.coupled || c.ownValues).map((c) => this.sortSpec(c)));
+  }
+
+  /** Whether rows without a value stay outside of groups, which pivot mode has no lines for. */
+  private get unbalanced(): boolean { return this.options.groupAllowUnbalanced === true && !this.pivotMode; }
+
+  /** What the options say about total rows and hidden groups. */
+  private layout(): GroupLayout {
+    const { options: o, api } = this;
+    const { groupTotalRow: total, grandTotalRow: grand } = o;
+    const at = (where: unknown) => (where === 'top' ? 1 : where === 'bottom' ? 2 : 0);
+    const last = at(grand);
+    const single = o.groupHideParentOfSingleChild ?? (o.groupRemoveLowestSingleChildren ? 'leafGroupsOnly' : o.groupRemoveSingleChildren);
+    const hideOpen = o.groupHideOpenParents === true;
+    return {
+      ...PLAIN, hideOpen, root: this.rooted, always: o.alwaysShowGrandTotalRow === true, loose: this.unbalanced,
+      solo: !single ? 0 : single === 'leafGroupsOnly' ? 2 : 1,
+      foot: (n) => (n === 0 ? last : typeof total === 'function' ? at(total({ node: this.groupNode(n), api, context: o.context })) : at(total)),
+    };
   }
 
   private stage(): void {
     const { engine, options } = this;
     this.staged = false;
-    if (this.regroup) { this.groups.length = Math.min(1, this.groups.length); this.aggCache = []; }
+    if (this.regroup) { this.groups.length = Math.min(1, this.groups.length); this.feet.length = Math.min(1, this.feet.length); this.aggCache = []; }
     this.aggColumns = !this.aggregating ? [] : this.valueColumns;
     this.aggAt = new Map(this.aggColumns.map((c, i) => [c, i]));
     this.dateAggs.clear();
     const open = options.groupDefaultExpanded ?? 0;
     const aggs = this.aggColumns.map((c) => this.aggSpec(c));
     this.customAgg = aggs.map((spec) => typeof spec.kind === 'function');
+    engine.setLayout(this.layout());
     engine.setGroups(this.groupColumns.map((c) => this.groupSpec(c)), aggs, open < 0 ? Infinity : open, this.regroup);
     if (this.repivot) engine.setPivots(this.pivoting ? this.pivotColumns.map((c) => this.groupSpec(c)) : [], this.pivotMode);
     this.regroup = this.repivot = false;
