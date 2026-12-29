@@ -1,4 +1,4 @@
-/** node test/parity/run.mjs [seed|fixed|groups|pivots|selection|selectGroups]: (FROM=n for other seeds) random page code against both grids, in several tabs at once. */
+/** node test/parity/run.mjs [seed|fixed|groups|pivots|selection|selectGroups|layout|sizes|keys]: (FROM=n for other seeds) random page code against both grids, in several tabs at once. */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { launch, serve } from '../../scripts/chrome.mjs';
@@ -7,23 +7,28 @@ const root = new URL('../../', import.meta.url);
 const out = new URL('test/parity/dist/page.js', root);
 execFileSync('bun', ['build', './test/parity/page.ts', '--target', 'browser', '--outfile', 'test/parity/dist/page.js'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
 const css = ['ag-grid.css', 'ag-theme-alpine.css'].map((f) => readFileSync(new URL(`node_modules/ag-grid-community/styles/${f}`, root))).join('\n');
-const page = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/ag.css"><body><script src="/page.js"></script>';
+const page = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/ag.css"><body><script type="module" src="/page.js"></script>';
 const server = await serve({ '/': ['text/html', () => page], '/page.js': ['text/javascript', out], '/ag.css': ['text/css', () => css] });
 const chrome = await launch();
 const one = process.argv[2];
 const STEPS = Number(process.env.STEPS ?? 40);
-const ALONE = ['fixed', 'groups', 'pivots', 'selection', 'selectGroups'].includes(one);
+const ALONE = ['fixed', 'groups', 'pivots', 'selection', 'selectGroups', 'layout', 'sizes', 'keys'].includes(one);
 const TABS = one ? 1 : 4;
 const PER_TAB = one ? 1 : 6;
 let bad = 0;
 try {
   const kinds = {};
   let steps = 0;
-  const suite = async (name) => {
+  const suite = async (name, at = 0) => {
     if (one && one !== name) return;
     const tab = await chrome.open(`${server.origin}/`);
     await tab.ready(name);
-    const results = await tab.evaluate(`${name}(${Number(process.env.FROM ?? 1)})`);
+    if (name === 'keys') await tab.takeInput();
+    // one run, with everything that led up to it
+    if (process.env.ONLY) await tab.evaluate('STEPS = 99; TRACE = []');
+    const from = Number(process.env.ONLY ?? process.env.FROM ?? 1) + at;
+    const results = await tab.evaluate(`${name}(${from}${process.env.ONLY ? ', 1' : ''})`);
+    if (process.env.TRACE) console.log((await tab.evaluate('TRACE')).slice(-Number(process.env.TRACE)).join('\n'));
     const failed = results.filter((r) => r.failed);
     bad += failed.length;
     for (const r of failed) console.log(`${name}, ${r.name}: ${r.failed}`);
@@ -43,7 +48,7 @@ try {
     const errors = tab.errors.filter((e) => !/AG Grid: (warning|error) #|No row|no row|gridstart: no row/i.test(e));
     if (errors.length > 0) { bad++; console.log('page errors:', [...new Set(errors)].slice(0, 5).map((e) => e.slice(0, 600)).join('\n')); }
   });
-  await Promise.all([suite('fixed'), suite('groups'), suite('pivots'), suite('selection'), suite('selectGroups'), ...random]);
+  await Promise.all([suite('fixed'), suite('groups'), suite('pivots'), suite('selection'), suite('selectGroups'), suite('layout'), suite('sizes'), suite('keys'), ...(process.env.ONLY ? [] : [suite('layout', 9), suite('layout', 18), suite('keys', 8), suite('keys', 16)]), ...random]);
   if (!ALONE) console.log(`parity: ${bad === 0 ? 'all ok' : `${bad} failed`}, ${steps} steps`, JSON.stringify(kinds));
 } finally {
   await chrome.close();

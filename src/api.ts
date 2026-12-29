@@ -3,7 +3,8 @@ import type { Grid } from './grid';
 import { ColumnGroup, inner } from './groups';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
-import type { ApplyColumnStateParams, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource } from './types';
+import { autoSize, fit, fitGrid, setWidths } from './widths';
+import type { ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
 
 type Keys<T> = ColKey<T> | ColKey<T>[];
 
@@ -97,6 +98,38 @@ export class GridApi<T = any> {
     return v == null && !c.formats ? null : c.format(v, rowNode);
   }
 
+  // rows that stay above and below the others
+  getPinnedTopRowCount(): number { return this.#grid.pinnedRows.top.length; }
+  getPinnedBottomRowCount(): number { return this.#grid.pinnedRows.bottom.length; }
+  getPinnedTopRow(index: number): RowNode<T> | undefined { return this.#grid.pinnedRows.top[index]; }
+  getPinnedBottomRow(index: number): RowNode<T> | undefined { return this.#grid.pinnedRows.bottom[index]; }
+  forEachPinnedRow(where: 'top' | 'bottom', callback: (node: RowNode<T>, index: number) => void): void { this.#grid.pinnedRows[where].forEach(callback); }
+
+  // the focus
+  getFocusedCell(): CellPosition<T> | null { return this.#grid.view.focus.cell; }
+  setFocusedCell(rowIndex: number, colKey: ColKey<T>, rowPinned?: 'top' | 'bottom' | null): void {
+    this.#grid.view.focus.set({ rowIndex, rowPinned: rowPinned ?? null, column: this.#grid.column(colKey)! }, true);
+  }
+  clearFocusedCell(): void { this.#grid.view.focus.clear(); }
+  setFocusedHeader(key: string | Column<T> | ColumnGroup<T>): void { this.#grid.view.focus.setHeader(key); }
+  tabToNextCell(event?: KeyboardEvent): boolean { return this.#tab(false, event); }
+  tabToPreviousCell(event?: KeyboardEvent): boolean { return this.#tab(true, event); }
+  #tab(backwards: boolean, event?: KeyboardEvent): boolean {
+    const { focus } = this.#grid.view;
+    if (!focus.there) return false;
+    const went = focus.tab(backwards, event);
+    return went === true || (went === false && focus.cell !== null && focus.header !== null);
+  }
+  /** The part of the columns, without the pinned ones, and of the rows that is in view, in pixels. */
+  getHorizontalPixelRange(): { left: number; right: number } {
+    const { scroller, widths } = this.#grid.view;
+    return { left: scroller.scrollLeft, right: scroller.scrollLeft + Math.max(0, scroller.clientWidth - widths.left - widths.right) };
+  }
+  getVerticalPixelRange(): { top: number; bottom: number } {
+    const { scroller, viewHeight } = this.#grid.view;
+    return { top: scroller.scrollTop, bottom: scroller.scrollTop + viewHeight };
+  }
+
   // drawing
   refreshCells(params: { rowNodes?: RowNode<T>[]; columns?: ColKey<T>[]; force?: boolean } = {}): void {
     this.#grid.view.refreshCells(params.rowNodes, params.columns && this.#cols(params.columns), params.force === true);
@@ -109,16 +142,20 @@ export class GridApi<T = any> {
     this.forEachNodeAfterFilterAndSort((n) => { if (!hit && (typeof which === 'function' ? (which as (n: RowNode<T>) => boolean)(n) : n === which || n.data === which)) hit = n; });
     if (hit && hit.rowIndex !== null) this.ensureIndexVisible(hit.rowIndex, position);
   }
-  ensureColumnVisible(key: ColKey<T>): void { const [c] = this.#cols(key); if (c) this.#grid.view.showColumn(c); }
+  ensureColumnVisible(key: ColKey<T>, position: 'auto' | 'start' | 'middle' | 'end' = 'auto'): void { const [c] = this.#cols(key); if (c) this.#grid.view.showColumn(c, position); }
 
   // columns
   getColumn(key: ColKey<T>): Column<T> | null { return this.#grid.column(key); }
   getColumns(): Column<T>[] { return this.#grid.columns.slice(); }
-  getAllGridColumns(): Column<T>[] {
-    const { serviceColumns, columns, pivoting, resultColumns } = this.#grid;
-    return [...serviceColumns, ...(pivoting ? resultColumns : columns)];
-  }
+  getAllGridColumns(): Column<T>[] { return this.#grid.ordered(); }
   getAllDisplayedColumns(): Column<T>[] { return this.#grid.displayedColumns; }
+  getDisplayedLeftColumns(): Column<T>[] { return this.#grid.arranged().left; }
+  getDisplayedCenterColumns(): Column<T>[] { return this.#grid.arranged().centre; }
+  getDisplayedRightColumns(): Column<T>[] { return this.#grid.arranged().right; }
+  getAllDisplayedVirtualColumns(): Column<T>[] { return this.#grid.view.drawnColumns(); }
+  getDisplayedColAfter(column: Column<T>): Column<T> | null { return this.#beside(column, 1); }
+  getDisplayedColBefore(column: Column<T>): Column<T> | null { return this.#beside(column, -1); }
+  #beside(column: Column<T>, by: number): Column<T> | null { const all = this.#grid.displayedColumns; return column.index < 0 ? null : all[column.index + by] ?? null; }
   getColumnDef(key: ColKey<T>): ColDef<T> | null { return this.#grid.column(key)?.colDef ?? null; }
   /** The definitions with the columns' present state, each group where its first column is. */
   getColumnDefs(): (ColDef<T> | ColGroupDef<T>)[] {
@@ -146,27 +183,33 @@ export class GridApi<T = any> {
   applyColumnState(params: ApplyColumnStateParams): boolean { return this.#grid.applyState(params); }
   resetColumnState(): void {
     const fresh = (c: Column<T>) => { const d = c.colDef; return {
-      colId: c.colId, hide: d.hide ?? d.initialHide ?? false, width: d.width ?? d.initialWidth, flex: d.flex ?? d.initialFlex ?? null,
+      colId: c.colId, hide: d.hide ?? d.initialHide ?? false, pinned: d.pinned !== undefined ? d.pinned : d.initialPinned ?? null, width: d.width ?? d.initialWidth, flex: d.flex ?? d.initialFlex ?? null,
       sort: d.sort ?? d.initialSort ?? null, sortIndex: d.sortIndex ?? d.initialSortIndex ?? null, aggFunc: d.aggFunc ?? d.initialAggFunc ?? null,
       rowGroup: d.rowGroup ?? d.initialRowGroup ?? (d.rowGroupIndex ?? d.initialRowGroupIndex) != null, rowGroupIndex: d.rowGroupIndex ?? d.initialRowGroupIndex ?? null,
       pivot: d.pivot ?? d.initialPivot ?? (d.pivotIndex ?? d.initialPivotIndex) != null, pivotIndex: d.pivotIndex ?? d.initialPivotIndex ?? null,
       pivotSort: d.pivotSort !== undefined ? d.pivotSort : d.initialPivotSort !== undefined ? d.initialPivotSort : 'asc' as const,
     }; };
     const { columns, serviceColumns } = this.#grid;
-    const defined = columns.slice().sort((a, b) => this.#definedAt(a) - this.#definedAt(b));
-    this.#grid.applyState({ state: [...defined, ...serviceColumns].map(fresh), applyOrder: true });
+    const defined = columns.slice().sort((a, b) => a.nth - b.nth);
+    this.#grid.applyState({ state: [...serviceColumns, ...defined].map(fresh), applyOrder: true });
   }
-  #definedAt(c: Column<T>): number {
-    const flat = (defs: any[]): any[] => defs.flatMap((d) => (d.children ? flat(d.children) : [d]));
-    return flat(this.#grid.options.columnDefs ?? []).indexOf(c.userDef);
-  }
+  setColumnsPinned(keys: ColKey<T>[], pinned: ColDef['pinned']): void { this.#grid.pinColumns(this.#cols(keys), pinned); }
+  isPinning(): boolean { return this.isPinningLeft() || this.isPinningRight(); }
+  isPinningLeft(): boolean { return this.getDisplayedLeftColumns().length > 0; }
+  isPinningRight(): boolean { return this.getDisplayedRightColumns().length > 0; }
   setColumnsVisible(keys: ColKey<T>[], visible: boolean): void { this.#grid.showColumns(this.#cols(keys), visible); }
-  setColumnWidths(widths: { key: ColKey<T>; newWidth: number }[]): void {
-    const wanted = widths.flatMap(({ key, newWidth }) => this.#cols(key).map((col) => ({ col, width: newWidth })));
-    // a width outside a column's limits is refused, not rounded
-    this.#grid.resizeColumns(wanted.filter(({ col, width }) => col.clamp(width) === width));
+  setColumnWidths(widths: { key: ColKey<T>; newWidth: number }[], finished = true, source = 'api'): void {
+    setWidths(this.#grid, widths.flatMap(({ key, newWidth }) => this.#cols(key).map((col) => ({ col, width: newWidth }))), finished, source);
   }
-  sizeColumnsToFit(): void { this.#grid.view.fitColumns(); }
+  sizeColumnsToFit(params?: number | SizeColumnsToFitParams): void {
+    if (typeof params === 'number') fit(this.#grid, params, {}, 'api');
+    else fitGrid(this.#grid, params);
+  }
+  autoSizeColumns(keys: ColKey<T>[] | AutoSizeColumnsParams, skipHeader?: boolean): void {
+    if (Array.isArray(keys)) autoSize(this.#grid, this.#cols(keys), { skipHeader });
+    else autoSize(this.#grid, keys.colIds ? this.#cols(keys.colIds) : this.#grid.displayedColumns, keys);
+  }
+  autoSizeAllColumns(params?: boolean | AutoSizeColumnsParams): void { this.autoSizeColumns(typeof params === 'object' ? params : { skipHeader: params }); }
   moveColumns(keys: ColKey<T>[], toIndex: number): void { this.#grid.moveColumns(this.#cols(keys), toIndex); }
   moveColumnByIndex(from: number, to: number): void { const c = this.getAllGridColumns()[from] as Column<T> | undefined; if (c) this.#grid.moveColumns([c], to); }
 

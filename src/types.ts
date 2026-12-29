@@ -62,6 +62,9 @@ export interface IAggFuncParams<T = any, V = any> extends GridCommon<T> {
 export type IAggFunc<T = any, V = any> = (params: IAggFuncParams<T, V>) => any;
 export type Comparator<T = any> = (valueA: any, valueB: any, nodeA: RowNode<T>, nodeB: RowNode<T>, isDescending: boolean) => number;
 
+export interface SuppressKeyboardEventParams<T = any> extends ValueParams<T> { event: KeyboardEvent; editing: boolean }
+export interface SuppressHeaderKeyboardEventParams<T = any> extends GridCommon<T> { event: KeyboardEvent; column: Column<T> | ColumnGroup<T>; colDef: ColDef<T> | ColGroupDef<T>; headerRowIndex: number }
+
 export interface ColDef<T = any, V = any> {
   colId?: string;
   field?: string;
@@ -87,6 +90,23 @@ export interface ColDef<T = any, V = any> {
 
   hide?: boolean | null;
   initialHide?: boolean;
+  /** Keeps the column at one side while the others scroll; `true` is the left one. */
+  pinned?: boolean | 'left' | 'right' | null;
+  initialPinned?: boolean | 'left' | 'right';
+  /** Nobody can pin or unpin it by dragging, and it stays pinned however narrow the grid gets. */
+  lockPinned?: boolean;
+  /** Keeps it before or after all others. */
+  lockPosition?: boolean | 'left' | 'right';
+  /** Dragging it out of the grid does not hide it. */
+  lockVisible?: boolean;
+  suppressMovable?: boolean;
+  resizable?: boolean;
+  suppressAutoSize?: boolean;
+  /** Arrow keys and Tab pass over its cells. */
+  suppressNavigable?: boolean | ((params: ValueParams<T>) => boolean);
+  /** Return true to have the grid leave a key press alone. */
+  suppressKeyboardEvent?: (params: SuppressKeyboardEventParams<T>) => boolean;
+  suppressHeaderKeyboardEvent?: (params: SuppressHeaderKeyboardEventParams<T>) => boolean;
   width?: number;
   initialWidth?: number;
   minWidth?: number;
@@ -151,12 +171,15 @@ export interface ColGroupDef<T = any> {
   headerTooltip?: string;
   openByDefault?: boolean;
   columnGroupShow?: 'open' | 'closed';
+  /** Its columns stay side by side. */
+  marryChildren?: boolean;
   /** On pivot result groups, set by the grid. */
   pivotKeys?: string[];
 }
 
 export interface ColumnStateParams {
   hide?: boolean | null;
+  pinned?: boolean | 'left' | 'right' | null;
   width?: number | null;
   flex?: number | null;
   sort?: SortDirection;
@@ -216,12 +239,34 @@ export interface GridEvent<T = any> extends GridCommon<T> { type: string; [extra
 export type GridListener<T = any> = (event: GridEvent<T>) => void;
 export interface RowClassParams<T = any> extends GridCommon<T> { data: T | undefined; node: RowNode<T>; rowIndex: number }
 
+/** A cell by its place: whatever row gets there has it from then on. */
+export interface CellPosition<T = any> { rowIndex: number; rowPinned: 'top' | 'bottom' | null; column: Column<T> }
+/** A header by its row, counted from the top. */
+export interface HeaderPosition<T = any> { headerRowIndex: number; column: Column<T> | ColumnGroup<T> }
+interface WidthLimits { minWidth?: number; maxWidth?: number }
+export interface SizeColumnsToFitParams { defaultMinWidth?: number; defaultMaxWidth?: number; columnLimits?: ({ key: string | Column<any> } & WidthLimits)[] }
+export interface AutoSizeColumnsParams {
+  colIds?: string[];
+  skipHeader?: boolean;
+  skipHeaderGroups?: boolean;
+  defaultMinWidth?: number;
+  defaultMaxWidth?: number;
+  columnLimits?: ({ colId: string } & WidthLimits)[];
+  /** Makes them wider again if that leaves room in the grid. */
+  scaleUpToFitGridWidth?: boolean;
+}
+export type AutoSizeStrategy = { continuous?: boolean } & (
+  | { type: 'fitGridWidth'; defaultMinWidth?: number; defaultMaxWidth?: number; columnLimits?: ({ colId: string } & WidthLimits)[] }
+  | { type: 'fitProvidedWidth'; width: number }
+  | ({ type: 'fitCellContents' } & AutoSizeColumnsParams));
+
 export const EVENTS = [
   'gridReady', 'firstDataRendered', 'gridPreDestroyed', 'gridSizeChanged', 'viewportChanged', 'bodyScroll',
-  'modelUpdated', 'rowDataUpdated', 'asyncTransactionsFlushed', 'sortChanged', 'filterChanged',
+  'modelUpdated', 'rowDataUpdated', 'pinnedRowDataChanged', 'virtualColumnsChanged', 'asyncTransactionsFlushed', 'sortChanged', 'filterChanged',
   'rowSelected', 'selectionChanged', 'rowGroupOpened', 'expandOrCollapseAll', 'columnRowGroupChanged', 'columnValueChanged',
   'columnPivotChanged', 'columnPivotModeChanged', 'pivotMaxColumnsExceeded', 'columnGroupOpened',
-  'newColumnsLoaded', 'displayedColumnsChanged', 'columnMoved', 'columnVisible', 'columnResized', 'columnHeaderClicked',
+  'newColumnsLoaded', 'displayedColumnsChanged', 'columnMoved', 'columnVisible', 'columnPinned', 'columnResized', 'columnHeaderClicked',
+  'dragStarted', 'dragStopped', 'cellFocused', 'cellFocusCleared', 'headerFocused', 'cellKeyDown',
   'cellClicked', 'cellDoubleClicked', 'cellValueChanged', 'rowClicked', 'rowDoubleClicked',
 ] as const;
 export type EventName = (typeof EVENTS)[number];
@@ -240,7 +285,10 @@ export interface GridOptions<T = any> extends Handlers<T> {
   gridId?: string;
 
   rowData?: T[] | null;
-  getRowId?: (params: GridCommon<T> & { data: T; level: number; parentKeys?: string[] }) => string;
+  getRowId?: (params: GridCommon<T> & { data: T; level: number; parentKeys?: string[]; rowPinned?: 'top' | 'bottom' }) => string;
+  /** Rows that stay above and below the others: no sort, filter or group applies to them. */
+  pinnedTopRowData?: any[];
+  pinnedBottomRowData?: any[];
   resetRowDataOnUpdate?: boolean;
   suppressMaintainUnsortedOrder?: boolean;
   /** How long async transactions wait for company. Left out, they are applied once per frame. */
@@ -267,6 +315,26 @@ export interface GridOptions<T = any> extends Handlers<T> {
   /** Lets people mark the text in cells with the mouse. */
   enableCellTextSelection?: boolean;
   suppressCellFocus?: boolean;
+  suppressHeaderFocus?: boolean;
+  /** Enter goes down, and with Shift up. */
+  enterNavigatesVertically?: boolean;
+  /** Where an arrow key goes; null stays put. */
+  navigateToNextCell?: (params: GridCommon<T> & { key: string; previousCellPosition: CellPosition<T>; nextCellPosition: CellPosition<T> | null; event: KeyboardEvent | null }) => CellPosition<T> | null;
+  /** Where Tab goes; true stays put and false lets the browser decide. */
+  tabToNextCell?: (params: GridCommon<T> & { backwards: boolean; editing: boolean; previousCellPosition: CellPosition<T>; nextCellPosition: CellPosition<T> | null }) => CellPosition<T> | boolean;
+  navigateToNextHeader?: (params: GridCommon<T> & { key: string; previousHeaderPosition: HeaderPosition<T> | null; nextHeaderPosition: HeaderPosition<T> | null; headerRowCount: number; event: KeyboardEvent }) => HeaderPosition<T> | null;
+  tabToNextHeader?: (params: GridCommon<T> & { backwards: boolean; previousHeaderPosition: HeaderPosition<T> | null; nextHeaderPosition: HeaderPosition<T> | null; headerRowCount: number }) => HeaderPosition<T> | boolean;
+
+  suppressMovableColumns?: boolean;
+  /** Columns move when they are dropped, not while they are dragged. */
+  suppressMoveWhenColumnDragging?: boolean;
+  suppressDragLeaveHidesColumns?: boolean;
+  /** With 'shift' a resize is at the cost of the next column, unless Shift is held. */
+  colResizeDefault?: 'shift';
+  suppressAutoSize?: boolean;
+  autoSizePadding?: number;
+  skipHeaderOnAutoSize?: boolean;
+  autoSizeStrategy?: AutoSizeStrategy;
 
   groupDefaultExpanded?: number;
   /** Grouping by a column hides it and ungrouping shows it again, unless this says not to. */
@@ -286,6 +354,9 @@ export interface GridOptions<T = any> extends Handlers<T> {
   /** Both change the definition they are given. */
   processPivotResultColDef?: (colDef: ColDef<T>) => void;
   processPivotResultColGroupDef?: (colGroupDef: ColGroupDef<T>) => void;
+
+  /** Called when the grid gets too narrow for its pinned columns, with those it is about to unpin; returns the ones to unpin. */
+  processUnpinnedColumns?: (params: GridCommon<T> & { columns: Column<T>[]; viewportWidth: number }) => Column<T>[] | null | undefined;
 
   rowHeight?: number;
   headerHeight?: number;

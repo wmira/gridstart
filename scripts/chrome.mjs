@@ -21,7 +21,7 @@ export async function serve(files, port = 0) {
 
 export async function launch() {
   const profile = mkdtempSync(join(tmpdir(), 'gridstart-chrome-'));
-  const chrome = spawn(process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-extensions', '--window-size=1600,1000', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const chrome = spawn(process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-extensions', '--disable-smooth-scrolling', '--window-size=1600,1000', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const browserWs = await new Promise((ok, no) => {
     let log = '';
     chrome.stderr.on('data', (d) => { log += d; const m = log.match(/ws:\/\/\S+/); if (m) ok(m[0]); });
@@ -51,6 +51,7 @@ export async function launch() {
     ws.onmessage = ({ data }) => {
       const m = JSON.parse(data);
       if (m.id) { waiting.get(m.id)(m); waiting.delete(m.id); }
+      else if (m.method === 'Runtime.bindingCalled') pass(JSON.parse(m.params.payload));
       else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
       else if (m.method === 'Runtime.consoleAPICalled') (m.params.type === 'error' ? errors : logs).push(m.params.args.map((a) => a.value ?? a.description).join(' '));
     };
@@ -60,6 +61,13 @@ export async function launch() {
       if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
       return result.result.value;
     };
+    /** Lets the page ask for real keys and clicks, as `askInput('{"id":1,"method":"Input.…","params":{}}')`, and tells it through `inputDone(id)`. */
+    const pass = async ({ id, method, params }) => {
+      if (!/^Input\.dispatch(Key|Mouse)Event$/.test(method)) throw new Error(`not input: ${method}`);
+      await send(method, params);
+      await send('Runtime.evaluate', { expression: `inputDone(${Number(id)})` });
+    };
+    const takeInput = async () => { await send('Emulation.setFocusEmulationEnabled', { enabled: true }); await send('Runtime.addBinding', { name: 'askInput' }); };
     await send('Runtime.enable');
     await send('Performance.enable');
     const metrics = async () => Object.fromEntries((await send('Performance.getMetrics')).result.metrics.map((m) => [m.name, m.value]));
@@ -70,7 +78,7 @@ export async function launch() {
       }
     };
     const close = async () => { ws.close(); await browser('Target.closeTarget', { targetId }); };
-    return { evaluate, metrics, ready, close, send, errors, logs };
+    return { evaluate, metrics, ready, close, send, takeInput, errors, logs };
   }
 
   async function close() {

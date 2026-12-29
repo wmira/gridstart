@@ -1,4 +1,6 @@
 import type { Column } from './columns';
+import { Drag } from './drag';
+import { Focus } from './focus';
 import { AUTO_COLUMN, sameValue } from './columns';
 import { CSS } from './css';
 import type { Grid } from './grid';
@@ -6,6 +8,7 @@ import type { HeaderGroup } from './groups';
 import type { RowNode } from './node';
 import type { CellStyle, CheckboxCallback, ColDef, ColGroupDef, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
 import { warnOnce } from './warn';
+import { flexColumns } from './widths';
 
 const BUILT_IN = new Set(['agGroupCellRenderer', 'agTextCellRenderer', 'agCheckboxCellRenderer']);
 
@@ -14,7 +17,7 @@ const SPARE_WIDTH = 240;
 
 /** A checkbox for selecting: the part of the page and the input in it. */
 interface Box { el: HTMLElement; input: HTMLInputElement }
-interface Cell<T> {
+export interface Cell<T = any> {
   el: HTMLElement;
   /** Where the value goes: the cell itself, or next to its checkbox. */
   into: HTMLElement;
@@ -34,14 +37,19 @@ interface Cell<T> {
   /** Not drawn yet. */
   fresh: boolean;
 }
-interface Row<T> {
+export interface Row<T = any> {
   el: HTMLElement;
+  /** Where the cells of pinned columns go, while there are any. */
+  left: HTMLElement | null;
+  right: HTMLElement | null;
   cells: Cell<T>[];
   node: RowNode<T> | null;
   version: number;
   /** Whether it was last drawn as selected and selectable, -1 when that has to be looked at. */
   mark: number;
   pos: number;
+  /** Its number for screen readers. */
+  aria: number;
   height: number;
   classes: string[];
   rules: Set<string>;
@@ -50,8 +58,21 @@ interface Row<T> {
   fresh: boolean;
 }
 
+/** A header on display. */
+export interface Head<T = any> {
+  el: HTMLElement;
+  /** The header row it belongs to; one that reaches up into others belongs to the lowest. */
+  level: number;
+  /** A column, or a group with the columns under this header of it. */
+  column: Column<T> | null;
+  group: HeaderGroup<T> | null;
+  /** What Enter does, and Space. */
+  press: (e: KeyboardEvent) => void;
+  tick: (() => void) | null;
+}
+
 const list = (c: string | string[] | null | undefined): string[] => (c == null ? [] : (Array.isArray(c) ? c : [c]).flatMap((s) => String(s).split(/\s+/)).filter(Boolean));
-function div(className: string, role?: string): HTMLDivElement {
+export function div(className: string, role?: string): HTMLDivElement {
   const el = document.createElement('div');
   el.className = className;
   if (role) el.setAttribute('role', role);
@@ -63,6 +84,7 @@ function checkbox(className: string): Box {
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.className = 'ag-checkbox-input';
+  input.tabIndex = -1;
   el.append(input);
   return { el, input };
 }
@@ -76,16 +98,30 @@ function check({ input }: Box, checked: boolean | undefined, disabled: boolean, 
 /** Draws the lines in view into recycled row elements, touching only what changed. */
 export class View<T = any> {
   readonly root = div('ag-root-wrapper ag-root gridstart', 'grid');
-  private scroller = div('ag-body-viewport', 'presentation');
-  private header = div('ag-header', 'rowgroup');
-  private body = div('ag-center-cols-container', 'rowgroup');
+  readonly scroller = div('ag-body-viewport', 'presentation');
+  readonly header = div('ag-header', 'rowgroup');
+  readonly body = div('ag-center-cols-container', 'rowgroup');
+  /** Where pinned rows go. */
+  readonly pens = { top: div('ag-grid-pinned-top-rows-container', 'rowgroup'), bottom: div('ag-grid-pinned-bottom-rows-container', 'rowgroup') };
+  private fixed: Record<'top' | 'bottom', Row<T>[]> = { top: [], bottom: [] };
+  readonly focus: Focus<T>;
+  readonly drag: Drag<T>;
   private overlay = div('ag-overlay');
   private style = document.createElement('style');
-  private columns: Column<T>[] = [];
-  private groupRows: HeaderGroup<T>[][] = [];
+  /** The columns on display, and those of each section with its width. */
+  columns: Column<T>[] = [];
+  left: Column<T>[] = [];
+  centre: Column<T>[] = [];
+  right: Column<T>[] = [];
+  widths = { left: 0, centre: 0, right: 0 };
+  /** The columns whose widths came from their flex the last time they were laid out. */
+  reflexed: Column<T>[] = [];
+  groupRows: HeaderGroup<T>[][] = [];
+  heads: Head<T>[] = [];
   /** The headers' own checkboxes and what they select. */
   private allBoxes: { box: Box; which: SelectAllMode }[] = [];
-  /** The columns that have cells. */
+  /** The columns that have cells: those pinned, and between them as many as are in view. */
+  private drawn: Column<T>[] = [];
   private from = 0;
   private to = 0;
   private dirty = false;
@@ -102,24 +138,33 @@ export class View<T = any> {
   private observer: ResizeObserver;
 
   constructor(private grid: Grid<T>, host: HTMLElement) {
-    const { root, scroller, header, body, overlay, style } = this;
+    const { root, scroller, header, body, overlay, style, pens } = this;
+    this.focus = new Focus(grid, this);
+    this.drag = new Drag(grid, this);
     root.setAttribute('grid-id', grid.id);
     if (grid.options.styleNonce) style.nonce = grid.options.styleNonce;
     style.textContent = CSS;
     overlay.setAttribute('role', 'status');
-    scroller.append(header, body);
-    root.append(style, scroller, overlay);
+    scroller.append(header, pens.top, body, pens.bottom);
+    root.append(style, this.focus.before, scroller, this.focus.after, overlay);
     host.append(root);
+    const at = { left: 0 };
     scroller.addEventListener('scroll', () => {
       this.paint();
-      grid.emit('bodyScroll', { left: scroller.scrollLeft, top: scroller.scrollTop, direction: 'vertical' });
+      const { scrollLeft: left, scrollTop: top } = scroller;
+      grid.emit('bodyScroll', { left, top, direction: left !== at.left ? 'horizontal' : 'vertical' });
+      at.left = left;
     }, { passive: true });
-    body.addEventListener('click', (e) => this.clicked(e, 'Clicked'));
-    body.addEventListener('dblclick', (e) => this.clicked(e, 'DoubleClicked'));
-    body.addEventListener('keydown', (e) => this.pressed(e));
+    for (const el of [pens.top, body, pens.bottom]) {
+      el.addEventListener('click', (e) => this.clicked(e, 'Clicked'));
+      el.addEventListener('dblclick', (e) => this.clicked(e, 'DoubleClicked'));
+    }
     this.observer = new ResizeObserver(() => {
       // the scroller's own size also changes when its scrollbar comes or goes
-      if (scroller.clientWidth !== this.laidOut && this.columns.some((c) => c.flex)) this.columnsChanged();
+      if (scroller.clientWidth !== this.laidOut) {
+        grid.narrowPinned();
+        grid.reflex();
+      }
       this.schedule();
       const size = `${root.clientWidth} ${root.clientHeight}`;
       if (size === this.size) return;
@@ -133,7 +178,8 @@ export class View<T = any> {
   destroy(): void {
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
-    for (const r of this.rows) if (r) this.empty(r);
+    this.drag.stop();
+    for (const r of this.everyRow()) this.empty(r);
     this.root.remove();
   }
 
@@ -146,6 +192,14 @@ export class View<T = any> {
   private get groupRowHeight(): number {
     const { headerHeight = 48, groupHeaderHeight, pivotGroupHeaderHeight } = this.grid.options;
     return (this.grid.pivotMode ? pivotGroupHeaderHeight : undefined) ?? groupHeaderHeight ?? headerHeight;
+  }
+  /** The width columns have to share. */
+  get width(): number { return this.scroller.clientWidth; }
+  /** Rows of all three kinds. */
+  *everyRow(): Generator<Row<T>> {
+    for (const r of this.rows) if (r) yield r;
+    yield* this.fixed.top;
+    yield* this.fixed.bottom;
   }
   private get auto(): boolean { return this.grid.options.domLayout === 'autoHeight'; }
 
@@ -161,6 +215,7 @@ export class View<T = any> {
   private sizeHeader(): void {
     this.header.style.height = `${this.headerHeight}px`;
     this.header.hidden = this.headerHeight === 0;
+    this.pens.top.style.top = `${this.headerHeight}px`;
   }
 
   scrollToTop(): void { this.scroller.scrollTop = 0; }
@@ -182,135 +237,162 @@ export class View<T = any> {
   columnsStale(): void { this.dirty = true; this.schedule(); }
 
   /** Lays the columns out again and rebuilds what depends on them. True if they are other ones now. */
-  columnsChanged(flexFrom = 0): boolean {
-    const changed = this.takeColumns(flexFrom);
+  columnsChanged(resized: Column<T>[] | 'held' | null = null): boolean {
+    const changed = this.takeColumns(resized);
     this.schedule();
     return changed;
   }
 
-  private takeColumns(flexFrom: number): boolean {
-    const { columns, rows } = this.grid.arranged();
+  private takeColumns(resized: Column<T>[] | 'held' | null): boolean {
+    this.focus.note();
+    const { left, centre, right, rows } = this.grid.arranged();
+    const columns = [...left, ...centre, ...right];
     this.dirty = false;
     const same = columns.length === this.columns.length && columns.every((c, i) => c === this.columns[i]);
-    // rows are numbered from below the header
-    if (rows.length !== this.groupRows.length) for (const r of this.rows) if (r) r.height = 0;
-    this.columns = columns;
+    Object.assign(this, { columns, left, centre, right });
     this.groupRows = rows;
     this.sizeHeader();
-    this.layout(flexFrom);
+    this.layout(resized ?? []);
     this.showColumns(true);
-    for (const r of this.rows) if (r) r.version = -1;
+    if (!same || resized === null) for (const r of this.everyRow()) r.version = -1;
     return !same;
   }
 
+  drawnColumns(): Column<T>[] { this.paint(); return this.drawn.slice(); }
+
   /** Gives every row cells for the columns in view, and a few on either side. */
   private showColumns(force: boolean): void {
-    const { columns, scroller } = this;
+    const { centre, scroller, widths } = this;
     let from = 0;
-    let to = columns.length;
+    let to = centre.length;
     if (!this.grid.options.suppressColumnVirtualisation) {
       const left = scroller.scrollLeft - SPARE_WIDTH;
-      const right = scroller.scrollLeft + scroller.clientWidth + SPARE_WIDTH;
-      while (from < to && columns[from].left + columns[from].width <= left) from++;
-      while (to > from && columns[to - 1].left >= right) to--;
+      const right = scroller.scrollLeft + scroller.clientWidth - widths.left - widths.right + SPARE_WIDTH;
+      while (from < to && centre[from].left + centre[from].width <= left) from++;
+      while (to > from && centre[to - 1].left >= right) to--;
     }
     if (!force && from === this.from && to === this.to) return;
+    this.focus.note();
+    const other = from !== this.from || to !== this.to;
     this.from = from;
     this.to = to;
+    this.drawn = [...this.left, ...centre.slice(from, to), ...this.right];
     this.drawHeader();
-    for (const r of this.rows) if (r) this.fitCells(r);
+    for (const r of this.everyRow()) this.fitCells(r);
+    if (other) this.grid.emit('virtualColumnsChanged', { afterScroll: !force });
   }
 
-  private layout(flexFrom: number): void {
-    const { columns, scroller, body, header } = this;
+  private layout(resized: Column<T>[] | 'held'): void {
+    const { left, centre, right, scroller, body, header, pens, root } = this;
+    const place = (cols: Column<T>[]) => { let at = 0; for (const c of cols) { c.left = at; at += c.width; } return at; };
     this.laidOut = scroller.clientWidth;
-    const flexed = new Set(columns.slice(flexFrom).filter((c) => c.flex));
-    let room = this.laidOut - columns.reduce((w, c) => w + (flexed.has(c) ? 0 : c.width), 0);
-    // a column that hits its limit gives the rest back to the others
-    for (let again = true; again && flexed.size > 0; ) {
-      again = false;
-      const total = [...flexed].reduce((n, c) => n + c.flex!, 0);
-      for (const c of flexed) {
-        const want = (room * c.flex!) / total;
-        c.width = Math.floor(c.clamp(want));
-        if (c.clamp(want) === want) continue;
-        flexed.delete(c);
-        room -= c.width;
-        again = true;
-        break;
-      }
-    }
-    let left = 0;
-    for (const c of columns) { c.left = left; left += c.width; }
-    header.style.width = body.style.width = `${left}px`;
+    this.widths.left = place(left);
+    this.widths.right = place(right);
+    this.reflexed = resized === 'held' ? [] : flexColumns(centre, this.laidOut - this.widths.left - this.widths.right, Math.max(-1, ...resized.map((c) => centre.indexOf(c))) + 1);
+    this.widths.centre = place(centre);
+    const width = `${this.widths.left + this.widths.centre + this.widths.right}px`;
+    for (const el of [header, body, pens.top, pens.bottom]) el.style.width = width;
+    root.style.setProperty('--gs-left', `${this.widths.left}px`);
+    this.padScroll();
   }
-
-  fitColumns(): void {
-    const cols = this.columns.filter((c) => !c.colDef.suppressSizeToFit);
-    const fixed = this.columns.filter((c) => c.colDef.suppressSizeToFit).reduce((w, c) => w + c.width, 0);
-    const scale = (this.scroller.clientWidth - fixed) / cols.reduce((w, c) => w + c.width, 0);
-    if (Number.isFinite(scale) && scale > 0) this.grid.resizeColumns(cols.map((col) => ({ col, width: Math.floor(col.width * scale) })), 'sizeColumnsToFit');
+  /** Tells the browser what covers the rows, for when it scrolls to something itself. */
+  private padScroll(): void {
+    const { left, right } = this.widths;
+    this.scroller.style.scrollPadding = `${this.headerHeight + this.penHeight('top')}px ${right}px ${this.penHeight('bottom')}px ${left}px`;
   }
 
   headerChanged(): void { this.drawHeader(); }
 
   /** Draws the headers of the columns in view, and of the groups over them. */
   private drawHeader(): void {
-    const { grid, header, columns, groupRows, groupRowHeight: gh, from, to } = this;
-    const focused = document.activeElement?.closest?.('.ag-header-cell,.ag-header-group-cell');
-    const focusId = focused && header.contains(focused) ? focused.getAttribute('col-id') : null;
-    const focusClass = focused?.classList.contains('ag-header-cell') ? 'ag-header-cell' : 'ag-header-group-cell';
+    const { grid, header, left, groupRows, groupRowHeight: gh, from, to } = this;
+    const focused = this.focus.header;
+    const inside = focused !== null && this.focus.inHeader();
     const sorted = grid.sortOrder();
     this.allBoxes = [];
-    const at = new Map(columns.map((c, i) => [c, i]));
+    this.heads = [];
     const rows = groupRows.map((groups, level) => {
-      const row = div('ag-header-row ag-header-row-column-group', 'row');
-      row.style.height = `${gh}px`;
-      row.setAttribute('aria-rowindex', String(level + 1));
+      const row = this.headerRow('ag-header-row-column-group', gh, level);
       for (const g of groups) {
-        const first = at.get(g.columns[0])!;
-        if (first < to && first + g.columns.length > from) row.append(this.groupHeader(g, first));
+        const first = g.columns[0];
+        const at = first.index - left.length;
+        if (first.pinned !== null || (at < to && at + g.columns.length > from)) row.put(this.groupHeader(g, level), first.pinned);
       }
-      return row;
+      return row.el;
     });
-    const leaf = div('ag-header-row ag-header-row-column', 'row');
-    leaf.style.height = `${this.leafRowHeight}px`;
-    leaf.setAttribute('aria-rowindex', String(rows.length + 1));
-    leaf.append(...columns.slice(from, to).map((c, i) => this.columnHeader(c, from + i, rows.length - (c.group === null ? 0 : c.group.level + 1), sorted)));
-    header.replaceChildren(...rows, leaf);
+    const leaf = this.headerRow('ag-header-row-column', this.leafRowHeight, rows.length);
+    for (const c of this.drawn) leaf.put(this.columnHeader(c, rows.length - (c.group === null ? 0 : c.group.level + 1), sorted, rows.length), c.pinned);
+    header.replaceChildren(...rows, leaf.el);
     this.markHeader();
-    // the clicked header was just replaced by its successor
-    if (focusId === null) return;
-    const next = header.querySelector(`.${focusClass}[col-id="${CSS_ESCAPE(focusId)}"]`) as HTMLElement | null;
-    (next?.querySelector<HTMLElement>('.ag-header-expand-icon') ?? next)?.focus({ preventScroll: true });
+    // the headers are other elements now
+    this.focus.restoreHeader(focused, inside);
   }
 
-  private headerCell(className: string, id: string, index: number, left: number, width: number, own: ColDef<T>['headerClass'] | ColGroupDef<T>['headerClass'], params: object, tooltip?: string): HTMLDivElement {
+  /** A header row, with places of their own for the headers of pinned columns. */
+  private headerRow(className: string, height: number, level: number): { el: HTMLElement; put: (h: HTMLElement, pinned: 'left' | 'right' | null) => void } {
+    const el = div(`ag-header-row ${className}`, 'row');
+    el.style.height = `${height}px`;
+    el.setAttribute('aria-rowindex', String(level + 1));
+    const pens = { left: this.pen('left'), right: this.pen('right') };
+    if (pens.left) el.append(pens.left);
+    if (pens.right) el.append(pens.right);
+    return { el, put: (h, pinned) => { if (pinned !== null) pens[pinned]!.append(h); else el.insertBefore(h, pens.right); } };
+  }
+
+  private pen(side: 'left' | 'right'): HTMLElement | null {
+    if (this[side].length === 0) return null;
+    const el = div(`ag-grid-pinned-${side}-cells`, 'presentation');
+    el.style.width = `${this.widths[side]}px`;
+    return el;
+  }
+
+  private headerCell(className: string, id: string, first: Column<T>, last: Column<T>, width: number, own: ColDef<T>['headerClass'] | ColGroupDef<T>['headerClass'], params: object, tooltip?: string): HTMLDivElement {
     const el = div(className, 'columnheader');
     el.classList.add(...list(typeof own === 'function' ? own({ ...params, floatingFilter: false } as any) : own));
     el.setAttribute('col-id', id);
-    el.setAttribute('aria-colindex', String(index + 1));
-    el.style.left = `${left}px`;
+    el.setAttribute('aria-colindex', String(first.ariaIndex));
+    this.markEnds(el, first, last, className.includes('ag-header-group-cell') ? null : 'ag-header-cell');
+    if (!this.grid.options.suppressHeaderFocus) el.tabIndex = -1;
+    el.style.left = `${this.offset(first)}px`;
     el.style.width = `${width}px`;
     if (tooltip) el.title = tooltip;
     return el;
   }
 
-  private groupHeader({ group: g, part, columns }: HeaderGroup<T>, index: number): HTMLElement {
+  /** Where a column starts in its row, or in the row's place for pinned ones. */
+  private offset(c: Column<T>): number { return c.pinned === null ? this.widths.left + c.left : c.left; }
+
+  /** Classes for what is at the very start and end, and next to the columns that scroll. */
+  private markEnds(el: HTMLElement, first: Column<T>, last: Column<T>, name: string | null): void {
+    const { left, right, columns } = this;
+    const { classList: on } = el;
+    on.toggle('ag-column-first', first.index === 0);
+    on.toggle('ag-column-last', last.index === columns.length - 1);
+    // AG Grid leaves these off the headers of groups
+    if (name === null) return;
+    on.toggle(`${name}-last-left-pinned`, last === left[left.length - 1]);
+    on.toggle(`${name}-first-right-pinned`, first === right[0]);
+  }
+
+  private groupHeader(header: HeaderGroup<T>, level: number): HTMLElement {
+    const { group: g, part, columns } = header;
     const { grid } = this;
     const { def } = g;
     const params = { api: grid.api, context: grid.options.context, columnGroup: g, colDef: def };
-    const el = this.headerCell('ag-header-group-cell ag-header-group-cell-with-group', `${g.groupId}_${part}`, index, columns[0].left, columns.reduce((w, c) => w + c.width, 0), def.headerClass, params, def.headerTooltip);
+    const el = this.headerCell('ag-header-group-cell ag-header-group-cell-with-group', `${g.groupId}_${part}`, columns[0], columns[columns.length - 1], columns.reduce((w, c) => w + c.width, 0), def.headerClass, params, def.headerTooltip);
     el.setAttribute('aria-colspan', String(columns.length));
     const label = div('ag-header-group-cell-label', 'presentation');
     const text = document.createElement('span');
     text.className = 'ag-header-group-text';
     text.textContent = def.headerName ?? '';
     label.append(text);
+    const toggle = () => { if (g.expandable) grid.openGroups([{ groupId: g.groupId, open: !g.expanded }]); };
+    const head: Head<T> = { el, level, column: null, group: header, press: toggle, tick: null };
+    this.heads.push(head);
     if (g.expandable) {
-      const toggle = () => grid.openGroups([{ groupId: g.groupId, open: !g.expanded }]);
       const button = document.createElement('button');
       button.type = 'button';
+      button.tabIndex = -1;
       button.className = `ag-header-icon ag-header-expand-icon ag-header-expand-icon-${g.expanded ? 'expanded' : 'collapsed'}`;
       button.textContent = g.expanded ? '‹' : '›';
       button.setAttribute('aria-expanded', String(g.expanded));
@@ -321,27 +403,29 @@ export class View<T = any> {
       label.append(button);
     }
     el.append(label);
+    this.drag.attach(head);
     return el;
   }
 
   /** `up` is how many group rows the header reaches into, for want of a group there. */
-  private columnHeader(c: Column<T>, index: number, up: number, sorted: Column<T>[]): HTMLElement {
+  private columnHeader(c: Column<T>, up: number, sorted: Column<T>[], level: number): HTMLElement {
     const { grid } = this;
-    const el = this.headerCell('ag-header-cell', c.colId, index, c.left, c.width, c.colDef.headerClass, c.params(null), c.colDef.headerTooltip);
+    const el = this.headerCell('ag-header-cell', c.colId, c, c, c.width, c.colDef.headerClass, c.params(null), c.colDef.headerTooltip);
     if (up > 0) {
       el.classList.add('ag-header-span-height');
       el.style.top = `${-up * this.groupRowHeight}px`;
       el.style.height = `${this.leafRowHeight + up * this.groupRowHeight}px`;
     }
     const which = grid.selection.headerBox(c);
+    let tick: Head<T>['tick'] = null;
     if (which !== null) {
       const box = checkbox('ag-header-select-all');
       box.el.onclick = (e) => {
         e.stopPropagation();
-        if (!box.input.disabled) grid.selection.toggleAll(which);
-        this.markHeader();
+        tick!();
         grid.emit('columnHeaderClicked', { column: c });
       };
+      tick = () => { if (!box.input.disabled) grid.selection.toggleAll(which); this.markHeader(); };
       this.allBoxes.push({ box, which });
       el.append(box.el);
     }
@@ -352,7 +436,6 @@ export class View<T = any> {
     label.append(text);
     if (c.isSortable()) {
       el.classList.add('ag-header-cell-sortable');
-      el.tabIndex = 0;
       const sort = grid.shownSort(c);
       el.setAttribute('aria-sort', sort === 'asc' ? 'ascending' : sort === 'desc' ? 'descending' : sort === 'mixed' ? 'other' : 'none');
       if (sort) {
@@ -365,14 +448,16 @@ export class View<T = any> {
     }
     el.classList.toggle('ag-header-cell-filtered', c.isFilterActive());
     el.append(label);
-    const press = (e: MouseEvent | KeyboardEvent) => {
+    const press = (e: MouseEvent) => {
       const { alwaysMultiSort, suppressMultiSort, multiSortKey } = grid.options;
       const add = !suppressMultiSort && (alwaysMultiSort === true || (multiSortKey === 'ctrl' ? e.ctrlKey || e.metaKey : e.shiftKey));
       grid.clickSort(c, add);
       grid.emit('columnHeaderClicked', { column: c });
     };
     el.onclick = press;
-    el.onkeydown = (e) => { if (e.key === 'Enter') press(e); };
+    const head: Head<T> = { el, level, column: c, group: null, press: (e) => grid.clickSort(c, e.shiftKey), tick };
+    this.heads.push(head);
+    this.drag.attach(head);
     return el;
   }
 
@@ -418,50 +503,66 @@ export class View<T = any> {
 
   renderedNodes(): RowNode<T>[] {
     this.paint();
-    return this.rows.filter((r): r is Row<T> => r !== undefined && r.pos >= 0).sort((a, b) => a.pos - b.pos).map((r) => r.node!);
+    return [...this.fixed.top, ...this.fixed.bottom, ...this.rows.filter((r): r is Row<T> => r !== undefined && r.pos >= 0).sort((a, b) => a.pos - b.pos)].map((r) => r.node!);
   }
 
   redraw(nodes?: RowNode<T>[]): void {
-    for (const r of this.rows) if (r && (!nodes || nodes.includes(r.node!))) r.version = -1;
+    for (const r of this.everyRow()) if (!nodes || nodes.includes(r.node!)) r.version = -1;
     this.schedule();
   }
 
   refreshCells(nodes: RowNode<T>[] | undefined, cols: Column<T>[] | undefined, force: boolean): void {
     this.paint();
-    for (const r of this.rows) {
-      if (!r || !r.node || (nodes && !nodes.includes(r.node))) continue;
+    for (const r of this.everyRow()) {
+      if (!r.node || (nodes && !nodes.includes(r.node))) continue;
       for (const c of r.cells) if (!cols || cols.includes(c.col)) this.drawCell(c, r.node, r.pos, force, false);
     }
   }
 
+  /** The height left for rows that scroll. */
+  get viewHeight(): number {
+    return this.scroller.clientHeight - this.headerHeight - this.penHeight('top') - this.penHeight('bottom');
+  }
+
   paint(): void {
-    const { grid, scroller, body } = this;
+    const { grid, scroller, body, focus } = this;
     if (grid.destroyed) return;
     const e = grid.synced();
-    if (this.dirty) this.takeColumns(0);
+    if (this.dirty) this.takeColumns(null);
     else this.showColumns(false);
+    focus.note();
+    focus.settle(e.displayed);
+    const held = focus.note() && focus.cell !== null;
     const h = grid.rowHeight;
     const buffer = grid.options.rowBuffer ?? 10;
     body.style.height = `${e.displayed * h}px`;
+    this.drawPinned('top', h);
+    this.drawPinned('bottom', h);
     const top = scroller.scrollTop;
-    const view = scroller.clientHeight - this.headerHeight;
+    const view = this.viewHeight;
+    const above = this.groupRows.length + 2 + grid.pinnedRows.top.length;
     const first = this.auto ? 0 : Math.max(0, Math.min(Math.floor(top / h), e.displayed - 1) - buffer);
     const last = this.auto ? e.displayed : Math.ceil((top + view) / h) + buffer;
-    const lines = e.window(first, Math.max(0, last - first)).slice();
+    const lines = Array.from(e.window(first, Math.max(0, last - first)));
     this.first = first;
     this.count = lines.length;
 
     // rows that stay keep their element; the rest are handed to the rows coming in
     const stay = new Set<Row<T>>();
-    const nodes = Array.from(lines, (line) => grid.nodeAt(line));
+    const at = lines.map((_, i) => first + i);
+    // the row with the focus stays, however far away it gets
+    const own = held && focus.cell!.rowPinned === null ? focus.cell!.rowIndex : -1;
+    if (own >= 0 && own < e.displayed && (own < first || own >= first + lines.length)) {
+      lines.push(e.window(own, 1)[0]);
+      at.push(own);
+    }
+    const nodes = lines.map((line) => grid.nodeAt(line));
     for (const n of nodes) { const r = this.byNode.get(n); if (r) stay.add(r); }
-    const focused = document.activeElement;
     for (const r of this.rows) {
       if (!r || stay.has(r) || r.node === null) continue;
       this.byNode.delete(r.node);
+      focus.drop(r.el);
       r.node = null;
-      // the focus must not pass to the row that takes over the element
-      if (focused !== null && r.el.contains(focused)) (focused as HTMLElement).blur();
       this.spare.push(r);
     }
     nodes.forEach((n, i) => {
@@ -470,45 +571,99 @@ export class View<T = any> {
       const version = line >= 0 ? e.rowVersion[line] : e.nodeVersion[-1 - line];
       const fresh = r === undefined;
       if (r === undefined) {
-        r = this.spare.pop() ?? this.newRow();
+        r = this.spare.pop();
+        if (r === undefined) this.rows.push((r = this.newRow()));
         r.node = n;
         this.byNode.set(n, r);
         r.el.setAttribute('row-id', n.id);
         r.version = -1;
       }
-      const moved = r.pos !== first + i || r.height !== h;
       if (r.pos === -1) body.append(r.el);
-      if (moved) this.placeRow(r, first + i, h, e.displayed);
-      if (r.version === version && !fresh && !r.fresh) { this.markRow(r); return; }
-      const full = fresh || r.version === -1;
-      const changed = r.version !== version;
-      r.version = version;
-      r.fresh = false;
-      if (changed) this.styleRow(r, n);
-      for (const c of r.cells) {
-        if (changed || c.fresh) this.drawCell(c, n, r.pos, full || c.fresh, true);
-        c.fresh = false;
-      }
-      r.mark = -1;
-      this.markRow(r);
+      this.placeRow(r, at[i], h, above);
+      this.drawRow(r, n, version, fresh);
     });
     this.markHeader();
     // out of the page, so nobody finds a row that is not there
     for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); }
+    this.keepFocused();
+    focus.follow();
 
-    this.root.setAttribute('aria-rowcount', String(e.displayed + this.groupRows.length + 1));
+    this.root.setAttribute('aria-rowcount', String(e.displayed + this.groupRows.length + 1 + grid.pinnedRows.top.length + grid.pinnedRows.bottom.length));
     this.root.setAttribute('aria-colcount', String(this.columns.length));
     this.showOverlay(e.displayed);
-    const seen = `${first} ${lines.length}`;
+    const seen = `${first} ${this.count}`;
     if (seen !== this.seen) {
       this.seen = seen;
-      grid.emit('viewportChanged', { firstRow: first, lastRow: first + lines.length - 1 });
+      grid.emit('viewportChanged', { firstRow: first, lastRow: first + this.count - 1 });
     }
     if (!this.painted && lines.length > 0) {
       this.painted = true;
       // raised a moment later, so listeners added right after createGrid hear it
-      setTimeout(() => grid.emit('firstDataRendered', { firstRow: first, lastRow: first + lines.length - 1 }), 0);
+      setTimeout(() => grid.emit('firstDataRendered', { firstRow: first, lastRow: first + this.count - 1 }), 0);
     }
+  }
+
+  /** The row that has the focused cell although that column is out of view. */
+  private stretched: Row<T> | null = null;
+  private keepFocused(): void {
+    const { cell } = this.focus;
+    if (cell === null && this.stretched === null) return;
+    const out = cell !== null && cell.column.index >= 0 && this.columns[cell.column.index] === cell.column && !this.drawn.includes(cell.column) && !this.grid.options.suppressCellFocus;
+    const r = (out && this.rowAt(cell.rowIndex, cell.rowPinned)) || null;
+    const was = this.stretched;
+    if (r === was && (r === null || r.cells.some((c) => c.col === cell!.column))) return;
+    this.stretched = r;
+    for (const x of new Set([was, r])) if (x) { this.fitCells(x); if (x.node) this.drawRow(x, x.node, x.version, false); }
+  }
+
+  /** Writes into a row what is new about it since it was last drawn. */
+  private drawRow(r: Row<T>, n: RowNode<T>, version: number, fresh: boolean): void {
+    if (r.version === version && !fresh && !r.fresh) { this.markRow(r); return; }
+    const full = fresh || r.version === -1;
+    const changed = r.version !== version;
+    r.version = version;
+    r.fresh = false;
+    if (changed) this.styleRow(r, n);
+    for (const c of r.cells) {
+      if (changed || c.fresh) this.drawCell(c, n, r.pos, full || c.fresh, true);
+      c.fresh = false;
+    }
+    r.mark = -1;
+    this.markRow(r);
+  }
+
+  /** Pinned rows and the line between them and the others. */
+  penHeight(where: 'top' | 'bottom'): number { const n = this.grid.pinnedRows[where].length; return n > 0 ? n * this.grid.rowHeight + 1 : 0; }
+
+  private drawPinned(where: 'top' | 'bottom', h: number): void {
+    const nodes = this.grid.pinnedRows[where];
+    const rows = this.fixed[where];
+    const pen = this.pens[where];
+    const height = `${this.penHeight(where)}px`;
+    if (pen.style.height !== height) {
+      const { scrollTop } = this.scroller;
+      const more = this.penHeight(where) - (parseFloat(pen.style.height) || 0);
+      pen.style.height = height;
+      pen.hidden = nodes.length === 0;
+      this.body.style.minHeight = `calc(100% - ${this.headerHeight + this.penHeight('top') + this.penHeight('bottom')}px)`;
+      this.padScroll();
+      // the rows stay where they are on the screen, unless the first ones are in view
+      if (where === 'top' && scrollTop > 0) this.scroller.scrollTop = scrollTop + more;
+    }
+    const above = this.groupRows.length + 2 + (where === 'top' ? 0 : this.grid.pinnedRows.top.length + this.grid.synced().displayed);
+    for (const r of rows.splice(nodes.length)) { this.empty(r); r.el.remove(); }
+    nodes.forEach((n, i) => {
+      const r = rows[i] ?? (rows[i] = this.newRow());
+      const fresh = r.node !== n;
+      if (fresh) {
+        r.node = n;
+        r.el.setAttribute('row-id', n.id);
+        r.el.classList.add('ag-row-pinned');
+        pen.append(r.el);
+      }
+      this.placeRow(r, i, h, above, `${where[0]}-`);
+      this.drawRow(r, n, n.version, fresh);
+    });
   }
 
   private showOverlay(displayed: number): void {
@@ -521,9 +676,9 @@ export class View<T = any> {
 
   private newRow(): Row<T> {
     const el = div('ag-row', 'row');
-    const r: Row<T> = { el, cells: [], node: null, version: -1, mark: -1, pos: -1, height: 0, classes: [], rules: new Set(), styles: [], fresh: false };
+    el.tabIndex = -1;
+    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false };
     this.fitCells(r);
-    this.rows.push(r);
     return r;
   }
 
@@ -531,7 +686,19 @@ export class View<T = any> {
   private fitCells(r: Row<T>): void {
     const { selection } = this.grid;
     const old = new Map(r.cells.map((c) => [c.col, c]));
-    r.cells = this.columns.slice(this.from, this.to).map((col, i) => {
+    for (const side of ['left', 'right'] as const) {
+      if (this[side].length === 0) { r[side]?.remove(); r[side] = null; continue; }
+      const pen = (r[side] ??= this.pen(side)!);
+      pen.style.width = `${this.widths[side]}px`;
+      if (pen.parentNode === null) r.el.insertBefore(pen, side === 'left' ? r.el.firstChild : null);
+    }
+    const cols = this.drawn.slice();
+    const column = r === this.stretched ? this.focus.cell?.column : undefined;
+    if (column && column.index >= 0 && !cols.includes(column)) {
+      const i = cols.findIndex((c) => c.index > column.index);
+      cols.splice(i < 0 ? cols.length : i, 0, column);
+    }
+    r.cells = cols.map((col) => {
       let c = old.get(col);
       const boxed = selection.boxIn(col);
       if (c && c.boxed === boxed) old.delete(col);
@@ -544,7 +711,8 @@ export class View<T = any> {
         c = { el, into: box ? document.createElement('span') : el, box, boxed, col, value: undefined, text: null, comp: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true };
         r.fresh = true;
       }
-      c.el.setAttribute('aria-colindex', String(this.from + i + 1));
+      c.el.setAttribute('aria-colindex', String(col.ariaIndex));
+      this.markEnds(c.el, col, col, 'ag-cell');
       this.placeCell(c);
       return c;
     });
@@ -552,23 +720,32 @@ export class View<T = any> {
       this.dropComp(c);
       c.el.remove();
     }
-    let at = r.el.firstChild;
-    for (const c of r.cells) {
-      if (c.el === at) at = at.nextSibling;
-      else r.el.insertBefore(c.el, at);
-    }
+    const fill = (into: HTMLElement, cells: Cell<T>[], at: ChildNode | null) => {
+      for (const c of cells) {
+        if (c.el === at) at = at.nextSibling;
+        else into.insertBefore(c.el, at);
+      }
+    };
+    const l = this.left.length;
+    const n = r.cells.length - this.right.length;
+    if (r.left) fill(r.left, r.cells.slice(0, l), r.left.firstChild);
+    if (r.right) fill(r.right, r.cells.slice(n), r.right.firstChild);
+    fill(r.el, r.cells.slice(l, n), r.left ? r.left.nextSibling : r.el.firstChild);
   }
 
   private empty(r: Row<T>): void { for (const c of r.cells) this.dropComp(c); }
 
   private placeCell(c: Cell<T>): void {
-    c.el.style.left = `${c.col.left}px`;
+    c.el.style.left = `${this.offset(c.col)}px`;
     c.el.style.width = `${c.col.width}px`;
     c.el.style.lineHeight = `${this.grid.rowHeight - 1}px`;
   }
 
-  private placeRow(r: Row<T>, pos: number, h: number, _total: number): void {
+  /** `above` is the number the first row of its kind has for screen readers. */
+  private placeRow(r: Row<T>, pos: number, h: number, above: number, prefix = ''): void {
     const { el } = r;
+    if (r.aria !== above + pos) el.setAttribute('aria-rowindex', String((r.aria = above + pos)));
+    if (r.pos === pos && r.height === h) return;
     if (r.height !== h) { r.height = h; el.style.height = `${h}px`; for (const c of r.cells) this.placeCell(c); }
     if (r.pos === -1 || (r.pos ^ pos) & 1) {
       el.classList.toggle('ag-row-even', pos % 2 === 0);
@@ -576,8 +753,7 @@ export class View<T = any> {
     }
     r.pos = pos;
     el.style.transform = `translateY(${pos * h}px)`;
-    el.setAttribute('row-index', String(pos));
-    el.setAttribute('aria-rowindex', String(pos + this.groupRows.length + 2));
+    el.setAttribute('row-index', `${prefix}${pos}`);
   }
 
   private styleRow(r: Row<T>, n: RowNode<T>): void {
@@ -717,6 +893,7 @@ export class View<T = any> {
       wrap = document.createElement('span');
       toggle = document.createElement('button');
       toggle.type = 'button';
+      toggle.tabIndex = -1;
       const value = document.createElement('span');
       value.className = 'ag-group-value';
       const counter = document.createElement('span');
@@ -740,8 +917,7 @@ export class View<T = any> {
 
   private clicked(e: MouseEvent, what: 'Clicked' | 'DoubleClicked'): void {
     const target = e.target as Element;
-    const rowEl = target.closest('.ag-row');
-    const r = this.rows.find((x) => x?.el === rowEl);
+    const r = this.rowOf(target);
     if (!r?.node) return;
     const { node } = r;
     const { grid } = this;
@@ -757,7 +933,7 @@ export class View<T = any> {
     if (cell && node.group && cell.col.colId === AUTO_COLUMN) {
       if (what === 'Clicked' ? onToggle : !onToggle) node.setExpanded(!node.expanded);
     }
-    const common = { node, data: node.data, rowIndex: r.pos, rowPinned: null, event: e, eventPath: e.composedPath(), isEventHandlingSuppressed: false };
+    const common = { node, data: node.data, rowIndex: r.pos, rowPinned: node.rowPinned, event: e, eventPath: e.composedPath(), isEventHandlingSuppressed: false };
     if (cell) {
       const { col } = cell;
       const extra = { ...common, column: col, colDef: col.colDef, value: col.value(node) };
@@ -769,15 +945,35 @@ export class View<T = any> {
     if (what === 'Clicked' && !onToggle) grid.selection.act(node, e, 'rowClicked');
   }
 
+  /** The row and the cell an element of the page is in. */
+  rowOf(target: Element): Row<T> | undefined {
+    const el = target.closest('.ag-row');
+    for (const r of this.everyRow()) if (r.el === el) return r;
+    return undefined;
+  }
+  /** A row by its place, if it is drawn. */
+  rowAt(pos: number, rowPinned: 'top' | 'bottom' | null): Row<T> | undefined {
+    return rowPinned !== null ? this.fixed[rowPinned][pos] : this.rows.find((r) => r?.pos === pos);
+  }
+  /** The elements that show a column now. */
+  cellsOf(col: Column<T>): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    for (const r of this.everyRow()) if (r.pos >= 0) for (const c of r.cells) if (c.col === col) out.push(c.el);
+    return out;
+  }
+
   /** Space on a cell selects its row, Ctrl+A selects all of them. */
-  private pressed(e: KeyboardEvent): void {
+  pressed(e: KeyboardEvent): void {
     const target = e.target as HTMLElement;
     const { selection } = this.grid;
     const { mode, all, byColumn } = selection.rules;
+    // it would scroll the rows
+    if (e.key === ' ' && target.matches('.ag-cell,.ag-row')) e.preventDefault();
     if (mode === null || target.isContentEditable || /^(TEXTAREA|SELECT)$/.test(target.tagName) || (target instanceof HTMLInputElement && target.type !== 'checkbox')) return;
     const held = e.ctrlKey || e.metaKey;
     if (e.key === ' ' && !held && !e.altKey && target.classList.contains('ag-cell')) {
-      const r = this.rows.find((x) => x?.el === target.parentElement);
+      e.preventDefault();
+      const r = this.rowOf(target);
       if (r?.node) selection.act(r.node, e, 'spaceKey');
     } else if (held && !e.altKey && e.key.toLowerCase() === 'a' && (mode === 'multi' || byColumn)) selection.selectAll(all, 'keyboardSelectAll');
     else return;
@@ -787,7 +983,7 @@ export class View<T = any> {
   showRow(index: number, position: 'top' | 'bottom' | 'middle' | null): void {
     const { scroller } = this;
     const h = this.grid.rowHeight;
-    const view = scroller.clientHeight - this.headerHeight;
+    const view = this.viewHeight;
     this.body.style.height = `${this.grid.synced().displayed * h}px`;
     const top = index * h;
     if (position === 'top') scroller.scrollTop = top;
@@ -798,14 +994,17 @@ export class View<T = any> {
     this.paint();
   }
 
-  showColumn(c: Column<T>): void {
-    const { scroller } = this;
-    if (c.left < scroller.scrollLeft) scroller.scrollLeft = c.left;
-    else if (c.left + c.width > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = c.left + c.width - scroller.clientWidth;
+  showColumn(c: Column<T>, position: 'auto' | 'start' | 'middle' | 'end' = 'auto'): void {
+    const { scroller, widths } = this;
+    if (c.pinned !== null || c.index < 0) return;
+    const view = scroller.clientWidth - widths.left - widths.right;
+    const end = c.left + c.width - view;
+    if (position === 'middle') scroller.scrollLeft = c.left + c.width / 2 - view / 2;
+    else if (position === 'start' || (position === 'auto' && (c.left < scroller.scrollLeft || c.width > view))) scroller.scrollLeft = c.left;
+    else if (position === 'end' || end > scroller.scrollLeft) scroller.scrollLeft = end;
+    this.paint();
   }
 }
-
-const CSS_ESCAPE = (s: string): string => globalThis.CSS.escape(s);
 
 function swapClasses(el: HTMLElement, old: string[], next: string[]): string[] {
   for (const c of old) if (!next.includes(c)) el.classList.remove(c);

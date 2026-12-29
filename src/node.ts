@@ -1,10 +1,11 @@
 import { AUTO_COLUMN, type Column } from './columns';
 import type { Grid } from './grid';
 import type { SelectionSource } from './types';
+import { warnOnce } from './warn';
 
 /** A row, or a group of rows. The grid keeps one object per row for as long as the row exists. */
 export class RowNode<T = any> {
-  readonly rowPinned = null;
+  readonly rowPinned: 'top' | 'bottom' | null = null;
   readonly footer = false;
   readonly master = false;
   destroyed = false;
@@ -71,4 +72,23 @@ export class RowNode<T = any> {
   setData(data: T): void { this.grid.editRow(this, data); }
   updateData(data: T): void { this.grid.editRow(this, data); }
   setDataValue(colKey: string | Column<T>, value: any): boolean { return this.grid.editCell(this, colKey, value); }
+}
+
+/** A row held above or below the others. The engine knows nothing of it: no sort, filter or group applies. */
+export class PinnedNode<T = any> extends RowNode<T> {
+  /** Its place among those pinned to the same side. */
+  at = 0;
+  /** Goes up when its data changes. */
+  version = 0;
+
+  constructor(grid: Grid<T>, id: string, data: T, override readonly rowPinned: 'top' | 'bottom') { super(grid, id, data, NaN, false); }
+
+  override get rowIndex(): number | null { return this.destroyed ? null : this.at; }
+  override get rowTop(): number | null { return this.destroyed ? null : this.at * this.rowHeight; }
+  override get displayed(): boolean { return false; }
+  override get level(): number { return 0; }
+  override get parent(): RowNode<T> | null { return null; }
+  override get selectable(): boolean { return true; }
+  override isSelected(): boolean { return false; }
+  override setSelected(): void { warnOnce('pinned rows cannot be selected'); }
 }

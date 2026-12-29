@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 43 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 57 KB gzipped.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -26,6 +26,13 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
 - **Columns**: `field` (with dots), `valueGetter`, `valueFormatter`, `valueSetter`, `refData`, `defaultColDef`,
   `columnTypes`, `cellRenderer` (function or class), `cellClass`, `cellClassRules`, `cellStyle`, `width`, `flex`,
   `hide`, column state, moving and resizing through the API.
+- **Column layout**: pinned left and right (`pinned`, `lockPinned`, `lockPosition`), dragging headers and groups to move,
+  pin or hide them, `marryChildren`, dragging or double-clicking an edge to resize, Shift to take the width from the next
+  column, `autoSizeColumns`, `sizeColumnsToFit`, `autoSizeStrategy`.
+- **Pinned rows**: `pinnedTopRowData` and `pinnedBottomRowData`.
+- **Keyboard**: cell and header focus with arrows, Tab, Home, End, Page Up and Page Down, Ctrl with arrows,
+  `navigateToNextCell`, `tabToNextCell` and their header versions, `suppressNavigable`, `suppressCellFocus`,
+  Shift or Alt with arrows on a header to move or resize it.
 - **Rows**: `rowData`, `getRowId`, `applyTransaction`, `applyTransactionAsync`, `setDataValue`, row classes and styles.
 - **Sorting**: click a header, shift-click for more columns, Enter on a focused header, custom comparators.
 - **Filtering**: text, number and date filter models with AND/OR, and external filters. API only, no filter UI.
@@ -46,9 +53,9 @@ Unsupported options and column properties log one warning each, so a page says w
 
 ## Not there yet
 
-Cell range selection, clipboard, moving between cells with the arrow keys, set filters, filter UI, editing, pinned columns and rows, dragging columns to move or resize,
+Cell range selection, clipboard, set filters, filter UI, editing, `autoSizeStrategy` with `continuous`,
 the tool panel and drag zones for pivoting, `setPivotResultColumns`, `groupAggFiltering`,
-`marryChildren`, per-row heights, row animation, pagination, tree data, master/detail, other row models, other group
+per-row heights, row animation, pagination, tree data, master/detail, other row models, other group
 display types, string expressions, framework wrappers, a published build.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
@@ -65,7 +72,11 @@ their rows stay in memory until the grouping changes, and so do pivot keys until
 - A Shift-click that ends with nothing selected raises `selectionChanged` too, so checkboxes never show an old state.
 - `checkboxSelection` and `headerCheckboxSelection` in a column do nothing next to a `rowSelection` object.
 - Sorting by the checkbox column orders rows, not groups.
-- The group column always comes first, after the checkboxes; AG Grid can move it.
+- Tab or Shift+Tab into a grid with nothing to focus goes on to what is next to it. AG Grid may lose the focus.
+- Pinning a column keeps the focus on its cell, and all of a header sorts when clicked, up to its edge.
+- Ctrl with a sideways arrow in a pinned row asks that row which cells can have the focus, not the row of the same number.
+- Pinned columns that get too wide by auto-size are let go of at once. AG Grid may do so at the next change.
+- `sizeColumnsToFit` to another width than the grid's, and `setColumnWidths` after it, go by the grid's real width for `flex`.
 
 Compared with Enterprise:
 
@@ -84,7 +95,7 @@ Compared with Enterprise:
 
 ```
 npm install
-npm test             # engine, then page code in headless Chrome; about ten seconds
+npm test             # engine, then page code in headless Chrome; about a minute
 node test/parity/enterprise.mjs   # against Enterprise; needs AG_GRID_LICENSE in .env, and skips itself without
 npm run typecheck
 npm run live         # the grid with a running feed, at the address it prints
@@ -99,12 +110,13 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/grid.ts`, `src/api.ts` | Options, transactions, events, column state, and the public API |
 | `src/pivot.ts`, `src/groups.ts` | The columns a pivot makes, and column groups |
 | `src/view.ts`, `src/css.ts` | Draws the rows in view, touching only cells that changed |
+| `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
 | `test/engine.ts` | Random edits against a naive model |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
-`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection` or `selectGroups` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots` or `entSelection`, and `ONLY=17` for one run.
+`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes` or `keys` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots` or `entSelection`, and `ONLY=17` for one run.
 
 ## Benchmark
 

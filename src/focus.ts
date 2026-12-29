@@ -1,0 +1,591 @@
+import type { Column } from './columns';
+import { AUTO_COLUMN } from './columns';
+import type { Grid } from './grid';
+import type { ColumnGroup } from './groups';
+import type { RowNode } from './node';
+import type { CellPosition, HeaderPosition } from './types';
+import { div, type Head, type View } from './view';
+import { sizing, takesNext } from './widths';
+
+const ARROWS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+/** How often holding Page Up or Page Down turns the page. */
+const PAGE_EVERY = 100;
+
+function guard(): HTMLElement {
+  const el = div('ag-tab-guard', 'presentation');
+  el.tabIndex = 0;
+  return el;
+}
+
+/**
+ * Which cell or header has the focus, and where keys take it. A cell has it by its place: when rows
+ * move, the one that gets there has it. Tab reaches the grid through a guard at either end.
+ */
+export class Focus<T = any> {
+  cell: CellPosition<T> | null = null;
+  header: HeaderPosition<T> | null = null;
+  readonly before = guard();
+  readonly after = guard();
+
+  /** The browser's focus is on a cell or a row, or was before they were drawn again. */
+  private had = false;
+  private told: object | undefined;
+  /** The header row that sideways moves go along, also when a tall header of a lower one is on the way. */
+  private along = -1;
+  private quiet = false;
+  private paged = { up: 0, down: 0 };
+  /** How much the next key press resizes by, and the timer that ends it. */
+  private step = 1;
+
+  constructor(private grid: Grid<T>, private view: View<T>) {
+    for (const el of [view.pens.top, view.body, view.pens.bottom]) {
+      el.addEventListener('keydown', (e) => this.onCellKey(e));
+      el.addEventListener('mousedown', (e) => this.onMouseDown(e));
+    }
+    const { header } = view;
+    header.addEventListener('keydown', (e) => this.onHeaderKey(e));
+    header.addEventListener('keyup', () => { this.step = 1; });
+    view.root.addEventListener('mousedown', () => { this.along = -1; }, true);
+    // keys go on from a tall header along the topmost row it reaches
+    header.addEventListener('click', (e) => { const c = this.headOf(e.target)?.column; if (c && (c.group?.level ?? -1) + 1 < view.groupRows.length) this.along = (c.group?.level ?? -1) + 1; }, true);
+    header.addEventListener('focusin', (e) => this.onHeaderFocus(e));
+    header.addEventListener('focusout', (e) => { if (!this.quiet && !header.contains(e.relatedTarget as Node | null)) this.header = null; });
+    this.before.addEventListener('focus', (e) => { if (!this.quiet && !this.inside(e) && !this.enter()) this.leave(false); });
+    this.after.addEventListener('focus', (e) => { if (!this.quiet && !this.inside(e) && !this.enterBackwards()) this.leave(true); });
+  }
+
+  /** The focus is on its way out rather than in. */
+  private inside(e: FocusEvent): boolean { return e.relatedTarget !== this.before && e.relatedTarget !== this.after && this.view.root.contains(e.relatedTarget as Node | null); }
+  private get active(): Element | null { return (this.view.root.getRootNode() as Document | ShadowRoot).activeElement; }
+  private get lastRow(): number { return this.grid.synced().displayed - 1; }
+  private pinned(where: 'top' | 'bottom'): RowNode<T>[] { return this.grid.pinnedRows[where]; }
+
+  // ── cells ────────────────────────────────────────────────────────────────────────────────────
+
+  /** Called before anything is drawn again, which may take the element with the focus away. */
+  note(): boolean {
+    if (this.cell !== null && !this.had) this.had = this.inRows(this.active);
+    return this.had;
+  }
+
+  private inRows(el: Element | null): boolean { return el !== null && !this.view.header.contains(el) && this.view.root.contains(el) && el.closest('.ag-row') !== null; }
+
+  /** A row is about to show another node, which the focus on it was not for. */
+  drop(row: HTMLElement): void { if ((this.had || this.cell === null) && row.contains(this.active)) (this.active as HTMLElement).blur(); }
+
+  /** Rows went away, and with them maybe the one with the focus: then the nearest one above has it, or the header. */
+  settle(displayed: number): void {
+    const { cell } = this;
+    if (!this.had || cell === null || this.taking || !this.placed) return;
+    const { column } = cell;
+    let { rowIndex, rowPinned } = cell;
+    const counts = { top: this.pinned('top').length, bottom: this.pinned('bottom').length };
+    if (rowIndex < (rowPinned === null ? displayed : counts[rowPinned])) return;
+    if (rowPinned === null) rowIndex = displayed - 1;
+    else rowIndex = counts[rowPinned] - 1;
+    if (rowIndex < 0 && rowPinned === 'bottom') { rowPinned = null; rowIndex = displayed - 1; }
+    if (rowIndex < 0 && rowPinned === null) { rowPinned = 'top'; rowIndex = counts.top - 1; }
+    if (rowIndex < 0) {
+      this.had = this.placed = false;
+      this.goHeader({ headerRowIndex: this.headerRows - 1, column });
+      return;
+    }
+    this.cell = { rowIndex, rowPinned, column };
+    this.tell(true, undefined, true);
+  }
+
+  /** Called after drawing: the focus goes to the element that shows its cell now. */
+  follow(): void {
+    this.mark();
+    if (!this.had) return;
+    this.had = false;
+    const { active } = this;
+    // someone else has it by now, or something in a cell does
+    if (!this.taking && active !== null && active !== active.ownerDocument.body && !(this.inRows(active) && active.matches('.ag-cell,.ag-row'))) return;
+    const el = this.element();
+    if (el !== null && el !== active) el.focus({ preventScroll: true });
+  }
+
+  /** The cell's element, or its row's while its column is out of view. */
+  private element(): HTMLElement | null {
+    if (this.cell === null || this.cell.column.index < 0 || this.grid.options.suppressCellFocus) return null;
+    const { rowIndex, rowPinned, column } = this.cell;
+    const r = this.view.rowAt(rowIndex, rowPinned);
+    return r ? r.cells.find((c) => c.col === column)?.el ?? r.el : null;
+  }
+
+  /** The cell has been there to be seen. */
+  private placed = false;
+  private marked: HTMLElement[] = [];
+  private mark(): void {
+    const el = this.element();
+    const row = el?.closest<HTMLElement>('.ag-row') ?? null;
+    if (el !== null) this.placed = true;
+    if (this.marked[0] === el && this.marked[1] === row) return;
+    this.marked[0]?.classList.remove('ag-cell-focus');
+    this.marked[1]?.classList.remove('ag-row-focus');
+    this.marked = [];
+    if (el === null || row === null) return;
+    if (el !== row) el.classList.add('ag-cell-focus');
+    row.classList.add('ag-row-focus');
+    this.marked = [el, row];
+  }
+
+  /** `browser` moves the browser's focus there too. */
+  set(to: CellPosition<T>, browser: boolean, sourceEvent?: Event): void {
+    if (!to.column) { this.cell = null; this.mark(); return; }
+    const { rowIndex, rowPinned, column } = to;
+    this.cell = { rowIndex, rowPinned: rowPinned ?? null, column };
+    this.placed = false;
+    this.tell(browser, sourceEvent);
+    if (!browser) { this.mark(); return; }
+    this.had = this.taking = true;
+    this.view.paint();
+    this.taking = false;
+    this.bring(this.cell);
+  }
+  private tell(forceBrowserFocus: boolean, sourceEvent?: Event, preventScrollOnBrowserFocus = false): void {
+    const told = { ...this.cell!, isFullWidthCell: false };
+    this.grid.emit('cellFocused', { ...told, ...(this.told ? { previousParams: this.told } : {}), forceBrowserFocus, preventScrollOnBrowserFocus, sourceEvent });
+    this.told = told;
+  }
+  /** The focus comes here from wherever it is. */
+  private taking = false;
+
+  /** Scrolls a cell that is out of view to the middle, and one that is partly so just into view. */
+  private bring({ rowIndex, rowPinned, column }: CellPosition<T>): void {
+    const { grid: { rowHeight: h }, view, view: { scroller, widths } } = this;
+    if (this.element() === null || column.index < 0) return;
+    if (rowPinned === null) {
+      const y = view.header.offsetHeight + view.penHeight('top') + rowIndex * h;
+      const { scrollTop: top, clientHeight } = scroller;
+      if (y + h <= top || y >= top + clientHeight) scroller.scrollTop = y + h / 2 - clientHeight / 2;
+      else view.showRow(rowIndex, null);
+    }
+    // a browser leaves a cell of which there is this much to see where it is
+    const ENOUGH = 32;
+    if (column.pinned === null) {
+      const x = widths.left + column.left;
+      const { scrollLeft: left, offsetWidth } = scroller;
+      if (x + column.width <= left || x >= left + offsetWidth) scroller.scrollLeft = x + column.width / 2 - offsetWidth / 2;
+      else if (Math.min(x + column.width, left + offsetWidth) - Math.max(x, left) < Math.min(ENOUGH, column.width)) view.showColumn(column);
+    }
+    view.paint();
+  }
+
+  clear(): void {
+    if (this.cell === null) return;
+    const { rowIndex, rowPinned, column } = this.cell;
+    this.cell = null;
+    this.had = false;
+    this.mark();
+    this.grid.emit('cellFocusCleared', { rowIndex, rowPinned, column, isFullWidthCell: false });
+  }
+
+  private nodeAt({ rowIndex, rowPinned }: CellPosition<T>): RowNode<T> | undefined {
+    return rowPinned !== null ? this.pinned(rowPinned)[rowIndex] : this.grid.api.getDisplayedRowAtIndex(rowIndex);
+  }
+  private open(at: CellPosition<T>): boolean {
+    const node = this.nodeAt(at);
+    return node !== undefined && !at.column.isSuppressNavigable(node);
+  }
+
+  /** The row above or below, on from the pinned ones into the others and back. */
+  private beside(at: CellPosition<T>, by: 1 | -1): Pick<CellPosition<T>, 'rowIndex' | 'rowPinned'> | null {
+    const parts = [
+      { rowPinned: 'top' as const, count: this.pinned('top').length },
+      { rowPinned: null, count: this.lastRow + 1 },
+      { rowPinned: 'bottom' as const, count: this.pinned('bottom').length },
+    ];
+    let part = parts.findIndex((p) => p.rowPinned === at.rowPinned);
+    const rowIndex = at.rowIndex + by;
+    if (rowIndex >= 0 && rowIndex < parts[part].count) return { rowIndex, rowPinned: at.rowPinned };
+    for (part += by; parts[part]; part += by) if (parts[part].count > 0) return { rowIndex: by > 0 ? 0 : parts[part].count - 1, rowPinned: parts[part].rowPinned };
+    return null;
+  }
+
+  private next(key: string, from: CellPosition<T>): CellPosition<T> | null {
+    let at: CellPosition<T> | null = from;
+    do {
+      if (key === 'ArrowUp' || key === 'ArrowDown') {
+        const row: ReturnType<Focus<T>['beside']> = this.beside(at, key === 'ArrowDown' ? 1 : -1);
+        at = row && { ...row, column: at.column };
+      } else {
+        const column: Column<T> | undefined = this.sideways(at.column, key === 'ArrowRight' ? 1 : -1);
+        at = column ? { ...at, column } : null;
+      }
+    } while (at !== null && !this.open(at));
+    return at;
+  }
+
+  private sideways(c: Column<T>, by: 1 | -1): Column<T> | undefined { return c.index < 0 ? undefined : this.view.columns[c.index + by]; }
+
+  private reveal(at: CellPosition<T>): void {
+    if (at.rowPinned === null) this.view.showRow(at.rowIndex, null);
+    this.view.showColumn(at.column);
+  }
+
+  /** Goes to a cell, or to the header for a row above the first. */
+  private go(to: CellPosition<T>): boolean {
+    if (to.rowIndex < 0) return this.goHeader({ headerRowIndex: this.headerRows + to.rowIndex, column: to.column }, -1);
+    this.reveal(to);
+    this.set(to, true);
+    return true;
+  }
+
+  private onMouseDown(e: MouseEvent): void {
+    const r = this.view.rowOf(e.target as Element);
+    const cell = r?.cells.find((c) => c.el.contains(e.target as Node));
+    if (r?.node && cell) this.set({ rowIndex: r.pos, rowPinned: r.node.rowPinned, column: cell.col }, false, e);
+  }
+
+  private onCellKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented) return;
+    const { grid } = this;
+    const target = e.target as Element;
+    const r = this.view.rowOf(target);
+    const col = r?.cells.find((c) => c.el.contains(target))?.col;
+    if (!r?.node) return;
+    if (!col) {
+      // cells cannot have the focus, so there is nothing more in here for Tab
+      if (e.key === 'Tab') this.pass(e.shiftKey);
+      return;
+    }
+    const { node } = r;
+    const at: CellPosition<T> = { rowIndex: r.pos, rowPinned: node.rowPinned, column: col };
+    if (!col.colDef.suppressKeyboardEvent?.({ ...col.params(node), event: e, editing: false } as any)) {
+      const took = this.cellKey(e, at, node);
+      if (took) e.preventDefault();
+      else if (took === false) this.view.pressed(e);
+    }
+    grid.emit('cellKeyDown', { node, data: node.data, rowIndex: at.rowIndex, rowPinned: at.rowPinned, column: col, colDef: col.colDef, value: col.value(node), event: e });
+  }
+
+  /** True when the key was one of the grid's own, null when it was but the page still gets to use it. */
+  private cellKey(e: KeyboardEvent, at: CellPosition<T>, node: RowNode<T>): boolean | null {
+    const { grid, view } = this;
+    const { key } = e;
+    const held = e.ctrlKey || e.metaKey;
+    const plain = !held && !e.altKey;
+    if (key === 'Tab') return this.tabbed(e, at);
+    if (ARROWS.has(key)) {
+      if (held && !e.altKey) this.jump(key, at);
+      else this.arrow(key, at, e);
+      return true;
+    }
+    if (plain && (key === 'Home' || key === 'End')) {
+      const rowIndex = key === 'Home' ? 0 : this.lastRow;
+      const n = grid.api.getDisplayedRowAtIndex(rowIndex);
+      const column = n && (key === 'Home' ? view.columns : [...view.columns].reverse()).find((c) => !c.isSuppressNavigable(n));
+      if (column) this.go({ rowIndex, rowPinned: null, column });
+      return true;
+    }
+    if (plain && (key === 'PageUp' || key === 'PageDown')) { this.page(key === 'PageUp', at); return true; }
+    if (key === 'Enter') {
+      if (grid.options.enterNavigatesVertically) { const to = this.next(e.shiftKey ? 'ArrowUp' : 'ArrowDown', at); if (to) this.go(to); return null; }
+      if (node.isExpandable() && at.column.colId === AUTO_COLUMN) { node.setExpanded(!node.expanded); return true; }
+    }
+    return false;
+  }
+
+  /** Without an event it is not the key itself that goes there, and so not on to the header either. */
+  private arrow(key: string, at: CellPosition<T>, event: KeyboardEvent | null): void {
+    const { navigateToNextCell, context } = this.grid.options;
+    let to = this.next(key, at);
+    if (to === null && event?.key === 'ArrowUp') to = { rowIndex: -1, rowPinned: null, column: at.column };
+    if (navigateToNextCell) to = navigateToNextCell({ key, previousCellPosition: at, nextCellPosition: to, event, api: this.grid.api, context }) ?? null;
+    if (to !== null) this.go({ rowIndex: to.rowIndex, rowPinned: to.rowPinned ?? null, column: to.column });
+  }
+
+  /** With Ctrl to the first or last cell that way, among the rows of the same kind. */
+  private jump(key: string, at: CellPosition<T>): void {
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      const last = at.rowPinned === null ? this.lastRow : this.pinned(at.rowPinned).length - 1;
+      this.go({ ...at, rowIndex: key === 'ArrowUp' ? 0 : last });
+      return;
+    }
+    const column = (key === 'ArrowLeft' ? this.view.columns : [...this.view.columns].reverse()).find((c) => this.open({ ...at, column: c }));
+    if (column) this.go({ ...at, column });
+  }
+
+  private page(up: boolean, at: CellPosition<T>): void {
+    const now = performance.now();
+    const way = up ? 'up' : 'down';
+    if (now - this.paged[way] < PAGE_EVERY || this.lastRow < 0) return;
+    this.paged[way] = now;
+    const { view, lastRow, grid: { rowHeight: h } } = this;
+    // a scrollbar less than there is to see, as in AG Grid
+    const height = view.viewHeight - (view.scroller.offsetHeight - view.scroller.clientHeight);
+    const keep = (i: number) => Math.max(0, Math.min(i, lastRow));
+    const rowAt = (px: number) => keep(Math.floor(px / h));
+    const top = at.rowIndex * h;
+    let edge = rowAt(view.scroller.scrollTop + (up ? 0 : height));
+    let to = rowAt(up ? top + h - height : top + height);
+    if (to === at.rowIndex) edge = to = keep(to + (up ? -1 : 1));
+    if (h > height) edge = to;
+    view.showRow(edge, up && h <= height ? 'bottom' : 'top');
+    this.go({ rowIndex: to, rowPinned: null, column: at.column });
+  }
+
+  // ── Tab ──────────────────────────────────────────────────────────────────────────────────────
+
+  /** Whether its cell is one that shows. */
+  get there(): boolean { return this.cell !== null && this.cell.column.index >= 0 && this.nodeAt(this.cell) !== undefined; }
+
+  /** True when it went to a cell, null when the page says to leave it to the browser. */
+  tab(backwards: boolean, _event?: KeyboardEvent, from = this.cell): boolean | null {
+    if (from === null) return false;
+    const { tabToNextCell, context } = this.grid.options;
+    const { view } = this;
+    let at = from;
+    for (;;) {
+      let to: CellPosition<T> | null;
+      const column = this.sideways(at.column, backwards ? -1 : 1);
+      if (column) to = { ...at, column };
+      else {
+        const row = this.beside(at, backwards ? -1 : 1);
+        to = row && { ...row, column: view.columns[backwards ? view.columns.length - 1 : 0] };
+      }
+      if (tabToNextCell) {
+        const said = tabToNextCell({ backwards, editing: false, previousCellPosition: at, nextCellPosition: to, api: this.grid.api, context });
+        if (said === false) return null;
+        to = said === true ? at : { rowIndex: said.rowIndex, rowPinned: said.rowPinned ?? null, column: said.column };
+      }
+      if (to === null) return false;
+      if (to.rowIndex < 0) return this.go(to);
+      this.reveal(to);
+      // told to stay on a cell that cannot have it
+      if (!this.open(to) && to === at) return false;
+      at = to;
+      if (!this.open(at)) continue;
+      return this.go(at);
+    }
+  }
+
+  private tabbed(e: KeyboardEvent, at: CellPosition<T>): boolean {
+    const backwards = e.shiftKey;
+    const went = this.tab(backwards, e, at);
+    if (went === true) return true;
+    if (went === false && backwards && this.headerRows > 0) {
+      this.along = -1;
+      return this.goHeader({ headerRowIndex: this.headerRows - 1, column: this.view.columns[this.view.columns.length - 1] });
+    }
+    this.pass(backwards);
+    return false;
+  }
+
+  /** Puts the focus at an end of the grid, from where the browser goes on by itself. */
+  private pass(backwards: boolean): void {
+    this.quiet = true;
+    (backwards ? this.before : this.after).focus({ preventScroll: true });
+    this.quiet = false;
+    this.header = null;
+  }
+
+  /** There is nothing in here for it, so on to what comes after the grid, or before it. */
+  private leave(backwards: boolean): void {
+    this.pass(backwards);
+    const { root } = this.view;
+    const stops = [...root.ownerDocument.querySelectorAll<HTMLElement>('a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]')]
+      .filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0 && !root.contains(el));
+    const side = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    if (backwards) stops.reverse();
+    stops.find((el) => root.compareDocumentPosition(el) & side)?.focus();
+  }
+
+  private enter(): boolean {
+    const [column] = this.view.columns;
+    if (!column) return false;
+    if (this.headerRows > 0) { this.along = 0; if (this.goHeader(this.headerOver(column, 0))) return true; }
+    return this.goRows(column, false, null);
+  }
+  private enterBackwards(): boolean {
+    const column = this.view.columns[this.view.columns.length - 1];
+    if (!column) return false;
+    const rows = this.lastRow >= 0 || this.pinned('top').length + this.pinned('bottom').length > 0;
+    if (rows && !this.grid.options.suppressCellFocus) return this.goRows(column, true, null);
+    return this.headerRows > 0 && this.goHeader({ headerRowIndex: this.headerRows - 1, column }, -1);
+  }
+
+  /** To the first or last row of all, and on from there the way of the key if that cell cannot have it. Without a key only to that cell. */
+  private goRows(column: Column<T>, last: boolean, e: KeyboardEvent | null): boolean {
+    if (this.grid.options.suppressCellFocus) return false;
+    const ends = [{ rowPinned: 'top' as const, count: this.pinned('top').length }, { rowPinned: null, count: this.lastRow + 1 }, { rowPinned: 'bottom' as const, count: this.pinned('bottom').length }];
+    const end = (last ? ends.reverse() : ends).find((x) => x.count > 0);
+    if (end === undefined) return false;
+    const at = { rowIndex: last ? end.count - 1 : 0, rowPinned: end.rowPinned, column };
+    if (this.open(at)) return this.go(at);
+    if (e === null) return false;
+    this.arrow(e.key === 'Tab' ? 'ArrowRight' : e.key, at, null);
+    return true;
+  }
+
+  // ── headers ──────────────────────────────────────────────────────────────────────────────────
+
+  private get headerRows(): number { return this.grid.options.suppressHeaderFocus || this.view.header.hidden ? 0 : this.view.groupRows.length + 1; }
+
+  private headAt({ headerRowIndex, column }: HeaderPosition<T>, near?: Column<T>): Head<T> | undefined {
+    const hits = this.view.heads.filter((h) => h.level === headerRowIndex && (h.column ?? h.group!.group) === column);
+    return hits.find((h) => h.group && near && h.group.columns.includes(near)) ?? hits[0];
+  }
+
+  /** What is over a column in a header row: a group, or its own header where that reaches up. */
+  private headerOver(c: Column<T>, level: number): HeaderPosition<T> & { near: Column<T> } {
+    const g = this.view.groupRows[level]?.find((h) => h.columns.includes(c));
+    return g ? { headerRowIndex: level, column: g.group, near: c } : { headerRowIndex: this.view.groupRows.length, column: c, near: c };
+  }
+
+  private goHeader(to: HeaderPosition<T> & { near?: Column<T> }, along = this.along): boolean {
+    const { view } = this;
+    if (this.headerRows === 0) return false;
+    // it is there already
+    if (this.header !== null && this.header.column === to.column && this.header.headerRowIndex === to.headerRowIndex && (!to.near || to.near === this.near || to.column.isColumn)) return false;
+    const leaf = to.near ?? (to.column.isColumn ? to.column as Column<T> : view.groupRows[to.headerRowIndex]?.find((h) => h.group === to.column)?.columns[0]);
+    if (!leaf) return false;
+    view.showColumn(leaf);
+    const head = this.headAt(to, leaf);
+    if (!head) return false;
+    this.along = along;
+    this.near = leaf;
+    head.el.focus({ preventScroll: true });
+    return true;
+  }
+  /** Tells apart the headers of a group in several parts. */
+  private near: Column<T> | undefined;
+
+  setHeader(key: string | Column<T> | ColumnGroup<T>): void {
+    const column = typeof key !== 'string' ? key : this.grid.column(key) ?? this.grid.columnGroup(key);
+    if (column) this.goHeader({ headerRowIndex: column.isColumn ? this.view.groupRows.length : (column as ColumnGroup<T>).level, column });
+  }
+
+  /** The headers were drawn again while one of them had the focus. */
+  restoreHeader(was: HeaderPosition<T> | null, inside: boolean): void {
+    if (was === null) return;
+    const head = this.headAt(was, this.near);
+    this.header = head ? was : null;
+    if (!head) return;
+    this.quiet = true;
+    ((inside && head.el.querySelector<HTMLElement>('button,input')) || head.el).focus({ preventScroll: true });
+    this.quiet = false;
+  }
+  /** The focus is on a button or checkbox in a header rather than on the header. */
+  inHeader(): boolean { return this.active !== null && this.active.matches('button,input'); }
+
+  private headOf(target: EventTarget | null): Head<T> | undefined {
+    const el = (target as Element | null)?.closest('.ag-header-cell,.ag-header-group-cell');
+    return el ? this.view.heads.find((h) => h.el === el) : undefined;
+  }
+
+  private onHeaderFocus(e: FocusEvent): void {
+    const head = this.headOf(e.target);
+    if (!head || this.quiet) return;
+    const column = head.column ?? head.group!.group;
+    this.near = head.column ?? head.group!.columns[0];
+    const fresh = !head.el.contains(e.relatedTarget as Node | null);
+    this.header = { headerRowIndex: head.level, column };
+    if (fresh) this.grid.emit('headerFocused', { column });
+  }
+
+  private onHeaderKey(e: KeyboardEvent): void {
+    const { view, grid } = this;
+    const head = this.headOf(e.target);
+    if (!head || e.defaultPrevented) return;
+    const { key } = e;
+    const column = head.column ?? head.group!.group;
+    const def: any = head.column ? head.column.colDef : head.group!.group.def;
+    if (def.suppressHeaderKeyboardEvent?.({ api: grid.api, context: grid.options.context, event: e, column, colDef: def, headerRowIndex: head.level })) return;
+    const own = this.active === head.el;
+    const sideways = key === 'ArrowLeft' || key === 'ArrowRight';
+    if (own && sideways && (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      if (!e.altKey) view.drag.moveByKey(head, key === 'ArrowLeft' ? 'left' : 'right');
+      else {
+        const size = (head.column ?? head.group!.group).isResizable() ? sizing(grid, head, takesNext(grid, e.shiftKey)) : null;
+        // the longer the key is held, the bigger the steps
+        this.step++;
+        size?.by((key === 'ArrowRight' ? 1 : -1) * size.sign * this.step, true);
+      }
+      return;
+    }
+    if (key === 'Tab') {
+      if (this.headerTab(head, e.shiftKey, e)) e.preventDefault();
+      else this.pass(e.shiftKey);
+    } else if (sideways) {
+      if (this.headerTo(e, this.beside2(head, key === 'ArrowLeft' ? -1 : 1))) e.preventDefault();
+    } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+      if (this.vertical(head, key === 'ArrowDown', e)) e.preventDefault();
+    } else if (key === 'Enter') { if (own) head.press(e); }
+    else if (own && [' ', 'PageUp', 'PageDown', 'Home', 'End'].includes(key)) {
+      e.preventDefault();
+      if (key === ' ') head.tick?.();
+    }
+  }
+
+  /** The header next to one, in the row the moves go along. */
+  private beside2(head: Head<T>, by: 1 | -1): (HeaderPosition<T> & { near: Column<T> }) | null {
+    if (this.along === -1) this.along = head.level;
+    const edge = head.column ?? head.group!.columns[by < 0 ? 0 : head.group!.columns.length - 1];
+    const next = this.sideways(edge, by);
+    return next ? this.headerOver(next, this.along) : null;
+  }
+
+  private headerTo(event: KeyboardEvent, to: (HeaderPosition<T> & { near?: Column<T> }) | null): boolean {
+    const { navigateToNextHeader, context } = this.grid.options;
+    const { header } = this;
+    if (navigateToNextHeader) {
+      const said = navigateToNextHeader({ key: event.key, previousHeaderPosition: header, nextHeaderPosition: to && { headerRowIndex: to.headerRowIndex, column: to.column }, headerRowCount: this.headerRows, event, api: this.grid.api, context });
+      if (said === null || said === undefined) return false;
+      if (said.headerRowIndex !== to?.headerRowIndex || said.column !== to?.column) to = said;
+    }
+    if (to === null) return false;
+    if (to.headerRowIndex === -1 && this.grid.options.suppressCellFocus) { this.pass(false); return true; }
+    if (to.headerRowIndex === -1) return this.goRows(to.near ?? (to.column.isColumn ? to.column as Column<T> : (to.column as ColumnGroup<T>).getLeafColumns()[0]), false, event);
+    return this.goHeader(to);
+  }
+
+  private headerTab(head: Head<T>, backwards: boolean, e: KeyboardEvent): boolean {
+    const { tabToNextHeader, context } = this.grid.options;
+    const { columns } = this.view;
+    let to: (HeaderPosition<T> & { near?: Column<T> }) | null = this.beside2(head, backwards ? -1 : 1);
+    if (tabToNextHeader) {
+      const said = tabToNextHeader({ backwards, previousHeaderPosition: this.header, nextHeaderPosition: to && { headerRowIndex: to.headerRowIndex, column: to.column }, headerRowCount: this.headerRows, api: this.grid.api, context });
+      if (!said || said === true) return false;
+      if (said.headerRowIndex !== to?.headerRowIndex || said.column !== to?.column) to = said;
+      // from now on along the row it is in
+      return to!.headerRowIndex === -1 ? this.goRows(to!.near ?? to!.column as Column<T>, false, e) : this.goHeader(to!, to!.headerRowIndex);
+    } else if (to === null) {
+      // the end of this row, so on to the next
+      const row = this.along + (backwards ? -1 : 1);
+      if (row < 0) return false;
+      const c = columns[backwards ? columns.length - 1 : 0];
+      this.along = row;
+      to = row >= this.headerRows ? { headerRowIndex: -1, column: c, near: c } : this.headerOver(c, row);
+    }
+    if (to === null) return false;
+    if (to.headerRowIndex === -1) { this.along = -1; return this.goRows(to.near ?? to.column as Column<T>, false, e); }
+    return this.goHeader(to);
+  }
+
+  private vertical(head: Head<T>, down: boolean, e: KeyboardEvent): boolean {
+    const { groupRows } = this.view;
+    const c = head.column ?? head.group!.columns[0];
+    let to: (HeaderPosition<T> & { near: Column<T> }) | null = null;
+    if (down) {
+      if (head.column) to = { headerRowIndex: -1, column: head.column, near: head.column };
+      else to = this.headerOver(c, head.level + 1);
+      this.along = head.column ? -1 : head.level + 1;
+    } else {
+      for (let level = Math.min(head.level, groupRows.length) - 1; level >= 0 && to === null; level--) {
+        const over = this.headerOver(c, level);
+        // of a group its start comes into view
+        if (over.column !== c) { to = { ...over, near: groupRows[level].find((h) => h.columns.includes(c))!.columns[0] }; this.along = level; }
+      }
+      // nothing is over it, which the page may see otherwise
+      if (to === null) {
+        this.along = head.level - 1;
+        to = { headerRowIndex: Math.max(0, head.level - 1), column: head.column ?? head.group!.group, near: c };
+      }
+    }
+    return this.headerTo(e, to);
+  }
+}

@@ -1,7 +1,10 @@
 /** The same page code, run against AG Grid Community and gridstart side by side. */
 import * as ag from 'ag-grid-community';
 import * as own from '../../src/index';
+import { focuses } from './focus';
 import { groups } from './groups';
+import { layouts } from './layout';
+import { sizes } from './sizes';
 import { pivots } from './pivots';
 import { scenarios } from './scenarios';
 import { play } from './selection';
@@ -293,4 +296,4 @@ async function run(seed: number, steps: number): Promise<{ seed: number; steps: 
   wrap.remove();
   return { seed, steps: done, failed, kinds };
 }
-Object.assign(globalThis, { fixed: () => scenarios(LIBS, show), groups, pivots, selectGroups, selection: (from: number) => play(LIBS, from, 24, 40, false), parity: (seeds: number[], steps: number) => Promise.all(seeds.map((s) => run(s, steps))) });
+Object.assign(globalThis, { AG: ag, OWN: own, fixed: () => scenarios(LIBS, show), groups, pivots, selectGroups, keys: (from: number, runs = 8) => focuses(LIBS, from, runs, 40), sizes: (from: number, runs = 24) => sizes(LIBS, from, runs, 12), layout: (from: number, runs = 9) => layouts(LIBS, from, runs, 25), selection: (from: number) => play(LIBS, from, 24, 40, false), parity: (seeds: number[], steps: number) => Promise.all(seeds.map((s) => run(s, steps))) });

@@ -15,11 +15,12 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   comparator filter filterParams filterValueGetter rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
   pivot initialPivot pivotIndex initialPivotIndex pivotComparator pivotSort initialPivotSort pivotKeys pivotValueColumn columnGroupShow
   onCellClicked onCellDoubleClicked onCellValueChanged checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
-  headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes`.split(/\s+/));
+  headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes pinned initialPinned lockPinned lockPosition lockVisible resizable
+  suppressMovable suppressAutoSize suppressNavigable suppressKeyboardEvent suppressHeaderKeyboardEvent`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
-const COL_QUIET = new Set(`resizable suppressMovable lockPosition lockVisible lockPinned enableRowGroup enableValue enablePivot
-  suppressHeaderMenuButton suppressHeaderFilterButton suppressHeaderContextMenu suppressAutoSize suppressColumnsToolPanel
-  suppressFiltersToolPanel suppressNavigable suppressPaste suppressFillHandle suppressKeyboardEvent allowedAggFuncs
+const COL_QUIET = new Set(`enableRowGroup enableValue enablePivot
+  suppressHeaderMenuButton suppressHeaderFilterButton suppressHeaderContextMenu suppressColumnsToolPanel
+  suppressFiltersToolPanel suppressPaste suppressFillHandle allowedAggFuncs
   chartDataType menuTabs useValueFormatterForExport useValueParserForImport unSortIcon`.split(/\s+/));
 
 export class AggResult implements IAggFuncResult {
@@ -32,6 +33,7 @@ export const sameValue = (a: any, b: any): boolean =>
   a === b || (a instanceof AggResult && b instanceof AggResult && a.value === b.value) || (a !== a && b !== b);
 
 const own = <T>(value: T | undefined, initial: T | undefined): T | undefined => (value !== undefined ? value : initial);
+const side = (pinned: ColDef['pinned']): 'left' | 'right' | null => (pinned === true || pinned === 'left' ? 'left' : pinned === 'right' ? 'right' : null);
 export const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 
 export class Column<T = any> {
@@ -41,6 +43,7 @@ export class Column<T = any> {
   hide = false;
   width = 200;
   flex: number | null = null;
+  pinned: 'left' | 'right' | null = null;
   sort: SortDirection = null;
   sortIndex: number | null = null;
   rowGroup = false;
@@ -67,8 +70,14 @@ export class Column<T = any> {
   over: Column<T>[] = [];
   aggInTitle = true;
 
-  /** Pixels from the left edge, set by layout. */
+  /** Pixels from the left edge of its section, set by layout: the columns pinned to one side, or those between. */
   left = 0;
+  /** Its place among the columns on display, -1 when it is not. */
+  index = -1;
+  /** Its place among the definitions. */
+  nth = -1;
+  /** Its number for screen readers, which counts hidden columns too. */
+  ariaIndex = 0;
   private path: string[] | null = null;
 
   constructor(readonly grid: Grid<T>, readonly colId: string, public userDef: ColDef<T> | null, merged: ColDef<T>) {
@@ -77,6 +86,7 @@ export class Column<T = any> {
     this.hide = own(d.hide, d.initialHide) ?? false;
     this.width = own(d.width, d.initialWidth) ?? 200;
     this.flex = own(d.flex, d.initialFlex) ?? null;
+    this.pinned = side(own(d.pinned, d.initialPinned));
     this.sort = own(d.sort, d.initialSort) ?? null;
     this.sortIndex = own(d.sortIndex, d.initialSortIndex) ?? null;
     this.rowGroupIndex = own(d.rowGroupIndex, d.initialRowGroupIndex) ?? null;
@@ -96,6 +106,7 @@ export class Column<T = any> {
     if (d.hide !== undefined) this.hide = d.hide === true;
     if (d.flex !== undefined) this.flex = d.flex;
     if (d.width !== undefined && !this.flex) this.width = d.width;
+    if (d.pinned !== undefined) this.pinned = side(d.pinned);
     if (d.sort !== undefined) this.sort = d.sort;
     if (d.sortIndex !== undefined) this.sortIndex = d.sortIndex;
     if (d.rowGroupIndex !== undefined) this.rowGroupIndex = d.rowGroupIndex;
@@ -118,7 +129,14 @@ export class Column<T = any> {
   }
 
   clampWidth(): void { this.width = this.clamp(this.width); }
-  clamp(w: number): number { return Math.max(this.colDef.minWidth ?? 36, Math.min(w, this.colDef.maxWidth ?? Infinity)); }
+  clamp(w: number): number { return Math.max(this.getMinWidth(), Math.min(w, this.getMaxWidth())); }
+  /** A width given to it ends its flex. */
+  resize(width: number): void {
+    if (width === this.width) return;
+    this.width = width;
+    this.flex = null;
+  }
+  pin(where: ColDef['pinned']): void { this.pinned = side(where); }
 
   // ── values ───────────────────────────────────────────────────────────────────────────────────
 
@@ -235,7 +253,19 @@ export class Column<T = any> {
   /** Whether the grid made it for itself: the group column or the one with the checkboxes. */
   get service(): boolean { return this.colId === AUTO_COLUMN || this.colId === SELECTION_COLUMN; }
   getOriginalParent(): ColumnGroup<T> | null { return this.group; }
-  isPinned(): boolean { return false; }
+  getMinWidth(): number { return this.colDef.minWidth ?? 36; }
+  getMaxWidth(): number { return this.colDef.maxWidth ?? Infinity; }
+  isResizable(): boolean { return this.colDef.resizable !== false; }
+  /** Neither held in place nor bound to stay where it is. */
+  isMovable(): boolean { return !this.grid.options.suppressMovableColumns && !this.colDef.suppressMovable && !this.colDef.lockPosition; }
+  isSuppressNavigable(node: RowNode<T>): boolean {
+    const no = this.colDef.suppressNavigable;
+    return typeof no === 'function' ? no(this.params(node) as any) : no === true;
+  }
+  isPinned(): boolean { return this.pinned !== null; }
+  isPinnedLeft(): boolean { return this.pinned === 'left'; }
+  isPinnedRight(): boolean { return this.pinned === 'right'; }
+  getPinned(): 'left' | 'right' | null { return this.pinned; }
 
   get name(): string { return this.colDef.headerName ?? (this.colDef.field === undefined ? '' : words(this.colDef.field)); }
 
@@ -251,7 +281,7 @@ export class Column<T = any> {
     const at = grid.groupColumns.indexOf(this);
     const pivotAt = grid.pivotColumns.indexOf(this);
     return {
-      colId: this.colId, width: this.width, hide: this.hide, sort: this.sort, sortIndex: this.sortIndex,
+      colId: this.colId, width: this.width, hide: this.hide, pinned: this.pinned, sort: this.sort, sortIndex: this.sortIndex,
       aggFunc: this.aggFunc, rowGroup: this.rowGroup, rowGroupIndex: at < 0 ? null : at,
       pivot: this.pivot, pivotIndex: pivotAt < 0 ? null : pivotAt, pivotSort: this.pivotSort === undefined ? 'asc' : this.pivotSort, flex: this.flex,
     };
@@ -286,7 +316,7 @@ export function mergeDef<T>(grid: Grid<T>, d: ColDef<T>): ColDef<T> {
 }
 const RIGHT: ColDef = { cellClass: 'ag-right-aligned-cell', headerClass: 'ag-right-aligned-header' };
 
-const GROUP_KEYS = new Set(['headerName', 'groupId', 'children', 'headerClass', 'headerTooltip', 'openByDefault', 'columnGroupShow', 'pivotKeys']);
+const GROUP_KEYS = new Set(['headerName', 'groupId', 'children', 'headerClass', 'headerTooltip', 'openByDefault', 'columnGroupShow', 'pivotKeys', 'marryChildren']);
 
 /** Columns and groups for new definitions, keeping the state of those that were there before. */
 export function buildColumns<T>(grid: Grid<T>, defs: (ColDef<T> | ColGroupDef<T>)[], before: Column<T>[], groupsBefore: Map<string, ColumnGroup<T>>): { columns: Column<T>[]; groups: Map<string, ColumnGroup<T>> } {
@@ -324,6 +354,7 @@ export function buildColumns<T>(grid: Grid<T>, defs: (ColDef<T> | ColGroupDef<T>
     }
     const c = column(d);
     c.group = parent;
+    c.nth = cols.length;
     cols.push(c);
     return c;
   };

@@ -319,6 +319,7 @@ export class Selection<T = any> {
     if (nodes.length === 0) return;
     if (on && mode === null) { warnOnce('rows cannot be selected without the "rowSelection" option'); return; }
     if (nodes.length > 1 && mode !== 'multi') { warnOnce('several rows can only be selected with rowSelection mode "multiRow"'); return; }
+    if (nodes.some((n) => n.rowPinned !== null)) { warnOnce('pinned rows cannot be selected'); return; }
     let n = 0;
     for (const node of nodes) n += this.putWith(node, on, source, event);
     if (nodes.length === 1 && source === 'api') this.anchorAt(nodes[0]);
@@ -368,7 +369,7 @@ export class Selection<T = any> {
 
   act(node: RowNode<T>, event: MouseEvent | KeyboardEvent, source: 'rowClicked' | 'checkboxSelected' | 'spaceKey'): void {
     const { mode, clickOn, clickOff, loose, groups } = this.rules;
-    if (mode === null || node.destroyed || !this.isSelectable(node)) return;
+    if (mode === null || node.rowPinned !== null || node.destroyed || !this.isSelectable(node)) return;
     const multi = mode === 'multi';
     const onRow = source === 'rowClicked';
     if (onRow && !clickOn && !clickOff) return;
@@ -656,6 +657,7 @@ export class Selection<T = any> {
 
   /** How a row's checkbox in a column looks, or null without one. */
   box(c: Column<T>, node: RowNode<T>): { checked: boolean | undefined; disabled: boolean } | null {
+    if (node.rowPinned !== null) return null;
     const wants = this.boxIn(c);
     const shown = typeof wants === 'function' ? !!wants({ ...c.params(node), node }) : wants;
     const can = this.isSelectable(node);

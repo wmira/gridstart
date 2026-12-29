@@ -39,6 +39,19 @@ export class ColumnGroup<T = any> {
   isExpanded(): boolean { return this.expanded; }
   isVisible(): boolean { return this.children.some((c) => c.isVisible()); }
   isPadding(): boolean { return false; }
+  isResizable(): boolean { return this.getLeafColumns().some((c) => c.isResizable()); }
+}
+
+/** Whether every group that wants its columns side by side has them so in this order. */
+export function married<T>(order: Column<T>[], groups: Iterable<ColumnGroup<T>>): boolean {
+  let at: Map<Column<T>, number> | null = null;
+  for (const g of groups) {
+    if (!g.def.marryChildren) continue;
+    at ??= new Map(order.map((c, i) => [c, i]));
+    const places = g.getLeafColumns().map((c) => at!.get(c) ?? -1);
+    if (Math.max(...places) - Math.min(...places) > places.length - 1) return false;
+  }
+  return true;
 }
 
 /** Groups with those inside them first. */
@@ -54,12 +67,10 @@ const showOf = (c: Column | ColumnGroup) => (c.isColumn ? (c as Column).colDef :
 /** A run of neighbouring columns of one group. A group split by other columns has several, told apart by `part`. */
 export interface HeaderGroup<T = any> { group: ColumnGroup<T>; part: number; columns: Column<T>[] }
 
-/** Leaves out what closed groups hide, and puts the rest under group headers, one list per level. */
-export function arrange<T>(cols: Column<T>[]): { columns: Column<T>[]; rows: HeaderGroup<T>[][] } {
+/** Leaves out what closed groups hide, and puts the rest under group headers, one list per level. Several calls for one header share `rows` and `parts`. */
+export function arrange<T>(cols: Column<T>[], rows: HeaderGroup<T>[][], parts: Map<ColumnGroup<T>, number>): Column<T>[] {
   const columns: Column<T>[] = [];
-  const rows: HeaderGroup<T>[][] = [];
-  if (cols.every((c) => c.group === null)) return { columns: cols, rows };
-  const parts = new Map<ColumnGroup<T>, number>();
+  if (cols.every((c) => c.group === null)) return cols;
   const expandable = new Map<ColumnGroup<T>, boolean>();
   let run: HeaderGroup<T>[] = [];
   for (const c of cols) {
@@ -86,5 +97,5 @@ export function arrange<T>(cols: Column<T>[]): { columns: Column<T>[]; rows: Hea
       h.columns.push(c);
     });
   }
-  return { columns, rows };
+  return columns;
 }
