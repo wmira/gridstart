@@ -21,6 +21,8 @@ export interface ValueGetterParams<T = any> extends ValueParams<T> { data: T; ge
 export interface ValueFormatterParams<T = any, V = any> extends ValueParams<T> { value: V }
 export interface ValueSetterParams<T = any, V = any> extends ValueParams<T> { data: T; oldValue: V; newValue: V }
 export interface KeyCreatorParams<T = any, V = any> extends ValueParams<T> { value: V }
+export interface ValueParserParams<T = any, V = any> extends ValueParams<T> { oldValue: V; newValue: any }
+export type EditableCallback<T = any> = (params: ValueParams<T>) => boolean;
 export interface CellClassParams<T = any, V = any> extends ValueParams<T> { value: V; rowIndex: number }
 export interface ICellRendererParams<T = any, V = any> extends GridCommon<T> {
   value: V;
@@ -78,6 +80,16 @@ export interface ColDef<T = any, V = any> {
   valueGetter?: (params: ValueGetterParams<T>) => V;
   valueFormatter?: (params: ValueFormatterParams<T, V>) => string;
   valueSetter?: (params: ValueSetterParams<T, V>) => boolean;
+  /** Makes a value of what was pasted, filled in or typed. Without one it goes by the data type. */
+  valueParser?: (params: ValueParserParams<T, V>) => any;
+  editable?: boolean | EditableCallback<T>;
+  suppressPaste?: boolean | EditableCallback<T>;
+  /** No fill handle on its cells. */
+  suppressFillHandle?: boolean;
+  /** False copies the values as they are. */
+  useValueFormatterForExport?: boolean;
+  /** False pastes text as it is. */
+  useValueParserForImport?: boolean;
   keyCreator?: (params: KeyCreatorParams<T, V>) => string;
   equals?: (a: V, b: V) => boolean;
   refData?: Record<string, string>;
@@ -223,7 +235,7 @@ interface CommonRowSelection<T> {
   hideDisabledCheckboxes?: boolean;
   isRowSelectable?: (node: RowNode<T>) => boolean;
 }
-export interface SingleRowSelectionOptions<T = any> extends CommonRowSelection<T> { mode: 'singleRow' }
+export interface SingleRowSelectionOptions<T = any> extends CommonRowSelection<T> { mode: 'singleRow'; copySelectedRows?: boolean }
 export interface MultiRowSelectionOptions<T = any> extends CommonRowSelection<T> {
   mode: 'multiRow';
   /** Whether selecting a group selects just that line, all rows in it, or those that pass the filter. */
@@ -232,6 +244,8 @@ export interface MultiRowSelectionOptions<T = any> extends CommonRowSelection<T>
   headerCheckbox?: boolean;
   /** Only matters next to cell selection; without it Ctrl+A selects rows anyway. */
   ctrlASelectsRows?: boolean;
+  /** Copying takes the selected rows before selected cells. */
+  copySelectedRows?: boolean;
 }
 export type RowSelectionOptions<T = any> = SingleRowSelectionOptions<T> | MultiRowSelectionOptions<T>;
 
@@ -243,6 +257,81 @@ export interface RowClassParams<T = any> extends GridCommon<T> { data: T | undef
 export interface CellPosition<T = any> { rowIndex: number; rowPinned: 'top' | 'bottom' | null; column: Column<T> }
 /** A header by its row, counted from the top. */
 export interface HeaderPosition<T = any> { headerRowIndex: number; column: Column<T> | ColumnGroup<T> }
+
+export interface RowPosition { rowIndex: number; rowPinned: 'top' | 'bottom' | null }
+/** Selected cells: rows from one to another, in either direction, by columns. */
+export interface CellRange<T = any> { id?: string; type?: string; startRow?: RowPosition; endRow?: RowPosition; columns: Column<T>[]; startColumn: Column<T> }
+/** Without a row it is about every one. */
+export interface CellRangeParams<T = any> {
+  rowStartIndex: number | null;
+  rowStartPinned?: 'top' | 'bottom' | null;
+  rowEndIndex: number | null;
+  rowEndPinned?: 'top' | 'bottom' | null;
+  columnStart?: ColKey<T>;
+  columnEnd?: ColKey<T>;
+  columns?: ColKey<T>[];
+}
+export interface FillOperationParams<T = any> extends GridCommon<T> {
+  event: MouseEvent;
+  /** The values so far: those of the range and what was filled in after them. */
+  values: any[];
+  initialValues: any[];
+  initialNonAggregatedValues: any[];
+  initialFormattedValues: (string | null)[];
+  currentIndex: number;
+  currentCellValue: any;
+  direction: 'up' | 'down' | 'left' | 'right';
+  column: Column<T>;
+  rowNode: RowNode<T>;
+  /** Return what these return: to leave the cell alone, to fill in what the grid would, or to fill in a value. */
+  skipCell(): any;
+  useDefault(): any;
+  useValue(value: any): any;
+}
+/** The handle changes the size of the range. */
+export interface RangeHandleOptions { mode: 'range' }
+/** The handle fills cells from those in the range. */
+export interface FillHandleOptions<T = any> {
+  mode: 'fill';
+  direction?: 'x' | 'y' | 'xy';
+  /** Dragged inwards it leaves the cells it passes as they are. */
+  suppressClearOnFillReduction?: boolean;
+  setFillValue?: (params: FillOperationParams<T>) => any;
+}
+export interface CellSelectionOptions<T = any> {
+  suppressMultiRanges?: boolean;
+  enableHeaderHighlight?: boolean;
+  /** A click on a header selects the column; with Alt it sorts. */
+  enableColumnSelection?: boolean;
+  handle?: RangeHandleOptions | FillHandleOptions<T>;
+}
+
+export interface CopyParams { includeHeaders?: boolean; includeGroupHeaders?: boolean }
+export interface CopyRowsParams<T = any> extends CopyParams { columnKeys?: ColKey<T>[] }
+export interface ProcessCellParams<T = any> extends GridCommon<T> {
+  value: any;
+  node: RowNode<T> | null;
+  column: Column<T>;
+  type: string;
+  accumulatedRowIndex?: number;
+  formatValue(value: any): string;
+  parseValue(value: string): any;
+}
+
+export interface IStatusPanelParams<T = any> extends GridCommon<T> { key: string }
+export interface IStatusPanelComp<T = any> {
+  init?(params: IStatusPanelParams<T>): void;
+  getGui(): HTMLElement;
+  refresh?(params: IStatusPanelParams<T>): boolean;
+  destroy?(): void;
+}
+export interface StatusPanelDef<T = any> {
+  statusPanel: string | (new () => IStatusPanelComp<T>);
+  align?: 'left' | 'center' | 'right';
+  key?: string;
+  statusPanelParams?: any;
+}
+
 interface WidthLimits { minWidth?: number; maxWidth?: number }
 export interface SizeColumnsToFitParams { defaultMinWidth?: number; defaultMaxWidth?: number; columnLimits?: ({ key: string | Column<any> } & WidthLimits)[] }
 export interface AutoSizeColumnsParams {
@@ -267,7 +356,9 @@ export const EVENTS = [
   'columnPivotChanged', 'columnPivotModeChanged', 'pivotMaxColumnsExceeded', 'columnGroupOpened',
   'newColumnsLoaded', 'displayedColumnsChanged', 'columnMoved', 'columnVisible', 'columnPinned', 'columnResized', 'columnHeaderClicked',
   'dragStarted', 'dragStopped', 'cellFocused', 'cellFocusCleared', 'headerFocused', 'cellKeyDown',
-  'cellClicked', 'cellDoubleClicked', 'cellValueChanged', 'rowClicked', 'rowDoubleClicked',
+  'cellClicked', 'cellDoubleClicked', 'cellValueChanged', 'cellEditRequest', 'rowClicked', 'rowDoubleClicked',
+  'cellSelectionChanged', 'rangeSelectionChanged', 'cellSelectionDeleteStart', 'cellSelectionDeleteEnd', 'rangeDeleteStart', 'rangeDeleteEnd',
+  'fillStart', 'fillEnd', 'cutStart', 'cutEnd', 'pasteStart', 'pasteEnd',
 ] as const;
 export type EventName = (typeof EVENTS)[number];
 type Handlers<T> = { [E in EventName as `on${Capitalize<E>}`]?: GridListener<T> };
@@ -324,6 +415,37 @@ export interface GridOptions<T = any> extends Handlers<T> {
   tabToNextCell?: (params: GridCommon<T> & { backwards: boolean; editing: boolean; previousCellPosition: CellPosition<T>; nextCellPosition: CellPosition<T> | null }) => CellPosition<T> | boolean;
   navigateToNextHeader?: (params: GridCommon<T> & { key: string; previousHeaderPosition: HeaderPosition<T> | null; nextHeaderPosition: HeaderPosition<T> | null; headerRowCount: number; event: KeyboardEvent }) => HeaderPosition<T> | null;
   tabToNextHeader?: (params: GridCommon<T> & { backwards: boolean; previousHeaderPosition: HeaderPosition<T> | null; nextHeaderPosition: HeaderPosition<T> | null; headerRowCount: number }) => HeaderPosition<T> | boolean;
+
+  cellSelection?: boolean | CellSelectionOptions<T>;
+  /** From before `cellSelection`; without effect next to one that is an object. */
+  enableRangeSelection?: boolean;
+  suppressMultiRangeSelection?: boolean;
+  enableRangeHandle?: boolean;
+  enableFillHandle?: boolean;
+  fillHandleDirection?: 'x' | 'y' | 'xy';
+  fillOperation?: (params: FillOperationParams<T>) => any;
+  suppressClearOnFillReduction?: boolean;
+
+  copyHeadersToClipboard?: boolean;
+  copyGroupHeadersToClipboard?: boolean;
+  clipboardDelimiter?: string;
+  suppressCopyRowsToClipboard?: boolean;
+  suppressCutToClipboard?: boolean;
+  /** Ctrl+V does nothing; the API still pastes. */
+  suppressClipboardPaste?: boolean;
+  suppressClipboardApi?: boolean;
+  suppressLastEmptyLineOnPaste?: boolean;
+  processCellForClipboard?: (params: ProcessCellParams<T>) => any;
+  processHeaderForClipboard?: (params: GridCommon<T> & { column: Column<T> }) => any;
+  processGroupHeaderForClipboard?: (params: GridCommon<T> & { columnGroup: ColumnGroup<T> }) => any;
+  processCellFromClipboard?: (params: ProcessCellParams<T>) => any;
+  /** Rows of cells as they were copied. Null pastes nothing. */
+  processDataFromClipboard?: (params: GridCommon<T> & { data: string[][] }) => string[][] | null;
+  /** Gets copied text in place of the clipboard. */
+  sendToClipboard?: (params: GridCommon<T> & { data: string }) => void;
+  /** Edits raise `cellEditRequest` and leave the data as it is. */
+  readOnlyEdit?: boolean;
+  statusBar?: { statusPanels: StatusPanelDef<T>[] };
 
   suppressMovableColumns?: boolean;
   /** Columns move when they are dropped, not while they are dragged. */

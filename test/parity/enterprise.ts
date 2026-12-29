@@ -5,6 +5,7 @@
 import * as ag from 'ag-grid-community';
 import { AllEnterpriseModule, LicenseManager } from 'ag-grid-enterprise';
 import * as own from '../../src/index';
+import { ranges } from './ranges';
 import { play } from './selection';
 
 type Lib = { createGrid: (host: HTMLElement, options: any) => any };
@@ -215,5 +216,6 @@ Object.assign(globalThis, {
   LIBS,
   // before any grid, and never written into the bundle
   license(key: string) { LicenseManager.setLicenseKey(key); ag.ModuleRegistry.registerModules([ag.AllCommunityModule, AllEnterpriseModule]); },
+  entRanges: (from: number) => ranges(LIBS, from, (globalThis as any).ONLY ? 1 : 3, (globalThis as any).ONLY ? 30 : 30),
   entGroups: (from: number) => many(from, false), entPivots: (from: number) => many(from, true), entSelection: (from: number) => play(LIBS, from, (globalThis as any).ONLY ? 1 : 24, 40, true),
 });

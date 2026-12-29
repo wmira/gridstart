@@ -71,7 +71,7 @@ export class RowNode<T = any> {
   /** Replaces the data. The row keeps its place until the grid next sorts and filters. */
   setData(data: T): void { this.grid.editRow(this, data); }
   updateData(data: T): void { this.grid.editRow(this, data); }
-  setDataValue(colKey: string | Column<T>, value: any): boolean { return this.grid.editCell(this, colKey, value); }
+  setDataValue(colKey: string | Column<T>, value: any, eventSource?: string): boolean { return this.grid.editCell(this, colKey, value, eventSource); }
 }
 
 /** A row held above or below the others. The engine knows nothing of it: no sort, filter or group applies. */

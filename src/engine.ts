@@ -83,7 +83,9 @@ const grown = <T extends Uint8Array | Uint32Array | Int32Array | Float64Array>(o
   xs.set(old as any);
   return xs;
 };
-const toNum = (v: any): number => (typeof v === 'number' ? v : v instanceof Date ? v.getTime() : typeof v === 'bigint' ? Number(v) : NaN);
+/** Stands for a value that is NaN itself, where NaN stands for no value. Sums and averages with one in them are NaN, extremes pass over it. */
+const BAD = -Number.MAX_VALUE;
+const toNum = (v: any): number => (typeof v === 'number' ? (v === v ? v : BAD) : v instanceof Date ? v.getTime() : typeof v === 'bigint' ? Number(v) : NaN);
 
 /** Running totals for things numbered from 0: how many rows each has, and a value per aggregate. */
 class Totals {
@@ -158,19 +160,21 @@ class Totals {
   }
 
   private include(at: number, kind: AggSpec['kind'], v: number): void {
+    if (v === BAD && (kind === 'min' || kind === 'max')) return;
     this.cnt[at]++;
     if (kind === 'sum' || kind === 'avg') {
-      if (Number.isFinite(v)) this.addTo(at, v);
+      if (v !== BAD && Number.isFinite(v)) this.addTo(at, v);
       else this.again(at);
     } else if (kind === 'min') { if (v < this.acc[at]) this.acc[at] = v; }
     else if (kind === 'max') { if (v > this.acc[at]) this.acc[at] = v; }
   }
 
   private exclude(at: number, kind: AggSpec['kind'], v: number): void {
+    if (v === BAD && (kind === 'min' || kind === 'max')) return;
     this.cnt[at]--;
     if (kind === 'sum' || kind === 'avg') {
       // an infinity cannot be subtracted back out
-      if (Number.isFinite(v)) this.addTo(at, -v);
+      if (v !== BAD && Number.isFinite(v)) this.addTo(at, -v);
       else this.again(at);
     } else if ((kind === 'min' || kind === 'max') && v === this.acc[at]) this.again(at);
   }
@@ -210,9 +214,11 @@ class Totals {
     if (v !== v) return;
     const at = id * this.aggs.length + a;
     const { kind } = this.aggs[a];
+    if (v === BAD && (kind === 'min' || kind === 'max')) return;
     this.cnt[at]++;
     if (kind === 'sum' || kind === 'avg') {
-      if (Number.isFinite(v)) this.addTo(at, v);
+      if (v === BAD) this.low[at] = NaN;
+      else if (Number.isFinite(v)) this.addTo(at, v);
       else this.low[at] += v;
     } else if (kind === 'min') { if (v < this.acc[at]) this.acc[at] = v; }
     else if (kind === 'max') { if (v > this.acc[at]) this.acc[at] = v; }
@@ -329,6 +335,8 @@ export class Engine {
   private births = 0;
   private nameless = 0;
   /** How many live groups, or on the lowest level rows, a group has. */
+  /** Rows that were edited in place, and are as good as they were to the filter. */
+  private fixed = new Set<number>();
   private held = new Uint32Array(0);
   private emptied: number[] = [];
   /** Whether a row left since the last flush, shown or not. */
@@ -386,6 +394,7 @@ export class Engine {
   }
 
   removeRow(row: number): void {
+    this.fixed.delete(row);
     if (this.inIndex[row] === 1 && !this.stale) {
       this.unfile(row);
       if (!this.stale) this.leave(this.rowLeaf[row], row);
@@ -406,12 +415,22 @@ export class Engine {
    * totals follow; the next plain `touchRow` or rebuild puts it where it belongs.
    */
   touchRow(row: number, stay = false): void {
+    if (stay) this.fixed.add(row);
+    else if (this.fixed.size > 0) this.fixed.delete(row);
     this.rowVersion[row]++;
     const flag = this.dirtyFlag[row];
     if (flag === 0) this.dirty.push(row);
     if (!stay && flag !== MOVE) this.nMoving++;
     this.dirtyFlag[row] = stay && flag !== MOVE ? STAY : MOVE;
   }
+
+  /** Sorts a row that was edited in place by its new values, while the filter still goes by the old ones. */
+  resortRow(row: number): void {
+    const fixed = this.fixed.has(row);
+    this.touchRow(row);
+    if (fixed) this.fixed.add(row);
+  }
+  private passes(row: number): boolean { return this.fixed.size > 0 && this.fixed.has(row) ? this.inIndex[row] === 1 : this.pass === null || this.pass(row); }
 
   /** Lets groups go where totals changed by edits in place put them. */
   placeGroups(): void {
@@ -505,7 +524,7 @@ export class Engine {
         if (was) this.retotal(rowLeaf[row], row);
         continue;
       }
-      const pass = this.pass === null || this.pass(row);
+      const pass = this.passes(row);
       const old = rowLeaf[row];
       const leaf = this.bucketFor(row);
       if (member[row] === 0 || this.groupOf(old) !== this.groupOf(leaf)) {
@@ -610,7 +629,7 @@ export class Engine {
     for (const row of all) {
       const leaf = this.bucketFor(row);
       if (recount) this.name(this.groupOf(leaf));
-      const pass = this.pass === null || this.pass(row);
+      const pass = this.passes(row);
       inIndex[row] = pass ? 1 : 0;
       rowLeaf[row] = leaf;
       if (!pass) continue;

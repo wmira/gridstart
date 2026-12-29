@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 57 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 72 KB gzipped.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -45,6 +45,13 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
 - **Row selection**: `rowSelection` as an object or the older strings, by checkbox, click, Shift, Ctrl, Space, Ctrl+A
   and API. `isRowSelectable`, header checkbox with `selectAll`, `selectionColumnDef`, `checkboxLocation`, and
   `groupSelects`: `self`, `descendants` or `filteredDescendants`. Survives ticks, sorting, filtering and new row data.
+- **Cell ranges**: `cellSelection` (and the older `enableRangeSelection`) by mouse, Shift, Ctrl, Ctrl+A, header clicks
+  (`enableColumnSelection`) and API, over pinned rows too, with `enableHeaderHighlight` and `suppressMultiRanges`.
+- **Fill and range handles**: series and patterns in all four directions, Alt, double click, `setFillValue`,
+  `suppressClearOnFillReduction`.
+- **Clipboard**: copy, cut, paste, Ctrl+D and Delete, with or without headers, over several ranges, with all the
+  `processCell…` and `process…Header` callbacks, `sendToClipboard`, `valueParser` and `readOnlyEdit`.
+- **Status bar**: row counts and totals of the selected cells, and panels of your own.
 - **Column groups**: nested `children` in the column definitions, `columnGroupShow`, `openByDefault`, group state.
 - **Wide grids**: only columns in view have cells, unless `suppressColumnVirtualisation` is set.
 - **Events**: the ones listed in `src/types.ts`, delivered later and in AG Grid's order.
@@ -53,7 +60,7 @@ Unsupported options and column properties log one warning each, so a page says w
 
 ## Not there yet
 
-Cell range selection, clipboard, set filters, filter UI, editing, `autoSizeStrategy` with `continuous`,
+Set filters, filter UI, editing in cells, undo, `autoSizeStrategy` with `continuous`,
 the tool panel and drag zones for pivoting, `setPivotResultColumns`, `groupAggFiltering`,
 per-row heights, row animation, pagination, tree data, master/detail, other row models, other group
 display types, string expressions, framework wrappers, a published build.
@@ -67,7 +74,7 @@ their rows stay in memory until the grouping changes, and so do pivot keys until
 - `asyncTransactionWaitMillis` left unset applies batches once per frame, not every 50 ms. A set value is honoured.
 - A filter model set before any rows arrive applies at once; AG Grid queues it.
 - `getColumnGroupState` lists the groups you defined, without the nameless ones AG Grid adds to fill up its header.
-- A row whose cell was edited in place is filtered again at the next sort. AG Grid waits for the next filter.
+- `min` and `max` pass over `NaN`. In AG Grid they do unless it is the first value of the group.
 - When a cell edit changes whether a row can be selected, the header checkbox and the groups follow at once.
 - A Shift-click that ends with nothing selected raises `selectionChanged` too, so checkboxes never show an old state.
 - `checkboxSelection` and `headerCheckboxSelection` in a column do nothing next to a `rowSelection` object.
@@ -89,6 +96,11 @@ Compared with Enterprise:
 - Changing the pivot columns works with no row groups and a filter that lets nothing through. AG Grid ignores it.
 - Value column headers follow `pivotMode` at once, and `expandAll` raises `modelUpdated` once, not twice.
 - A filter on a value column goes by rows or by totals as things are now. AG Grid decides when the filter is set.
+- The totals in the status bar follow every change of the data. AG Grid's wait until the selection or the rows change.
+- A range grows while the grid scrolls at an edge, not only when the mouse moves.
+- Filling a column of no type from a number gives numbers. AG Grid makes texts of them.
+- After a paste gives a range another size, and after a pull at a handle, Shift goes on from the range as it is now.
+- `accumulatedRowIndex` counts rows. AG Grid gives the number of the column.
 - `filter: true` means a text, number or date filter. In Enterprise it means the set filter, which is not there yet.
 
 ## Working on it
@@ -110,13 +122,14 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/grid.ts`, `src/api.ts` | Options, transactions, events, column state, and the public API |
 | `src/pivot.ts`, `src/groups.ts` | The columns a pivot makes, and column groups |
 | `src/view.ts`, `src/css.ts` | Draws the rows in view, touching only cells that changed |
+| `src/ranges.ts`, `src/fill.ts`, `src/clipboard.ts`, `src/statusbar.ts` | Selecting cells, the handles, copy and paste, and totals of what is selected |
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
 | `test/engine.ts` | Random edits against a naive model |
-| `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
+| `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
-`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes` or `keys` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots` or `entSelection`, and `ONLY=17` for one run.
+`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes` or `keys` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entSelection` or `entRanges`, and `ONLY=17` for one run.
 
 ## Benchmark
 

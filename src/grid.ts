@@ -19,12 +19,16 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   processPivotResultColDef processPivotResultColGroupDef hidePaddedHeaderRows rowHeight headerHeight groupHeaderHeight pivotHeaderHeight pivotGroupHeaderHeight suppressColumnVirtualisation rowBuffer domLayout loading
   rowSelection selectionColumnDef rowMultiSelectWithClick suppressRowClickSelection suppressRowDeselection groupSelectsChildren
   groupSelectsFiltered isRowSelectable enableCellTextSelection
+  cellSelection enableRangeSelection suppressMultiRangeSelection enableRangeHandle enableFillHandle fillHandleDirection fillOperation suppressClearOnFillReduction
+  copyHeadersToClipboard copyGroupHeadersToClipboard clipboardDelimiter suppressCopyRowsToClipboard suppressCutToClipboard suppressClipboardPaste
+  suppressClipboardApi suppressLastEmptyLineOnPaste processCellForClipboard processHeaderForClipboard processGroupHeaderForClipboard
+  processCellFromClipboard processDataFromClipboard sendToClipboard readOnlyEdit statusBar
   pinnedTopRowData pinnedBottomRowData suppressMovableColumns suppressMoveWhenColumnDragging suppressDragLeaveHidesColumns
   colResizeDefault suppressAutoSize autoSizePadding skipHeaderOnAutoSize autoSizeStrategy processUnpinnedColumns
   navigateToNextCell tabToNextCell navigateToNextHeader tabToNextHeader suppressHeaderFocus suppressCellFocus enterNavigatesVertically
   suppressNoRowsOverlay suppressScrollOnNewData rowClass getRowClass rowClassRules rowStyle getRowStyle styleNonce`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
-const QUIET = new Set(`animateRows deltaSort debug suppressRowHoverHighlight
+const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug suppressRowHoverHighlight
   suppressAnimationFrame suppressContextMenu suppressMenuHide suppressChangeDetection
   suppressPropertyNamesCheck suppressColumnMoveAnimation suppressRowTransform suppressTouch
   suppressCsvExport suppressExcelExport suppressSetFilterByDefault suppressLoadingOverlay aggregateOnlyChangedColumns
@@ -199,7 +203,8 @@ export class Grid<T = any> {
     if (any('accentedSort')) this.sortChanged([]);
     // groups that are there stay open or closed as they are
     if (any('groupDefaultExpanded')) { this.staged = true; this.engine.invalidate(true); this.modelUpdated(); }
-    if (any('isExternalFilterPresent', 'doesExternalFilterPass')) this.staged = true;
+    if (any('isExternalFilterPresent', 'doesExternalFilterPass')) { this.settleEdits(); this.staged = true; }
+    if (any('statusBar')) this.view.status.configure();
     this.view.optionsChanged();
   }
 
@@ -228,7 +233,10 @@ export class Grid<T = any> {
   emit(type: EventName, extra: object = {}): void {
     if (this.destroyed) return;
     // the cell with the focus may be about anything after these
-    if (type === 'columnPivotModeChanged' || type === 'columnGroupOpened' || type === 'columnRowGroupChanged') this.view?.focus.clear();
+    if (type === 'columnPivotModeChanged' || type === 'columnGroupOpened' || type === 'columnRowGroupChanged') {
+      this.view?.focus.clear();
+      if (type !== 'columnGroupOpened') this.view?.ranges.clear();
+    }
     this.events.push(this.delivery(type, extra));
     if (this.eventTimer === 0) this.eventTimer = setTimeout(() => this.deliver(), 0) as unknown as number;
   }
@@ -613,11 +621,11 @@ export class Grid<T = any> {
       setTimeout(() => jobs.forEach(({ done }, i) => { try { done?.(results[i]); } catch (err) { reportError(err); } }), 0);
   }
 
-  /** Edits made in place wait until now to be sorted, filtered and grouped. */
-  private settleEdits(): void {
+  /** Edits made in place wait until now to be sorted, filtered and grouped, or only to be sorted. */
+  private settleEdits(sortOnly = false): void {
     if (this.resortLater) { this.resortLater = false; this.resort = true; }
-    for (const line of this.parked) this.engine.touchRow(line);
-    this.parked.clear();
+    for (const line of this.parked) if (sortOnly) this.engine.resortRow(line); else this.engine.touchRow(line);
+    if (!sortOnly) this.parked.clear();
     this.engine.placeGroups();
   }
 
@@ -630,13 +638,17 @@ export class Grid<T = any> {
     this.selection.edited(node);
   }
 
-  editCell(node: RowNode<T>, key: ColKey<T>, newValue: any): boolean {
+  editCell(node: RowNode<T>, key: ColKey<T>, newValue: any, source?: string): boolean {
     const column = this.column(key);
     if (!column || node.group || node.destroyed) return false;
     const oldValue = column.dataValue(node);
+    // whoever keeps the data hears of every edit, also of those that change nothing
+    if (!this.options.readOnlyEdit && !column.takes(node, newValue)) return false;
+    const about = { node, data: node.data, rowIndex: node.rowIndex, rowPinned: node.rowPinned, column, colDef: column.colDef, oldValue, newValue, source };
+    if (this.options.readOnlyEdit) { this.emit('cellEditRequest', { ...about, value: newValue }); return true; }
     if (!column.write(node, newValue)) return false;
     this.editInPlace(node);
-    const extra = { node, data: node.data, rowIndex: node.rowIndex, rowPinned: node.rowPinned, column, colDef: column.colDef, value: column.dataValue(node), oldValue, newValue, source: 'api' };
+    const extra = { ...about, value: column.dataValue(node) };
     const own = column.colDef.onCellValueChanged;
     if (own) setTimeout(() => own(this.event('cellValueChanged', extra)), 0);
     this.emit('cellValueChanged', extra);
@@ -656,8 +668,11 @@ export class Grid<T = any> {
   park(line: number): void { this.parked.add(line); }
 
   refresh(step = 'everything'): void {
-    this.settleEdits();
-    this.engine.invalidate(step === 'everything' || step === 'group' || step === 'map');
+    // the last step, which only lists the rows again as they are
+    if (step !== 'map') {
+      this.settleEdits(step === 'sort' || step === 'aggregate' || step === 'pivot' || step === 'filter_aggregates');
+      this.engine.invalidate(step === 'everything' || step === 'group');
+    }
     this.modelUpdated();
   }
 
@@ -777,6 +792,7 @@ export class Grid<T = any> {
     this.followValues();
     this.redefine = this.staged = true;
     if (!update) return;
+    this.settleEdits();
     this.relayout();
     if (kept.length < filters.length) this.emit('filterChanged', { columns: [], source: 'columnFilter' });
     this.emit('displayedColumnsChanged');
@@ -1183,7 +1199,7 @@ export class Grid<T = any> {
   }
 
   private sortChanged(columns: Column<T>[], source = 'api'): void {
-    this.settleEdits();
+    this.settleEdits(true);
     this.resort = true;
     this.view.headerChanged();
     this.emit('sortChanged', { columns, source });

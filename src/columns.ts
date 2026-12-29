@@ -1,7 +1,7 @@
 import type { Grid } from './grid';
 import type { RowNode } from './node';
 import { ColumnGroup } from './groups';
-import type { ColDef, ColGroupDef, ColumnState, IAggFunc, IAggFuncResult, SortDirection } from './types';
+import type { ColDef, ColGroupDef, ColumnState, EditableCallback, IAggFunc, IAggFuncResult, SortDirection } from './types';
 import { filterKind } from './filters';
 import { warnOnce } from './warn';
 
@@ -14,14 +14,15 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   initialWidth minWidth maxWidth flex initialFlex suppressSizeToFit sortable sort initialSort sortIndex initialSortIndex sortingOrder
   comparator filter filterParams filterValueGetter rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
   pivot initialPivot pivotIndex initialPivotIndex pivotComparator pivotSort initialPivotSort pivotKeys pivotValueColumn columnGroupShow
+  valueParser editable suppressPaste suppressFillHandle useValueFormatterForExport useValueParserForImport
   onCellClicked onCellDoubleClicked onCellValueChanged checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
   headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes pinned initialPinned lockPinned lockPosition lockVisible resizable
   suppressMovable suppressAutoSize suppressNavigable suppressKeyboardEvent suppressHeaderKeyboardEvent`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
 const COL_QUIET = new Set(`enableRowGroup enableValue enablePivot
   suppressHeaderMenuButton suppressHeaderFilterButton suppressHeaderContextMenu suppressColumnsToolPanel
-  suppressFiltersToolPanel suppressPaste suppressFillHandle allowedAggFuncs
-  chartDataType menuTabs useValueFormatterForExport useValueParserForImport unSortIcon`.split(/\s+/));
+  suppressFiltersToolPanel allowedAggFuncs
+  chartDataType menuTabs unSortIcon`.split(/\s+/));
 
 export class AggResult implements IAggFuncResult {
   constructor(readonly value: number | null, readonly count?: number) {}
@@ -31,6 +32,17 @@ export class AggResult implements IAggFuncResult {
 /** Whether two cell values look the same; a fresh wrapper around the same average does. */
 export const sameValue = (a: any, b: any): boolean =>
   a === b || (a instanceof AggResult && b instanceof AggResult && a.value === b.value) || (a !== a && b !== b);
+
+/** A date as in 2024-02-03 or 2024-02-03T10:20:30, or null when it is anything else. */
+export function readDate(text: any): Date | null {
+  const [, y, m, d, h = 0, min = 0, s = 0] = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/.exec(String(text ?? '')) ?? [];
+  if (y === undefined) return null;
+  const date = new Date(2000, 0, 1);
+  date.setFullYear(+y, +m - 1, +d);
+  if (date.getFullYear() !== +y || date.getMonth() !== +m - 1 || date.getDate() !== +d) return null;
+  date.setHours(+h < 24 ? +h : 0, +min < 60 ? +min : 0, +s < 60 ? +s : 0, 0);
+  return date;
+}
 
 const own = <T>(value: T | undefined, initial: T | undefined): T | undefined => (value !== undefined ? value : initial);
 const side = (pinned: ColDef['pinned']): 'left' | 'right' | null => (pinned === true || pinned === 'left' ? 'left' : pinned === 'right' ? 'right' : null);
@@ -123,7 +135,7 @@ export class Column<T = any> {
   private define(d: ColDef<T>): void {
     this.colDef = d;
     for (const k of Object.keys(d)) if (!COL_KEYS.has(k) && !COL_QUIET.has(k) && (d as any)[k]) warnOnce(`column option "${k}" is not supported yet`);
-    for (const k of ['valueGetter', 'valueFormatter', 'valueSetter'] as const)
+    for (const k of ['valueGetter', 'valueFormatter', 'valueSetter', 'valueParser'] as const)
       if (typeof d[k] === 'string') throw new Error(`gridstart: "${k}" on column "${this.colId}" must be a function; expressions are not supported`);
     this.path = d.field !== undefined && d.field.includes('.') && !this.grid.options.suppressFieldDotNotation ? d.field.split('.') : null;
   }
@@ -193,9 +205,56 @@ export class Column<T = any> {
     if (formatter) return formatter({ ...this.params(node), value }) ?? '';
     if (colDef.refData) return colDef.refData[value] ?? '';
     if (value == null) return '';
+    // numbers of groups may come as objects, and how many there are is a number for any type
+    if (this.dataType === 'number' && !(node?.group && typeof value === 'object') && (typeof value !== 'number' || Number.isNaN(value)) && !(node?.group && typeof value === 'bigint')) return 'Invalid Number';
     if (value instanceof Date && this.dataType === 'date')
       return Number.isNaN(value.getTime()) ? '' : `${pad(value.getFullYear(), 4)}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
     return Array.isArray(value) ? value.join(', ') : String(value);
+  }
+
+  /** Makes a value for this column of text, or of a value from another one: with its own parser, or by its type. */
+  parse(node: RowNode<T>, newValue: any): any {
+    const { colDef, dataType } = this;
+    if (this.valueColumn !== null) return this.valueColumn.parse(node, newValue);
+    // like formatters, one set for all columns gives way to the type's own
+    const shared = dataType !== null && this.userDef?.valueParser === undefined && colDef.valueParser === this.grid.options.defaultColDef?.valueParser;
+    if (colDef.valueParser && !shared) return colDef.valueParser({ ...this.params(node), oldValue: this.dataValue(node), newValue });
+    const blank = typeof newValue === 'string' && newValue.trim() === '';
+    switch (dataType) {
+      case 'number': return blank ? null : Number(newValue);
+      case 'text': return newValue === '' || newValue == null ? null : String(newValue);
+      case 'boolean': return newValue == null || blank ? null : String(newValue).toLowerCase() === 'true';
+      case 'date': return newValue instanceof Date ? newValue : readDate(newValue);
+      case 'dateString': return readDate(newValue) ? newValue : null;
+      case 'object': return null;
+      default: return newValue;
+    }
+  }
+  /** What a cell holds after it was cleared. */
+  emptied(node: RowNode<T>): any { return this.dataType === null && !this.colDef.valueParser ? null : this.parse(node, '') ?? null; }
+  /** Whether a value is of the column's type. */
+  private fits(value: any): boolean {
+    if (value == null) return true;
+    switch (this.dataType) {
+      case 'number': return typeof value === 'number';
+      case 'text': return typeof value === 'string';
+      case 'boolean': return typeof value === 'boolean';
+      case 'date': return value instanceof Date;
+      case 'dateString': return typeof value === 'string' && readDate(value) !== null;
+      default: return true;
+    }
+  }
+  private yes(what: boolean | EditableCallback<T> | undefined, node: RowNode<T>): boolean { return typeof what === 'function' ? what(this.params(node)) === true : what === true; }
+  isCellEditable(node: RowNode<T>): boolean { return !node.group && !this.service && this.yes(this.colDef.editable, node); }
+  isSuppressPaste(node: RowNode<T>): boolean { return this.yes(this.colDef.suppressPaste, node); }
+
+  /** Whether writing the value would change the cell. One of another type is turned down. */
+  takes(node: RowNode<T>, newValue: any): boolean {
+    if (this.valueColumn !== null) return this.valueColumn.takes(node, newValue);
+    if (this.dataValue(node) === newValue) return false;
+    if (this.fits(newValue)) return true;
+    warnOnce(`a ${typeof newValue} is no ${this.dataType} for column "${this.colId}"; the cell stays as it is`);
+    return false;
   }
 
   /** Writes a cell's value back into its row's data. */
@@ -203,7 +262,6 @@ export class Column<T = any> {
     const { colDef, path } = this;
     if (this.valueColumn !== null) return this.valueColumn.write(node, newValue);
     const oldValue = this.dataValue(node);
-    if (oldValue === newValue) return false;
     if (colDef.valueSetter) return colDef.valueSetter({ ...this.params(node), oldValue, newValue }) === true;
     if (colDef.field === undefined) return false;
     let at: any = node.data;

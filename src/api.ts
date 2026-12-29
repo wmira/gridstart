@@ -4,7 +4,7 @@ import { ColumnGroup, inner } from './groups';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, setWidths } from './widths';
-import type { ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
+import type { ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
 
 type Keys<T> = ColKey<T> | ColKey<T>[];
 
@@ -129,6 +129,19 @@ export class GridApi<T = any> {
     const { scroller, viewHeight } = this.#grid.view;
     return { top: scroller.scrollTop, bottom: scroller.scrollTop + viewHeight };
   }
+
+  // selected cells and the clipboard
+  getCellRanges(): CellRange<T>[] | null { return this.#grid.view.ranges.published(); }
+  addCellRange(params: CellRangeParams<T>): void { this.#grid.view.ranges.add(params); }
+  clearCellSelection(): void { this.#grid.view.ranges.clear(); }
+  clearRangeSelection(): void { this.clearCellSelection(); }
+  copyToClipboard(params?: CopyParams): void { this.#grid.view.clipboard.copy(params); }
+  cutToClipboard(_params?: CopyParams, source: 'api' | 'ui' = 'api'): void { this.#grid.view.clipboard.cut(source); }
+  copySelectedRowsToClipboard(params?: CopyRowsParams<T>): void { this.#grid.view.clipboard.copyRows(params); }
+  copySelectedRangeToClipboard(params?: CopyParams): void { this.#grid.view.clipboard.copyRanges(params); }
+  copySelectedRangeDown(): void { this.#grid.view.clipboard.copyDown(); }
+  pasteFromClipboard(): void { this.#grid.view.clipboard.pasteFromApi(); }
+  getStatusPanel<P = IStatusPanelComp<T>>(key: string): P | undefined { return this.#grid.view.status.get(key) as P | undefined; }
 
   // drawing
   refreshCells(params: { rowNodes?: RowNode<T>[]; columns?: ColKey<T>[]; force?: boolean } = {}): void {

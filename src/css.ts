@@ -4,12 +4,12 @@
  * after it, wrapped in :where, so any rule of the page's own wins.
  */
 export const CSS = `
-.gridstart.ag-root-wrapper{display:block;position:relative;height:100%;width:auto;overflow:hidden;box-sizing:border-box}
+.gridstart.ag-root-wrapper{display:flex;flex-direction:column;position:relative;height:100%;width:auto;overflow:hidden;box-sizing:border-box}
 .gridstart.ag-root-wrapper *{box-sizing:border-box}
 .gridstart.gridstart [hidden]{display:none}
-.gridstart.gridstart .ag-body-viewport{display:block;position:relative;width:auto;height:100%;overflow:auto;overflow-anchor:none}
+.gridstart.gridstart .ag-body-viewport{display:block;position:relative;flex:1 1 0;min-height:0;width:auto;height:auto;overflow:auto;overflow-anchor:none}
 .gridstart.gridstart.ag-layout-auto-height{height:auto}
-.gridstart.gridstart.ag-layout-auto-height .ag-body-viewport{height:auto;overflow-y:hidden}
+.gridstart.gridstart.ag-layout-auto-height .ag-body-viewport{flex:none;overflow-y:hidden}
 .gridstart.gridstart .ag-header{display:block;position:sticky;top:0;z-index:2;min-width:100%;min-height:0;overflow:visible}
 .gridstart.gridstart .ag-header-row{display:flex;position:relative;width:100%;overflow:visible}
 .gridstart.gridstart :is(.ag-header-cell,.ag-header-group-cell){display:flex;position:absolute;top:0;height:100%;align-items:center;overflow:hidden;overflow:clip}
@@ -42,6 +42,10 @@ export const CSS = `
 .gridstart.gridstart :is(.ag-selection-checkbox,.ag-header-select-all) .ag-checkbox-input{position:relative;width:16px;height:16px;margin:0;opacity:1;appearance:auto;accent-color:var(--ag-accent-color,#2196f3);cursor:pointer}
 .gridstart.gridstart :is(.ag-selection-checkbox,.ag-header-select-all) .ag-checkbox-input:disabled{cursor:auto}
 .gridstart.gridstart .ag-group-value{overflow:hidden;text-overflow:ellipsis}
+.gridstart.gridstart :is(.ag-fill-handle,.ag-range-handle){display:block;position:absolute;right:-1px;bottom:-1px;z-index:3;width:6px;height:6px}
+.gridstart.gridstart .ag-status-bar{display:flex;flex:none;justify-content:space-between;overflow:hidden}
+.gridstart.gridstart :is(.ag-status-bar-left,.ag-status-bar-center,.ag-status-bar-right,.ag-status-panel-aggregations){display:inline-flex;align-items:center}
+.gridstart.gridstart .ag-status-bar .ag-hidden{display:none}
 .gridstart.gridstart .ag-overlay{display:grid;position:absolute;inset:0;place-items:center;pointer-events:none}
 .gridstart.gridstart .ag-overlay[hidden]{display:none}
 
@@ -79,5 +83,21 @@ export const CSS = `
 :where(.gridstart-ghost-hides){opacity:.6;text-decoration:line-through}
 :where(.gridstart .ag-right-aligned-cell){text-align:right;font-variant-numeric:tabular-nums}
 :where(.gridstart .ag-group-toggle,.gridstart .ag-header-expand-icon){flex:none;width:20px;height:20px;padding:0;border:0;border-radius:3px;background:none;color:inherit;font:inherit;line-height:20px;cursor:pointer}
+:where(.gridstart .ag-cell-range-selected){background-color:var(--ag-range-selection-background-color,color-mix(in srgb,transparent,var(--ag-accent-color,#2196f3) 16%))}
+:where(.gridstart .ag-cell-range-selected-2){background-color:color-mix(in srgb,transparent,var(--ag-accent-color,#2196f3) 28%)}
+:where(.gridstart .ag-cell-range-selected-3){background-color:color-mix(in srgb,transparent,var(--ag-accent-color,#2196f3) 40%)}
+:where(.gridstart .ag-cell-range-selected-4){background-color:color-mix(in srgb,transparent,var(--ag-accent-color,#2196f3) 52%)}
+:where(.gridstart :is(.ag-cell-range-top,.ag-selection-fill-top)){--gs-t:1px}
+:where(.gridstart :is(.ag-cell-range-right,.ag-selection-fill-right)){--gs-r:-1px}
+:where(.gridstart :is(.ag-cell-range-bottom,.ag-selection-fill-bottom)){--gs-b:-2px}
+:where(.gridstart :is(.ag-cell-range-left,.ag-selection-fill-left)){--gs-l:1px}
+:where(.gridstart :is(.ag-cell-range-selected,.ag-selection-fill-top,.ag-selection-fill-right,.ag-selection-fill-bottom,.ag-selection-fill-left)){--gs-edge:var(--ag-range-selection-border-color,var(--ag-accent-color,#2196f3));box-shadow:inset 0 var(--gs-t,0px) var(--gs-edge),inset var(--gs-r,0px) 0 var(--gs-edge),inset 0 var(--gs-b,0px) var(--gs-edge),inset var(--gs-l,0px) 0 var(--gs-edge)}
+:where(.gridstart :is(.ag-fill-handle,.ag-range-handle)){background:var(--ag-range-selection-border-color,var(--ag-accent-color,#2196f3))}
+:where(.gridstart .ag-fill-handle){cursor:crosshair}
+:where(.gridstart .ag-range-handle){cursor:nwse-resize}
+:where(.gridstart .ag-header-range-highlight){background:var(--ag-range-header-highlight-color,color-mix(in srgb,var(--gs-bg),var(--ag-accent-color,#2196f3) 24%))}
+:where(.gridstart .ag-status-bar:not([hidden])){min-height:32px;padding:0 var(--ag-cell-horizontal-padding,16px);border-top:1px solid var(--gs-line);font-size:.93em}
+:where(.gridstart .ag-status-name-value){margin:0 8px;white-space:nowrap}
+:where(.gridstart .ag-status-name-value-value){font-weight:600;font-variant-numeric:tabular-nums}
 :where(.gridstart .ag-group-child-count){opacity:.7}
 `;

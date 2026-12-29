@@ -1,4 +1,5 @@
 import type { Column } from './columns';
+import { Clipboard } from './clipboard';
 import { Drag } from './drag';
 import { Focus } from './focus';
 import { AUTO_COLUMN, sameValue } from './columns';
@@ -6,7 +7,9 @@ import { CSS } from './css';
 import type { Grid } from './grid';
 import type { HeaderGroup } from './groups';
 import type { RowNode } from './node';
-import type { CellStyle, CheckboxCallback, ColDef, ColGroupDef, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
+import { Ranges } from './ranges';
+import { StatusBar } from './statusbar';
+import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
 import { warnOnce } from './warn';
 import { flexColumns } from './widths';
 
@@ -36,6 +39,8 @@ export interface Cell<T = any> {
   styles: string[];
   /** Not drawn yet. */
   fresh: boolean;
+  /** What it was last marked with for the ranges it is in. */
+  shade: number;
 }
 export interface Row<T = any> {
   el: HTMLElement;
@@ -56,6 +61,10 @@ export interface Row<T = any> {
   styles: string[];
   /** Whether any cell is. */
   fresh: boolean;
+  /** For which state of the ranges and at which place its cells were last marked, and whether any is. */
+  shade: number;
+  shadedAt: number;
+  shaded: boolean;
 }
 
 /** A header on display. */
@@ -106,6 +115,11 @@ export class View<T = any> {
   private fixed: Record<'top' | 'bottom', Row<T>[]> = { top: [], bottom: [] };
   readonly focus: Focus<T>;
   readonly drag: Drag<T>;
+  readonly ranges: Ranges<T>;
+  readonly clipboard: Clipboard<T>;
+  readonly status: StatusBar<T>;
+  /** The state of the ranges that the headers were last marked for. */
+  private headsAt = -1;
   private overlay = div('ag-overlay');
   private style = document.createElement('style');
   /** The columns on display, and those of each section with its width. */
@@ -141,12 +155,15 @@ export class View<T = any> {
     const { root, scroller, header, body, overlay, style, pens } = this;
     this.focus = new Focus(grid, this);
     this.drag = new Drag(grid, this);
+    this.ranges = new Ranges(grid, this);
+    this.clipboard = new Clipboard(grid, this);
+    this.status = new StatusBar(grid, this);
     root.setAttribute('grid-id', grid.id);
     if (grid.options.styleNonce) style.nonce = grid.options.styleNonce;
     style.textContent = CSS;
     overlay.setAttribute('role', 'status');
     scroller.append(header, pens.top, body, pens.bottom);
-    root.append(style, this.focus.before, scroller, this.focus.after, overlay);
+    root.append(style, this.focus.before, scroller, this.focus.after, this.status.el, overlay);
     host.append(root);
     const at = { left: 0 };
     scroller.addEventListener('scroll', () => {
@@ -179,6 +196,8 @@ export class View<T = any> {
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     this.drag.stop();
+    this.ranges.destroy();
+    this.status.destroy();
     for (const r of this.everyRow()) this.empty(r);
     this.root.remove();
   }
@@ -294,6 +313,7 @@ export class View<T = any> {
     for (const el of [header, body, pens.top, pens.bottom]) el.style.width = width;
     root.style.setProperty('--gs-left', `${this.widths.left}px`);
     this.padScroll();
+    this.ranges.follow();
   }
   /** Tells the browser what covers the rows, for when it scrolls to something itself. */
   private padScroll(): void {
@@ -324,6 +344,7 @@ export class View<T = any> {
     for (const c of this.drawn) leaf.put(this.columnHeader(c, rows.length - (c.group === null ? 0 : c.group.level + 1), sorted, rows.length), c.pinned);
     header.replaceChildren(...rows, leaf.el);
     this.markHeader();
+    this.ranges.markHeads();
     // the headers are other elements now
     this.focus.restoreHeader(focused, inside);
   }
@@ -386,8 +407,9 @@ export class View<T = any> {
     text.className = 'ag-header-group-text';
     text.textContent = def.headerName ?? '';
     label.append(text);
+    if (this.ranges.on) el.addEventListener('click', (e) => { if (this.ranges.rules.columns && !(e.target as Element).closest('button')) this.ranges.columns(columns, e); });
     const toggle = () => { if (g.expandable) grid.openGroups([{ groupId: g.groupId, open: !g.expanded }]); };
-    const head: Head<T> = { el, level, column: null, group: header, press: toggle, tick: null };
+    const head: Head<T> = { el, level, column: null, group: header, press: (e) => { if (this.ranges.on && this.ranges.rules.columns && !e.altKey) this.ranges.columns(columns, e); else toggle(); }, tick: null };
     this.heads.push(head);
     if (g.expandable) {
       const button = document.createElement('button');
@@ -448,14 +470,16 @@ export class View<T = any> {
     }
     el.classList.toggle('ag-header-cell-filtered', c.isFilterActive());
     el.append(label);
+    const selects = (e: MouseEvent | KeyboardEvent) => this.ranges.on && this.ranges.rules.columns && !e.altKey;
     const press = (e: MouseEvent) => {
       const { alwaysMultiSort, suppressMultiSort, multiSortKey } = grid.options;
       const add = !suppressMultiSort && (alwaysMultiSort === true || (multiSortKey === 'ctrl' ? e.ctrlKey || e.metaKey : e.shiftKey));
-      grid.clickSort(c, add);
+      if (selects(e)) this.ranges.columns([c], e);
+      else grid.clickSort(c, add);
       grid.emit('columnHeaderClicked', { column: c });
     };
     el.onclick = press;
-    const head: Head<T> = { el, level, column: c, group: null, press: (e) => grid.clickSort(c, e.shiftKey), tick };
+    const head: Head<T> = { el, level, column: c, group: null, press: (e) => { if (selects(e)) this.ranges.columns([c], e); else grid.clickSort(c, e.shiftKey); }, tick };
     this.heads.push(head);
     this.drag.attach(head);
     return el;
@@ -517,6 +541,7 @@ export class View<T = any> {
       if (!r.node || (nodes && !nodes.includes(r.node))) continue;
       for (const c of r.cells) if (!cols || cols.includes(c.col)) this.drawCell(c, r.node, r.pos, force, false);
     }
+    this.ranges.handle.place();
   }
 
   /** The height left for rows that scroll. */
@@ -533,6 +558,7 @@ export class View<T = any> {
     focus.note();
     focus.settle(e.displayed);
     const held = focus.note() && focus.cell !== null;
+    this.ranges.prepare();
     const h = grid.rowHeight;
     const buffer = grid.options.rowBuffer ?? 10;
     body.style.height = `${e.displayed * h}px`;
@@ -587,6 +613,9 @@ export class View<T = any> {
     for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); }
     this.keepFocused();
     focus.follow();
+    this.ranges.handle.place();
+    if (this.headsAt !== this.ranges.version) { this.headsAt = this.ranges.version; this.ranges.markHeads(); }
+    this.status.update();
 
     this.root.setAttribute('aria-rowcount', String(e.displayed + this.groupRows.length + 1 + grid.pinnedRows.top.length + grid.pinnedRows.bottom.length));
     this.root.setAttribute('aria-colcount', String(this.columns.length));
@@ -618,6 +647,7 @@ export class View<T = any> {
 
   /** Writes into a row what is new about it since it was last drawn. */
   private drawRow(r: Row<T>, n: RowNode<T>, version: number, fresh: boolean): void {
+    this.ranges.shade(r);
     if (r.version === version && !fresh && !r.fresh) { this.markRow(r); return; }
     const full = fresh || r.version === -1;
     const changed = r.version !== version;
@@ -677,13 +707,14 @@ export class View<T = any> {
   private newRow(): Row<T> {
     const el = div('ag-row', 'row');
     el.tabIndex = -1;
-    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false };
+    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false };
     this.fitCells(r);
     return r;
   }
 
   /** Adds and removes cells until they are those of the columns in view; the others stay as they are. */
   private fitCells(r: Row<T>): void {
+    r.shade = -1;
     const { selection } = this.grid;
     const old = new Map(r.cells.map((c) => [c.col, c]));
     for (const side of ['left', 'right'] as const) {
@@ -708,7 +739,7 @@ export class View<T = any> {
         // a click on a cell leaves the focus there, for the keys that follow
         if (!this.grid.options.suppressCellFocus) el.tabIndex = -1;
         const box = boxed ? checkbox('ag-selection-checkbox') : null;
-        c = { el, into: box ? document.createElement('span') : el, box, boxed, col, value: undefined, text: null, comp: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true };
+        c = { el, into: box ? document.createElement('span') : el, box, boxed, col, value: undefined, text: null, comp: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0 };
         r.fresh = true;
       }
       c.el.setAttribute('aria-colindex', String(col.ariaIndex));
@@ -962,20 +993,61 @@ export class View<T = any> {
     return out;
   }
 
-  /** Space on a cell selects its row, Ctrl+A selects all of them. */
+  /** The cell at a place on the screen, or the nearest one when that is outside. */
+  cellUnder(x: number, y: number): CellPosition<T> | null {
+    const { scroller, widths, body, root, centre, columns } = this;
+    const box = scroller.getBoundingClientRect();
+    const left = box.left + scroller.clientLeft;
+    const top = box.top + scroller.clientTop;
+    const within = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
+    const px = within(x, left + 1, left + Math.min(scroller.clientWidth, widths.left + widths.centre + widths.right) - 1);
+    let py = within(y, top + this.headerHeight + 1, top + scroller.clientHeight - 1);
+    if (this.grid.pinnedRows.bottom.length === 0) py = Math.min(py, body.getBoundingClientRect().top + this.grid.synced().displayed * this.grid.rowHeight - 1);
+    const el = (root.getRootNode() as Document | ShadowRoot).elementFromPoint(px, py);
+    const r = el && root.contains(el) ? this.rowOf(el) : undefined;
+    if (!r?.node) return null;
+    const column = r.cells.find((c) => c.el.contains(el))?.col ?? centre[centre.length - 1] ?? columns[columns.length - 1];
+    return { rowIndex: r.pos, rowPinned: r.node.rowPinned, column };
+  }
+
+  /** Which edges of the scrolling rows a place on the screen is near, or beyond: sideways and up or down, -1, 0 or 1. */
+  edgesAt(x: number, y: number): [number, number] {
+    const { scroller, widths } = this;
+    const box = scroller.getBoundingClientRect();
+    const at = (v: number, lo: number, hi: number) => (v < lo + 20 ? -1 : v > hi - 20 ? 1 : 0);
+    return [at(x, box.left + widths.left, box.left + scroller.clientWidth - widths.right), at(y, box.top + this.headerHeight + this.penHeight('top'), box.top + scroller.clientHeight - this.penHeight('bottom'))];
+  }
+
+  /** Scrolls by so much when a drag is at an edge of the rows. True if that moved anything. */
+  scrollBeside(x: number, y: number, by: number): boolean {
+    const { scroller } = this;
+    const { scrollLeft, scrollTop } = scroller;
+    const [across, down] = this.edgesAt(x, y);
+    scroller.scrollLeft += across * by;
+    scroller.scrollTop += down * by;
+    if (scroller.scrollLeft === scrollLeft && scroller.scrollTop === scrollTop) return false;
+    this.paint();
+    return true;
+  }
+
+  /** Keys for the clipboard and Delete; Space on a cell selects its row, Ctrl+A selects all cells or rows. */
   pressed(e: KeyboardEvent): void {
     const target = e.target as HTMLElement;
     const { selection } = this.grid;
     const { mode, all, byColumn } = selection.rules;
     // it would scroll the rows
     if (e.key === ' ' && target.matches('.ag-cell,.ag-row')) e.preventDefault();
-    if (mode === null || target.isContentEditable || /^(TEXTAREA|SELECT)$/.test(target.tagName) || (target instanceof HTMLInputElement && target.type !== 'checkbox')) return;
+    if (target.isContentEditable || /^(TEXTAREA|SELECT)$/.test(target.tagName) || (target instanceof HTMLInputElement && target.type !== 'checkbox')) return;
+    if (this.clipboard.pressed(e)) { e.preventDefault(); return; }
     const held = e.ctrlKey || e.metaKey;
+    const every = held && !e.altKey && e.key.toLowerCase() === 'a';
+    if (every && this.ranges.on && !(mode === 'multi' && selection.rules.ctrlA)) { this.ranges.all(); e.preventDefault(); return; }
+    if (mode === null) return;
     if (e.key === ' ' && !held && !e.altKey && target.classList.contains('ag-cell')) {
       e.preventDefault();
       const r = this.rowOf(target);
       if (r?.node) selection.act(r.node, e, 'spaceKey');
-    } else if (held && !e.altKey && e.key.toLowerCase() === 'a' && (mode === 'multi' || byColumn)) selection.selectAll(all, 'keyboardSelectAll');
+    } else if (every && (mode === 'multi' || byColumn)) selection.selectAll(all, 'keyboardSelectAll');
     else return;
     e.preventDefault();
   }

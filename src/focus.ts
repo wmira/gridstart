@@ -131,8 +131,8 @@ export class Focus<T = any> {
     this.marked = [el, row];
   }
 
-  /** `browser` moves the browser's focus there too. */
-  set(to: CellPosition<T>, browser: boolean, sourceEvent?: Event): void {
+  /** `browser` moves the browser's focus there too, and unless told to be still scrolls to it. */
+  set(to: CellPosition<T>, browser: boolean, sourceEvent?: Event, still = false): void {
     if (!to.column) { this.cell = null; this.mark(); return; }
     const { rowIndex, rowPinned, column } = to;
     this.cell = { rowIndex, rowPinned: rowPinned ?? null, column };
@@ -142,9 +142,9 @@ export class Focus<T = any> {
     this.had = this.taking = true;
     this.view.paint();
     this.taking = false;
-    this.bring(this.cell);
+    if (!still) this.bring(this.cell);
   }
-  private tell(forceBrowserFocus: boolean, sourceEvent?: Event, preventScrollOnBrowserFocus = false): void {
+  tell(forceBrowserFocus: boolean, sourceEvent?: Event, preventScrollOnBrowserFocus = false): void {
     const told = { ...this.cell!, isFullWidthCell: false };
     this.grid.emit('cellFocused', { ...told, ...(this.told ? { previousParams: this.told } : {}), forceBrowserFocus, preventScrollOnBrowserFocus, sourceEvent });
     this.told = told;
@@ -182,7 +182,7 @@ export class Focus<T = any> {
     this.grid.emit('cellFocusCleared', { rowIndex, rowPinned, column, isFullWidthCell: false });
   }
 
-  private nodeAt({ rowIndex, rowPinned }: CellPosition<T>): RowNode<T> | undefined {
+  nodeAt({ rowIndex, rowPinned }: CellPosition<T>): RowNode<T> | undefined {
     return rowPinned !== null ? this.pinned(rowPinned)[rowIndex] : this.grid.api.getDisplayedRowAtIndex(rowIndex);
   }
   private open(at: CellPosition<T>): boolean {
@@ -204,7 +204,7 @@ export class Focus<T = any> {
     return null;
   }
 
-  private next(key: string, from: CellPosition<T>): CellPosition<T> | null {
+  next(key: string, from: CellPosition<T>): CellPosition<T> | null {
     let at: CellPosition<T> | null = from;
     do {
       if (key === 'ArrowUp' || key === 'ArrowDown') {
@@ -220,23 +220,38 @@ export class Focus<T = any> {
 
   private sideways(c: Column<T>, by: 1 | -1): Column<T> | undefined { return c.index < 0 ? undefined : this.view.columns[c.index + by]; }
 
+  /** Takes the browser's focus back to the cell, from a header or from outside. */
+  take(): void {
+    const el = this.there ? this.element() : null;
+    if (el !== null && el !== this.active) { this.header = null; this.quiet = true; el.focus({ preventScroll: true }); this.quiet = false; }
+  }
+
+  /** Tells of the focus once more, without moving it. */
+  again(e: Event): void { if (this.there) this.set(this.cell!, true, e, true); }
+
   private reveal(at: CellPosition<T>): void {
     if (at.rowPinned === null) this.view.showRow(at.rowIndex, null);
     this.view.showColumn(at.column);
   }
 
   /** Goes to a cell, or to the header for a row above the first. */
-  private go(to: CellPosition<T>): boolean {
+  private go(to: CellPosition<T>, tabbed = false): boolean {
     if (to.rowIndex < 0) return this.goHeader({ headerRowIndex: this.headerRows + to.rowIndex, column: to.column }, -1);
+    const { ranges } = this.view;
     this.reveal(to);
+    if (tabbed) ranges.only(to);
     this.set(to, true);
+    if (!tabbed) ranges.only(to);
     return true;
   }
 
   private onMouseDown(e: MouseEvent): void {
     const r = this.view.rowOf(e.target as Element);
     const cell = r?.cells.find((c) => c.el.contains(e.target as Node));
-    if (r?.node && cell) this.set({ rowIndex: r.pos, rowPinned: r.node.rowPinned, column: cell.col }, false, e);
+    if (!r?.node || !cell) return;
+    const at = { rowIndex: r.pos, rowPinned: r.node.rowPinned, column: cell.col };
+    if (this.view.ranges.on) this.view.ranges.down(e, at);
+    else this.set(at, false, e);
   }
 
   private onCellKey(e: KeyboardEvent): void {
@@ -253,7 +268,9 @@ export class Focus<T = any> {
     }
     const { node } = r;
     const at: CellPosition<T> = { rowIndex: r.pos, rowPinned: node.rowPinned, column: col };
-    if (!col.colDef.suppressKeyboardEvent?.({ ...col.params(node), event: e, editing: false } as any)) {
+    const left = col.colDef.suppressKeyboardEvent?.({ ...col.params(node), event: e, editing: false } as any) === true;
+    this.view.clipboard.mute = left;
+    if (!left) {
       const took = this.cellKey(e, at, node);
       if (took) e.preventDefault();
       else if (took === false) this.view.pressed(e);
@@ -269,6 +286,7 @@ export class Focus<T = any> {
     const plain = !held && !e.altKey;
     if (key === 'Tab') return this.tabbed(e, at);
     if (ARROWS.has(key)) {
+      if (e.shiftKey && !e.altKey && view.ranges.on) { view.ranges.stretch(key, held); return true; }
       if (held && !e.altKey) this.jump(key, at);
       else this.arrow(key, at, e);
       return true;
@@ -358,7 +376,7 @@ export class Focus<T = any> {
       if (!this.open(to) && to === at) return false;
       at = to;
       if (!this.open(at)) continue;
-      return this.go(at);
+      return this.go(at, true);
     }
   }
 
@@ -495,6 +513,7 @@ export class Focus<T = any> {
     const def: any = head.column ? head.column.colDef : head.group!.group.def;
     if (def.suppressHeaderKeyboardEvent?.({ api: grid.api, context: grid.options.context, event: e, column, colDef: def, headerRowIndex: head.level })) return;
     const own = this.active === head.el;
+    if (own && view.clipboard.copies(e)) { e.preventDefault(); return; }
     const sideways = key === 'ArrowLeft' || key === 'ArrowRight';
     if (own && sideways && (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)) {
       e.preventDefault();

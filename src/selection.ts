@@ -21,11 +21,13 @@ interface Rules<T> {
   headerBox: boolean;
   boxesInGroupColumn: boolean;
   hideDisabled: boolean;
+  /** Ctrl+A is about rows also where cells can be selected. */
+  ctrlA: boolean;
   /** Columns say for themselves whether they have checkboxes, as before `rowSelection` was an object. */
   byColumn: boolean;
 }
 
-const KNOWN = new Set(['mode', 'enableClickSelection', 'enableSelectionWithoutKeys', 'checkboxes', 'checkboxLocation', 'hideDisabledCheckboxes', 'isRowSelectable', 'groupSelects', 'selectAll', 'headerCheckbox', 'ctrlASelectsRows']);
+const KNOWN = new Set(['mode', 'enableClickSelection', 'enableSelectionWithoutKeys', 'checkboxes', 'checkboxLocation', 'hideDisabledCheckboxes', 'isRowSelectable', 'groupSelects', 'selectAll', 'headerCheckbox', 'ctrlASelectsRows', 'copySelectedRows']);
 
 function read<T>(grid: Grid<T>): Rules<T> {
   const o = grid.options;
@@ -41,14 +43,14 @@ function read<T>(grid: Grid<T>): Rules<T> {
       groups: multi?.groupSelects === 'descendants' ? 'rows' : multi?.groupSelects === 'filteredDescendants' ? 'filteredRows' : 'self',
       all: multi?.selectAll ?? 'all', selectable: s.isRowSelectable,
       boxes: s.checkboxes ?? true, headerBox: multi !== undefined && (multi.headerCheckbox ?? true),
-      boxesInGroupColumn: s.checkboxLocation === 'autoGroupColumn', hideDisabled: s.hideDisabledCheckboxes === true, byColumn: false,
+      boxesInGroupColumn: s.checkboxLocation === 'autoGroupColumn', hideDisabled: s.hideDisabledCheckboxes === true, ctrlA: multi?.ctrlASelectsRows === true, byColumn: false,
     };
   }
   return {
     mode: s === 'multiple' ? 'multi' : s === 'single' ? 'single' : null,
     clickOn: !o.suppressRowClickSelection, clickOff: !o.suppressRowDeselection, loose: o.rowMultiSelectWithClick === true,
     groups: !o.groupSelectsChildren ? 'self' : o.groupSelectsFiltered ? 'filteredRows' : 'rows',
-    all: 'all', selectable: o.isRowSelectable, boxes: false, headerBox: false, boxesInGroupColumn: false, hideDisabled: false, byColumn: true,
+    all: 'all', selectable: o.isRowSelectable, boxes: false, headerBox: false, boxesInGroupColumn: false, hideDisabled: false, ctrlA: false, byColumn: true,
   };
 }
 

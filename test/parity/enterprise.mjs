@@ -1,4 +1,4 @@
-/** node test/parity/enterprise.mjs [entGroups|entPivots|entSelection]: (FROM=n for other seeds, ONLY=n for one run in full) against AG Grid Enterprise, with the licence in .env. */
+/** node test/parity/enterprise.mjs [entGroups|entPivots|entSelection|entRanges]: (FROM=n for other seeds, ONLY=n for one run in full) against AG Grid Enterprise, with the licence in .env. */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { launch, serve } from '../../scripts/chrome.mjs';
@@ -16,21 +16,24 @@ const server = await serve({ '/': ['text/html', () => page], '/page.js': ['text/
 const chrome = await launch();
 let bad = 0;
 try {
-  await Promise.all(['entGroups', 'entPivots', 'entSelection'].filter((n) => !process.argv[2] || process.argv[2] === n).map(async (name) => {
+  await Promise.all([['entGroups'], ['entPivots'], ['entSelection'], ...(process.env.ONLY ? [0] : [0, 3, 6, 9, 12]).map((at) => ['entRanges', at])].filter(([n]) => !process.argv[2] || process.argv[2] === n).map(async ([name, at = 0]) => {
     const tab = await chrome.open(`${server.origin}/`);
     await tab.ready(name);
+    if (name === 'entRanges') await tab.takeInput();
     await tab.evaluate(`license(${JSON.stringify(key)})`);
     // one run, with everything that led up to it
-    if (process.env.ONLY) await tab.evaluate('ONLY = 1; STEPS = 99');
-    const results = await tab.evaluate(`${name}(${Number(process.env.ONLY ?? process.env.FROM ?? 1)})`);
+    if (process.env.ONLY) await tab.evaluate('ONLY = 1; STEPS = 99; TRACE = []');
+    const results = await tab.evaluate(`${name}(${Number(process.env.ONLY ?? process.env.FROM ?? 1) + at})`);
+    if (process.env.TRACE) console.log((await tab.evaluate('TRACE')).join('\n'));
     const failed = results.filter((r) => r.failed);
     bad += failed.length;
     for (const r of failed) console.log(hide(`${name}, ${r.name}: ${r.failed}`));
     const licence = [...tab.errors, ...tab.logs].filter((e) => /licen[sc]e|trial/i.test(e));
     if (licence.length > 0) console.log(`${name}, about the licence:`, hide([...new Set(licence)].join(' ')).replace(/[*\s]+/g, ' ').slice(0, 400));
-    const errors = tab.errors.filter((e) => !/AG Grid: |licen[sc]e|trial|^\*+/i.test(e));
+    // where in its code AG Grid Enterprise fell over is not for us to read; with ranges it does so often, and our own errors are told as steps
+    const errors = (name === 'entRanges' ? [] : tab.errors).map((e) => String(e).split(/\n\s+at /)[0]).filter((e) => !/AG Grid: |licen[sc]e|trial|^\*+/i.test(e));
     if (errors.length > 0) { bad++; console.log(`${name}, page errors:`, hide([...new Set(errors)].slice(0, 3).join('\n')).slice(0, 900)); }
-    console.log(`${name}: ${results.length - failed.length} of ${results.length} ok`);
+    console.log(`${name}: ${results.length - failed.length} of ${results.length} ok${results.some((r) => r.cut) ? `, ${results.filter((r) => r.cut).length} of them only up to where AG Grid itself crashed` : ''}`);
   }));
 } finally {
   await chrome.close();
