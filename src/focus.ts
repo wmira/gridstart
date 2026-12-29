@@ -3,7 +3,7 @@ import type { Grid } from './grid';
 import type { ColumnGroup } from './groups';
 import type { RowNode } from './node';
 import type { CellPosition, HeaderPosition } from './types';
-import { div, type Head, type View } from './view';
+import { div, type Head, type Row, type View } from './view';
 import { sizing, takesNext } from './widths';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
@@ -56,6 +56,9 @@ export class Focus<T = any> {
     this.after.addEventListener('focus', (e) => { if (!this.quiet && !this.inside(e) && !this.enterBackwards()) this.leave(true); });
   }
 
+  /** Takes the focus as if it came in by Tab. False if there is nothing to have it. */
+  come(backwards: boolean): boolean { return backwards ? this.enterBackwards() : this.enter(); }
+
   /** The focus is on its way out rather than in. */
   private inside(e: FocusEvent): boolean { return e.relatedTarget !== this.before && e.relatedTarget !== this.after && this.view.root.contains(e.relatedTarget as Node | null); }
   private get active(): Element | null { return (this.view.root.getRootNode() as Document | ShadowRoot).activeElement; }
@@ -68,10 +71,12 @@ export class Focus<T = any> {
 
   /** Called before anything is drawn again, which may take the element with the focus away. */
   note(): boolean {
-    if (this.cell !== null && !this.had) this.had = this.active !== null && this.marked[0]?.contains(this.active) === true;
+    if (this.cell !== null && !this.had) this.had = this.active !== null && this.marked[0]?.contains(this.active) === true && !this.elsewhere(this.active);
     return this.had;
   }
 
+  /** Whether something is in a grid inside this one. */
+  elsewhere(el: Element): boolean { return el.closest('.gridstart') !== this.view.root; }
   private inRows(el: Element | null): boolean { return el !== null && !this.view.header.contains(el) && this.view.root.contains(el) && el.closest('.ag-row') !== null; }
 
   /** A row is about to show another node, which the focus on it was not for. */
@@ -255,17 +260,21 @@ export class Focus<T = any> {
   private go(to: CellPosition<T>, tabbed = false, far = false): boolean {
     if (to.rowIndex < 0) return this.goHeader({ headerRowIndex: this.headerRows + to.rowIndex, column: to.column }, -1);
     const { ranges } = this.view;
+    const from = this.cell;
     this.reveal(to, far);
     if (tabbed) ranges.only(to);
     this.set(to, true);
     if (!tabbed) ranges.only(to);
+    const node = this.nodeAt(to);
+    // the keys that go far only go to the row
+    if (node?.detail && !far) this.grid.details.enter(node, from !== null && from.rowPinned === to.rowPinned && from.rowIndex > to.rowIndex);
     return true;
   }
 
   private onMouseDown(e: MouseEvent): void {
     const r = this.view.rowOf(e.target as Element);
     const cell = r?.cells.find((c) => c.el.contains(e.target as Node));
-    if (!r?.node) return;
+    if (!r?.node || r.node.detail) return;
     const { ranges, editing } = this.view;
     if (r.wide !== null && this.view.columns.length > 0) {
       if (ranges.on) ranges.clear();
@@ -294,6 +303,8 @@ export class Focus<T = any> {
     if (e.defaultPrevented) return;
     const { grid } = this;
     const target = e.target as Element;
+    const detail = this.view.detailOf(target);
+    if (detail) { this.detailKey(e, detail); return; }
     const r = this.view.rowOf(target);
     const col = r?.cells.find((c) => c.el.contains(target))?.col;
     if (!r?.node) return;
@@ -333,12 +344,25 @@ export class Focus<T = any> {
       let took = false;
       if (key === 'Tab') took = onRow && this.tabbed(e, at);
       else if (!onRow) took = false;
-      else if (key === 'Enter') { took = node.isExpandable() && !view.groupSetting(null, 'suppressEnterExpand'); if (took) node.setExpanded(!node.expanded); }
+      else if (key === 'Enter') { took = node.isExpandable() && !view.groupSetting(null, 'suppressEnterExpand'); if (took) node.setExpanded(!node.expanded, e); }
       else if (key !== 'ArrowLeft' && key !== 'ArrowRight' && (ARROWS.has(key) || /^(Home|End|PageUp|PageDown)$/.test(key))) took = this.cellKey(e, at, node, false) === true;
       else if (key === ' ') { view.pressed(e); took = true; }
       if (took) e.preventDefault();
     }
     grid.emit('cellKeyDown', { node, data: node.data, rowIndex: at.rowIndex, rowPinned: at.rowPinned, event: e });
+  }
+
+  /** A key pressed in a detail, which only has Tab to go on to the next row when there is nothing left in it. */
+  private detailKey(e: KeyboardEvent, r: Row<T>): void {
+    const node = r.node!;
+    const { grid } = this;
+    if (e.target === r.el) {
+      if (e.key === 'Tab' && !e.shiftKey && grid.details.enter(node, false)) { e.preventDefault(); return; }
+      this.wideKey(e, node, { rowIndex: r.pos, rowPinned: null, column: this.cell?.column ?? this.view.columns[0] }, true);
+      return;
+    }
+    if (e.key !== 'Tab' || grid.details.beyond(node, this.active ?? r.el, e.shiftKey)) return;
+    if (this.tabbed(e, { rowIndex: r.pos, rowPinned: null, column: this.view.columns[0] })) e.preventDefault();
   }
 
   /** Whether the page keeps a key press from the grid. */
@@ -381,7 +405,7 @@ export class Focus<T = any> {
     if (plain && (key === 'PageUp' || key === 'PageDown')) { this.page(key === 'PageUp', at); return true; }
     if (key === 'Enter') {
       const group = open || grid.options.enterNavigatesVertically || view.groupSetting(at.column, 'suppressEnterExpand') ? null : view.opens(node, at.column);
-      if (group !== null) { group.setExpanded(!group.expanded); return true; }
+      if (group !== null) { group.setExpanded(!group.expanded, e); return true; }
       if (editing.enter(e, node, at.column)) return null;
       if (grid.options.enterNavigatesVertically) { const to = this.next(e.shiftKey ? 'ArrowUp' : 'ArrowDown', at); if (to) this.go(to); return null; }
     }
@@ -403,7 +427,8 @@ export class Focus<T = any> {
   /** With Ctrl to the first or last cell that way, among the rows of the same kind. */
   private jump(key: string, at: CellPosition<T>): void {
     if (key === 'ArrowUp' || key === 'ArrowDown') {
-      this.go({ ...at, rowIndex: this.farthest(key, at) }, false, true);
+      const to = { ...at, rowIndex: this.farthest(key, at) };
+      this.go(to, false, to.rowIndex !== at.rowIndex);
       return;
     }
     const column = (key === 'ArrowLeft' ? this.view.columns : [...this.view.columns].reverse()).find((c) => this.open({ ...at, column: c }));

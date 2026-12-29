@@ -13,8 +13,8 @@ export const CSS = `
 .gridstart.gridstart .ag-root-wrapper-body{display:flex;position:relative;flex:1 1 0;min-height:0;overflow:hidden}
 .gridstart.gridstart .ag-root{display:flex;position:relative;flex:1 1 0;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
 .gridstart.gridstart.ag-layout-auto-height{height:auto}
-.gridstart.gridstart.ag-layout-auto-height :is(.ag-root-wrapper-body,.ag-body-viewport){flex:none}
-.gridstart.gridstart.ag-layout-auto-height .ag-body-viewport{overflow-y:hidden}
+.gridstart.gridstart.ag-layout-auto-height>.ag-root-wrapper-body,.gridstart.gridstart.ag-layout-auto-height>.ag-root-wrapper-body>.ag-root>.ag-body-viewport{flex:none}
+.gridstart.gridstart.ag-layout-auto-height>.ag-root-wrapper-body>.ag-root>.ag-body-viewport{overflow-y:hidden}
 .gridstart.gridstart .ag-column-drop-wrapper{display:flex;flex:none;overflow:hidden}
 .gridstart.gridstart .ag-column-drop-horizontal{display:flex;flex:1 1 100%;align-items:center;min-width:0;overflow:hidden;white-space:nowrap}
 .gridstart.gridstart .ag-column-drop-horizontal-half-width{flex-basis:50%;width:50%}
@@ -123,6 +123,9 @@ export const CSS = `
 .gridstart.gridstart :is(.ag-selection-checkbox,.ag-header-select-all) .ag-checkbox-input{position:relative;width:16px;height:16px;margin:0;opacity:1;appearance:auto;accent-color:var(--ag-accent-color,#2196f3);cursor:pointer}
 .gridstart.gridstart :is(.ag-selection-checkbox,.ag-header-select-all) .ag-checkbox-input:disabled{cursor:auto}
 .gridstart.gridstart .ag-full-width-anchor{display:block;position:sticky;left:0;flex:none;width:var(--gs-view,100%);height:100%;overflow:hidden}
+.gridstart.gridstart .ag-details-row{width:100%;padding:30px}
+.gridstart.gridstart :is(.ag-details-row-fixed-height,.ag-details-grid-fixed-height){height:100%}
+.gridstart.gridstart .ag-details-grid{width:100%}
 .gridstart.gridstart .ag-full-width-anchor>.ag-cell-wrapper{padding-right:var(--ag-cell-horizontal-padding,16px);border-left:var(--ag-cell-horizontal-padding,16px) solid transparent}
 .gridstart.gridstart .ag-group-value{overflow:hidden;text-overflow:ellipsis}
 .gridstart.gridstart :is(.ag-fill-handle,.ag-range-handle){display:block;position:absolute;right:-1px;bottom:-1px;z-index:3;width:6px;height:6px}

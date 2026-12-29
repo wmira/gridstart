@@ -4,7 +4,7 @@ import { ColumnGroup, inner } from './groups';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, setWidths } from './widths';
-import type { ColumnChooserParams, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
+import type { ColumnChooserParams, DetailGridInfo, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
 
 type Keys<T> = ColKey<T> | ColKey<T>[];
 
@@ -200,7 +200,7 @@ export class GridApi<T = any> {
   refreshCells(params: { rowNodes?: RowNode<T>[]; columns?: ColKey<T>[]; force?: boolean } = {}): void {
     this.#grid.view.refreshCells(params.rowNodes, params.columns && this.#cols(params.columns), params.force === true);
   }
-  redrawRows(params: { rowNodes?: RowNode<T>[] } = {}): void { this.#grid.view.redraw(params.rowNodes); }
+  redrawRows(params: { rowNodes?: RowNode<T>[] } = {}): void { this.#grid.details.remake(params.rowNodes); this.#grid.view.redraw(params.rowNodes); }
   onRowHeightChanged(): void { this.#grid.heightsChanged(); }
   resetRowHeights(): void { this.#grid.heightsChanged(true); }
   refreshHeader(): void { this.#grid.view.columnsChanged(); }
@@ -342,6 +342,11 @@ export class GridApi<T = any> {
     if (expandParents) for (let p = node.parent; p && p.level >= 0; p = p.parent) p.setExpanded(true);
     node.setExpanded(expanded);
   }
+  /** The grid in a detail by the id of its row, which is `detail_` and that of its master. */
+  getDetailGridInfo(id: string): DetailGridInfo | undefined { return this.#grid.details.infos.get(id); }
+  addDetailGridInfo(id: string, gridInfo: DetailGridInfo): void { this.#grid.details.infos.set(id, gridInfo); }
+  removeDetailGridInfo(id: string): void { this.#grid.details.infos.delete(id); }
+  forEachDetailGridInfo(callback: (gridInfo: DetailGridInfo, index: number) => void): void { [...this.#grid.details.infos.values()].forEach((info, i) => callback(info, i)); }
   expandAll(): void { this.#grid.expandAll(true); }
   collapseAll(): void { this.#grid.expandAll(false); }
 

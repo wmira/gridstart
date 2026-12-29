@@ -1,5 +1,6 @@
 import { AUTO_COLUMN, SELECTION_COLUMN, AggResult, Column, buildColumns, mergeDef } from './columns';
-import { Engine, PLAIN, footOf, isFoot, nodeOf, type AggSpec, type Compare, type GroupLayout, type Settling, type SortSpec } from './engine';
+import { Engine, PLAIN, detailOf, footOf, isDetail, isFoot, nodeOf, type AggSpec, type Compare, type GroupLayout, type Settling, type SortSpec } from './engine';
+import { Details } from './details';
 import { Filters } from './filtering';
 import { GridApi } from './api';
 import { follow, planFor } from './groupedit';
@@ -24,6 +25,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   alwaysAggregateAtRootLevel showOpenedGroup groupHideParentOfSingleChild groupRemoveSingleChildren groupRemoveLowestSingleChildren groupHideOpenParents
   suppressGroupRowsSticky suppressStickyTotalRow stickyRowsMaxViewportRatio
   groupMaintainOrder initialGroupOrderComparator getGroupRowAgg suppressAggFilteredOnly groupAggFiltering
+  masterDetail isRowMaster isMasterOpenByDefault masterDefaultExpanded keepDetailRows keepDetailRowsCount detailCellRenderer detailCellRendererParams detailRowHeight detailRowAutoHeight
   groupHideColumnsUntilExpanded groupAllowUnbalanced isFullWidthRow fullWidthCellRenderer fullWidthCellRendererParams suppressGroupChangesColumnVisibility aggFuncs suppressAggFuncInHeader pivotMode pivotDefaultExpanded pivotMaxGeneratedColumns
   pivotRowTotals pivotColumnGroupTotals suppressExpandablePivotGroups enableStrictPivotColumnOrder removePivotHeaderRowWhenSingleValueColumn
   processPivotResultColDef processPivotResultColGroupDef hidePaddedHeaderRows rowHeight headerHeight groupHeaderHeight pivotHeaderHeight pivotGroupHeaderHeight suppressColumnVirtualisation rowBuffer domLayout loading
@@ -51,7 +53,7 @@ const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug 
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
   'groupSelectsChildren', 'groupSelectsFiltered', 'isRowSelectable'] as const;
 const HANDLERS = new Set(EVENTS.map((e) => `on${e[0].toUpperCase()}${e.slice(1)}`));
-const INITIAL = new Set(['getRowId', 'paginateChildRows', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky']);
+const INITIAL = new Set(['getRowId', 'paginateChildRows', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky', 'detailRowHeight', 'detailRowAutoHeight']);
 /** Options that say how pivot result columns are made. */
 const PIVOT = ['pivotDefaultExpanded', 'pivotMaxGeneratedColumns', 'pivotRowTotals', 'pivotColumnGroupTotals', 'enableStrictPivotColumnOrder',
   'removePivotHeaderRowWhenSingleValueColumn', 'processPivotResultColDef', 'processPivotResultColGroupDef'] as const;
@@ -165,6 +167,7 @@ export class Grid<T = any> {
   flushes = 0;
   readonly lines = new Places<T>(this);
   readonly pages: Pages<T>;
+  readonly details = new Details<T>(this);
   private staged = true;
   private regroup = true;
   private flushing = false;
@@ -259,6 +262,8 @@ export class Grid<T = any> {
     if (this.options.rowData && any('rowData')) this.setRowData(this.options.rowData);
     for (const [k, where] of [['pinnedTopRowData', 'top'], ['pinnedBottomRowData', 'bottom']] as const) if (any(k)) { this.setPinnedRows(where); this.emit('pinnedRowDataChanged'); }
     if (any('rowHeight')) this.lines.changed(true);
+    if (other('rowHeight') && this.lines.count > 0) this.modelUpdated();
+    if (other('masterDetail')) { this.details.configure(); this.modelUpdated(); }
     if (any('accentedSort')) this.sortChanged([]);
     // groups that are there stay open or closed as they are
     if (any('groupDefaultExpanded')) { this.staged = true; this.engine.invalidate(true); this.modelUpdated(); }
@@ -281,6 +286,7 @@ export class Grid<T = any> {
     clearTimeout(this.asyncTimer);
     cancelAnimationFrame(this.asyncFrame);
     this.filters.destroy();
+    this.details.destroy();
     this.view.destroy();
     this.listeners.clear();
     this.globals.clear();
@@ -352,12 +358,12 @@ export class Grid<T = any> {
 
   // ── nodes ────────────────────────────────────────────────────────────────────────────────────
 
-  node(id: string): RowNode<T> | undefined { return this.byId.get(id); }
+  node(id: string): RowNode<T> | undefined { return this.byId.get(id) ?? (String(id).startsWith('detail_') ? this.byId.get(id.slice('detail_'.length))?.detailNode : undefined); }
   get rowCount(): number { return this.byId.size === 0 ? 0 : this.engine.rowCount; }
   /** The same without making one for a group nobody asked about yet. */
-  made(line: number): RowNode<T> | undefined { return line >= 0 ? this.rows[line] : isFoot(line) ? this.feet[nodeOf(line)] : this.groups[-1 - line]; }
-  everyNode(): RowNode<T>[] { return [...this.sourceRows().map((r) => this.rows[r]), ...this.groups, ...this.feet, ...this.pinnedRows.top, ...this.pinnedRows.bottom].filter(Boolean); }
-  nodeAt(line: number): RowNode<T> { return line >= 0 ? this.rows[line] : isFoot(line) ? this.footNode(nodeOf(line)) : this.groupNode(-1 - line); }
+  made(line: number): RowNode<T> | undefined { return isDetail(line) ? this.rows[line - detailOf(0)]?.detailNode : line >= 0 ? this.rows[line] : isFoot(line) ? this.feet[nodeOf(line)] : this.groups[-1 - line]; }
+  everyNode(): RowNode<T>[] { return [...this.sourceRows().flatMap((r) => { const n = this.rows[r]; return n.detailNode ? [n, n.detailNode] : [n]; }), ...this.groups, ...this.feet, ...this.pinnedRows.top, ...this.pinnedRows.bottom].filter(Boolean); }
+  nodeAt(line: number): RowNode<T> { return isDetail(line) ? this.rows[line - detailOf(0)].detailNode! : line >= 0 ? this.rows[line] : isFoot(line) ? this.footNode(nodeOf(line)) : this.groupNode(-1 - line); }
   footNode(node: number): RowNode<T> { return (this.feet[node] ??= new RowNode<T>(this, `rowGroupFooter_${this.groupNode(node).id}`, undefined, footOf(node), true)); }
 
   groupNode(node: number): RowNode<T> {
@@ -511,12 +517,14 @@ export class Grid<T = any> {
     this.byData?.set(data, node);
     this.selection.rowAdded(node);
     this.filters?.rowIn(node);
+    if (this.details.on) this.details.rowIn(node, true);
     return node;
   }
 
   private dropRow(node: RowNode<T>): void {
     this.selection.rowDropped(node);
     this.filters.rowOut(node);
+    this.details.rowOut(node);
     this.engine.removeRow(node.line);
     if (this.byId.get(node.id) === node) this.byId.delete(node.id);
     this.byData?.delete(node.data as T);
@@ -529,6 +537,7 @@ export class Grid<T = any> {
     node.data = data;
     this.engine.touchRow(node.line);
     this.filters.rowIn(node);
+    if (this.details.on) this.details.rowIn(node);
     this.selection.rowChanged(node);
   }
 
@@ -748,16 +757,20 @@ export class Grid<T = any> {
   }
 
   editRow(node: RowNode<T>, data: T): void {
+    if (node.detail) node = node.parent!;
     if (node.group || node.destroyed) return;
     if (node instanceof PinnedNode) { node.data = data; this.editInPlace(node); return; }
     if (this.byData !== null) { this.byData.delete(node.data as T); this.byData.set(data, node); }
     node.data = data;
     this.editInPlace(node);
+    this.details.touch(node);
     this.selection.edited(node);
   }
 
   editCell(node: RowNode<T>, key: ColKey<T>, newValue: any, source?: string): boolean {
     let column = this.column(key);
+    // a detail has the data of its master
+    if (node.detail) node = node.parent!;
     if (!column || node.destroyed) return false;
     if (!node.group) column = column.valueColumn ?? column;
     else if (!this.options.readOnlyEdit) {
@@ -1095,6 +1108,7 @@ export class Grid<T = any> {
 
   /** Whether a row is one renderer's to draw across all columns. */
   isFullWidth(node: RowNode<T>): boolean {
+    if (node.detail) return true;
     if (node.group && !node.footer && node.rowPinned === null && this.groupRows) return true;
     const { isFullWidthRow, context } = this.options;
     return isFullWidthRow !== undefined && isFullWidthRow({ rowNode: node, api: this.api, context }) === true;
@@ -1624,12 +1638,13 @@ export class Grid<T = any> {
 
   // ── groups ───────────────────────────────────────────────────────────────────────────────────
 
-  expand(node: RowNode<T>, open: boolean): void {
+  expand(node: RowNode<T>, open: boolean, event?: Event): void {
     if (node.expanded === open) return;
-    this.synced().setOpen(node.tree, open);
+    if (node.master) this.details.set(node, open);
+    else this.synced().setOpen(node.tree, open);
     this.lines.changed();
     this.unfolded();
-    this.emit('rowGroupOpened', { node, data: undefined, expanded: open, rowIndex: node.rowIndex, rowPinned: null });
+    this.emit('rowGroupOpened', { node, data: node.data, expanded: open, rowIndex: node.rowIndex, rowPinned: null, event, eventPath: event?.composedPath() });
     this.modelUpdated();
   }
 
@@ -1643,6 +1658,7 @@ export class Grid<T = any> {
   expandAll(open: boolean): void {
     // next to pivot columns the lowest groups stay as they were, for when the rows are back
     this.synced().setAllOpen(() => open, !this.pivoting);
+    if (this.details.on) { this.details.setAll(open); this.lines.changed(); }
     this.unfolded();
     this.modelUpdated();
     this.emit('expandOrCollapseAll', { source: open ? 'expandAll' : 'collapseAll' });

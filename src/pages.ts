@@ -42,11 +42,13 @@ export class Pages<T = any> {
   }
 
   /** Works out which lines the page has. Goes back to the last page when there are fewer by now. */
-  work(e: Engine): void {
-    const count = e.displayed;
+  /** `count` is how many lines there are with details, and `at` where one is that has some place among those without. */
+  work(e: Engine, count: number, at: (i: number) => number): void {
     if (!this.on) { Object.assign(this, { page: 0, total: 1, rows: count, begin: 0, end: count }); return; }
     const starts = this.inner ? null : e.starts();
-    const n = this.rows = starts === null ? count : starts.length;
+    // a detail goes with its master
+    const start = (i: number): number => (this.inner ? i : at(starts === null ? i : starts[i]));
+    const n = this.rows = this.inner ? count : starts === null ? e.displayed : starts.length;
     if (n === 0) { this.page = this.total = this.begin = this.end = 0; return; }
     const size = Math.max(1, this.size);
     this.total = Math.floor((n - 1) / size) + 1;
@@ -54,8 +56,8 @@ export class Pages<T = any> {
     if (this.page >= this.total) this.page = this.total - 1;
     const from = size * this.page;
     const to = from + size;
-    this.begin = starts === null ? from : starts[from];
-    this.end = to >= n ? count : starts === null ? to : starts[to];
+    this.begin = start(from);
+    this.end = to >= n ? count : start(to);
   }
 
   /** The line is on the page, or there are none. */

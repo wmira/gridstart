@@ -395,8 +395,10 @@ export type CheckboxCallback<T = any> = (params: ValueParams<T> & { node: RowNod
 export type SelectAllMode = 'all' | 'filtered' | 'currentPage';
 export type DataValueFrom = 'data' | 'value' | 'data-raw' | 'edit' | 'batch';
 export type SelectionSource = 'api' | 'apiSelectAll' | 'apiSelectAllFiltered' | 'apiSelectAllCurrentPage' | 'checkboxSelected' | 'rowClicked' | 'rowDataChanged'
-  | 'rowGroupChanged' | 'selectableChanged' | 'spaceKey' | 'keyboardSelectAll' | 'uiSelectAll' | 'uiSelectAllFiltered' | 'uiSelectAllCurrentPage';
+  | 'masterDetail' | 'rowGroupChanged' | 'selectableChanged' | 'spaceKey' | 'keyboardSelectAll' | 'uiSelectAll' | 'uiSelectAllFiltered' | 'uiSelectAllCurrentPage';
 interface CommonRowSelection<T> {
+  /** Whether selecting a master row selects the rows in its detail, and the other way around. */
+  masterSelects?: 'self' | 'detail';
   /** Clicking a row selects it, Ctrl-clicking deselects it, or both. */
   enableClickSelection?: boolean | 'enableSelection' | 'enableDeselection';
   /** Clicks add to the selection without Ctrl. */
@@ -556,6 +558,18 @@ export interface IMenuItemComp {
 }
 /** Entries of the grid's own go by their names, as in `defaultItems`. */
 export type MenuItems<T = any> = (string | MenuItemDef<T>)[];
+export interface DetailGridInfo { id: string; api?: GridApi }
+/** What a detail does when its master gets new data: ask for its rows again, start over, or nothing. */
+export type DetailRefreshStrategy = 'rows' | 'everything' | 'nothing';
+export interface GetDetailRowDataParams<T = any, D = any> { node: RowNode<T>; data: T; context?: any; successCallback(rowData: D[]): void }
+/** What `detailCellRendererParams` may have. */
+export interface IDetailCellRendererParams<T = any, D = any> extends ICellRendererParams<T> {
+  detailGridOptions: GridOptions<D>;
+  getDetailRowData: (params: GetDetailRowDataParams<T, D>) => void;
+  refreshStrategy?: DetailRefreshStrategy;
+  /** The markup around the grid, which goes in the element with `data-ref="eDetailGrid"`. */
+  template?: string | ((params: ICellRendererParams<T>) => string);
+}
 export interface GetContextMenuItemsParams<T = any> extends GridCommon<T> { column: Column<T> | null; node: RowNode<T> | null; value: any; defaultItems: string[] | undefined; event?: MouseEvent }
 export interface GetMainMenuItemsParams<T = any> extends GridCommon<T> { column: Column<T> | null; columnGroup: ColumnGroup<T> | null; defaultItems: string[] }
 export type ColumnMenuTab = 'filterMenuTab' | 'generalMenuTab' | 'columnsMenuTab';
@@ -876,6 +890,21 @@ export interface GridOptions<T = any> extends Handlers<T> {
   groupHideColumnsUntilExpanded?: boolean;
   /** Rows without a value stay next to the groups rather than in one called "(Blanks)". */
   groupAllowUnbalanced?: boolean;
+  /** Rows open to show their detail below them: another grid, unless `detailCellRenderer` has something else there. */
+  masterDetail?: boolean;
+  /** Which rows do; without it all of them. */
+  isRowMaster?: (dataItem: T) => boolean;
+  isMasterOpenByDefault?: (params: GridCommon<T> & { rowNode: RowNode<T>; data: T; level: number }) => boolean;
+  /** How many levels start open, counting the groups they are in; -1 is all. Without it, as many as `groupDefaultExpanded` says. */
+  masterDefaultExpanded?: number;
+  /** Closed details are there as they were when they open again, for as many as `keepDetailRowsCount` says. */
+  keepDetailRows?: boolean;
+  keepDetailRowsCount?: number;
+  detailCellRenderer?: any;
+  detailCellRendererParams?: any;
+  detailRowHeight?: number;
+  /** Details are as high as what is in them. */
+  detailRowAutoHeight?: boolean;
   /** Rows that a renderer has all to itself, across all columns. */
   isFullWidthRow?: (params: { rowNode: RowNode<T>; api: GridApi<T>; context: any }) => boolean;
   fullWidthCellRenderer?: any;

@@ -26,9 +26,11 @@ interface Rules<T> {
   ctrlA: boolean;
   /** Columns say for themselves whether they have checkboxes, as before `rowSelection` was an object. */
   byColumn: boolean;
+  /** Whether a master row stands for the rows in its detail. */
+  details: boolean;
 }
 
-const KNOWN = new Set(['mode', 'enableClickSelection', 'enableSelectionWithoutKeys', 'checkboxes', 'checkboxLocation', 'hideDisabledCheckboxes', 'isRowSelectable', 'groupSelects', 'selectAll', 'headerCheckbox', 'ctrlASelectsRows', 'copySelectedRows']);
+const KNOWN = new Set(['mode', 'enableClickSelection', 'enableSelectionWithoutKeys', 'checkboxes', 'checkboxLocation', 'hideDisabledCheckboxes', 'isRowSelectable', 'groupSelects', 'selectAll', 'headerCheckbox', 'ctrlASelectsRows', 'copySelectedRows', 'masterSelects']);
 
 function read<T>(grid: Grid<T>): Rules<T> {
   const o = grid.options;
@@ -44,14 +46,14 @@ function read<T>(grid: Grid<T>): Rules<T> {
       groups: multi?.groupSelects === 'descendants' ? 'rows' : multi?.groupSelects === 'filteredDescendants' ? 'filteredRows' : 'self',
       all: multi?.selectAll ?? 'all', selectable: s.isRowSelectable,
       boxes: s.checkboxes ?? true, headerBox: multi !== undefined && (multi.headerCheckbox ?? true),
-      boxesInGroupColumn: s.checkboxLocation === 'autoGroupColumn', hideDisabled: s.hideDisabledCheckboxes === true, ctrlA: multi?.ctrlASelectsRows === true, byColumn: false,
+      boxesInGroupColumn: s.checkboxLocation === 'autoGroupColumn', hideDisabled: s.hideDisabledCheckboxes === true, ctrlA: multi?.ctrlASelectsRows === true, byColumn: false, details: s.masterSelects === 'detail',
     };
   }
   return {
     mode: s === 'multiple' ? 'multi' : s === 'single' ? 'single' : null,
     clickOn: !o.suppressRowClickSelection, clickOff: !o.suppressRowDeselection, loose: o.rowMultiSelectWithClick === true,
     groups: !o.groupSelectsChildren ? 'self' : o.groupSelectsFiltered ? 'filteredRows' : 'rows',
-    all: 'all', selectable: o.isRowSelectable, boxes: false, headerBox: false, boxesInGroupColumn: false, hideDisabled: false, ctrlA: false, byColumn: true,
+    all: 'all', selectable: o.isRowSelectable, boxes: false, headerBox: false, boxesInGroupColumn: false, hideDisabled: false, ctrlA: false, byColumn: true, details: false,
   };
 }
 
@@ -99,6 +101,9 @@ export class Selection<T = any> {
   private counted = { key: '', on: new Uint32Array(0), off: new Uint32Array(0) };
   private header = new Map<string, { key: string; checked: boolean | undefined; enabled: boolean }>();
 
+  /** Masters that stand for the rows in their detail and of which only some of those are selected, by their ids. */
+  private partly = new Map<RowNode<T>, string[]>();
+
   constructor(private grid: Grid<T>) { this.rules = read(grid); }
 
   /** The options changed. */
@@ -110,7 +115,7 @@ export class Selection<T = any> {
       this.rules = { ...was, selectable: now.selectable };
       this.recheckAll();
     }
-    if (now.mode !== was.mode || now.groups !== was.groups) {
+    if (now.mode !== was.mode || now.groups !== was.groups || now.details !== was.details) {
       this.deselectAll('all', 'api');
       this.told = new Uint8Array(0);
     }
@@ -129,6 +134,7 @@ export class Selection<T = any> {
 
   isSelected(node: RowNode<T>): boolean | undefined {
     node = this.itself(node);
+    if (this.partly.size > 0 && this.partly.has(node)) return undefined;
     if (!node.group || !this.cascades) return this.chosen.has(node);
     if (node.tree === 0) return false;
     this.grid.synced();
@@ -139,6 +145,7 @@ export class Selection<T = any> {
   isSelectable(node: RowNode<T>): boolean {
     node = this.itself(node);
     const f = this.rules.selectable;
+    if (node.detail) return false;
     if (!node.group) return node.destroyed || (this.marks[node.line] & BARRED) === 0;
     if (f === undefined || node.tree === 0) return true;
     if (!this.cascades) return !!(f(node) ?? true);
@@ -211,7 +218,17 @@ export class Selection<T = any> {
 
   /** Selects or deselects one line. False if that changes nothing. */
   private put(node: RowNode<T>, on: boolean, source: SelectionSource, event: Event | null = null): boolean {
-    if (this.chosen.has(node) === on || (on && (node.destroyed || node.tree === 0 || !this.isSelectable(node)))) return false;
+    if (on && (node.destroyed || node.tree === 0 || !this.isSelectable(node))) return false;
+    const partly = this.partly.size > 0 && this.partly.delete(node);
+    if (this.chosen.has(node) === on) {
+      if (!partly) return false;
+    } else this.flip(node, on);
+    this.touch();
+    this.say(node, source, event);
+    if (node.master && this.rules.details) this.grid.details.select(node, on);
+    return true;
+  }
+  private flip(node: RowNode<T>, on: boolean): void {
     if (on) this.chosen.add(node);
     else this.chosen.delete(node);
     if (!node.group) {
@@ -219,10 +236,23 @@ export class Selection<T = any> {
       this.rowsChosen += on ? 1 : -1;
       if (this.grid.selectionColumn?.sort) this.grid.park(node.line);
     }
-    this.touch();
-    this.say(node, source, event);
-    return true;
   }
+
+  /** The rows in a detail are what the master is: all, none or, with undefined, those with these ids. */
+  fromDetail(node: RowNode<T>, on: boolean | undefined, ids: string[]): void {
+    if (this.rules.mode === null || (on !== false && !this.isSelectable(node))) return;
+    const was = this.isSelected(node);
+    if (on === undefined) this.partly.set(node, ids);
+    if (was === on) return;
+    if (on !== undefined) this.partly.delete(node);
+    if (this.chosen.has(node) !== (on === true)) this.flip(node, on === true);
+    this.touch();
+    this.say(node, 'masterDetail', null);
+    const others = on === true && this.rules.mode === 'single' ? this.clearOthers(node, 'masterDetail', false) : 0;
+    this.finish(1 + others, 'masterDetail');
+  }
+  /** What of a detail is to be selected when it is drawn. */
+  inDetail(node: RowNode<T>): 'all' | string[] | null { return this.chosen.has(node) ? 'all' : this.partly.get(node) ?? null; }
 
   private say(node: RowNode<T>, source: SelectionSource, event: Event | null): void {
     if (this.grid.hears('rowSelected')) this.grid.emit('rowSelected', { node, data: node.data, rowIndex: node.rowIndex, rowPinned: null, event, source });
@@ -352,6 +382,7 @@ export class Selection<T = any> {
       const within = (n: RowNode<T>): void => { out.push(n); if (n.group) for (const line of grid.passing(n.tree)) within(grid.nodeAt(line)); };
       for (const line of grid.lines.window(grid.lines.begin, grid.lines.end - grid.lines.begin).slice()) {
         const n = this.itself(grid.nodeAt(line));
+        if (n.detail) continue;
         // a total row stands for its group; that of all rows for none
         if (n.group && n.tree === 0) continue;
         if (line < 0 && !isFoot(line) && !e.isOpen(-1 - line)) within(n);
@@ -371,7 +402,7 @@ export class Selection<T = any> {
   }
 
   deselectAll(which: SelectAllMode = 'all', source: SelectionSource = 'apiSelectAll'): void {
-    const n = this.putAll(which === 'all' ? this.nodes() : this.wanted(which), false, source);
+    const n = this.putAll(which === 'all' ? [...this.nodes(), ...this.partly.keys()] : this.wanted(which), false, source);
     this.swept = false;
     this.finish(n, source);
   }
@@ -531,6 +562,7 @@ export class Selection<T = any> {
   rowChanged(node: RowNode<T>): void { if (this.rules.selectable !== undefined && this.rules.mode !== null) this.news.push(node); }
 
   rowDropped(node: RowNode<T>): void {
+    this.partly.delete(node);
     const m = this.marks[node.line];
     if (m === BARRED) this.barred--;
     if (m === CHOSEN) { this.rowsChosen--; this.chosen.delete(node); this.lost = true; }
@@ -715,6 +747,8 @@ export class Selection<T = any> {
         if (this.chosen.has(g)) on++;
         else if (this.isSelectable(g)) off++;
       }
+    // a master of which some is selected counts as both
+    if (this.partly.size > 0) on = off = 1;
     let enabled = on + off > 0;
     // a group that stands for its rows can be selected for the sake of those that a filter hides
     if (this.cascades && which !== 'all')

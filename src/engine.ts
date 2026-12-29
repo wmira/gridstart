@@ -75,6 +75,10 @@ export const PLAIN: GroupLayout = { foot: () => 0, hideOpen: false, solo: 0, loo
 /** The line of a group's total row is this less the group's number. */
 const FOOT = -(2 ** 30);
 export const isFoot = (line: number): boolean => line <= FOOT;
+/** The line of the detail below a row, which the engine knows nothing of, is this more than the row's. */
+const DETAIL = 2 ** 30;
+export const isDetail = (line: number): boolean => line >= DETAIL;
+export const detailOf = (row: number): number => row + DETAIL;
 export const footOf = (node: number): number => FOOT - node;
 /** The group that a header or total line is of. */
 export const nodeOf = (line: number): number => (line <= FOOT ? FOOT : -1) - line;

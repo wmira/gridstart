@@ -15,6 +15,7 @@ import { groupEdits } from './groupedit';
 import { multiFilters, panels } from './panels';
 import { sticky } from './sticky';
 import { pages } from './pages';
+import { details } from './details';
 
 type Lib = { createGrid: (host: HTMLElement, options: any) => any };
 const LIBS: Lib[] = [ag as any, own as any];
@@ -284,6 +285,7 @@ Object.assign(globalThis, {
   entTotals: (from: number) => many(from, false, false, true).then((all) => { console.log(`entTotals: AG Grid looked again ${again} times`); return all; }),
   entCustomTotals: (from: number) => customTotals(LIBS, from, (globalThis as any).ONLY ? 1 : 24, 16),
   entGroupEdits: (from: number) => groupEdits(LIBS, from, (globalThis as any).ONLY ? 1 : 6, 40),
+  entDetails: (from: number) => details(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 30),
   entPages: (from: number) => pages(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 40, true),
   entSticky: (from: number) => sticky(LIBS, from, (globalThis as any).ONLY ? 1 : 12, 40),
   // before any grid, and never written into the bundle

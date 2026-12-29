@@ -1,13 +1,19 @@
 import type { Column } from './columns';
-import { isFoot, nodeOf } from './engine';
+import { detailOf, isFoot, nodeOf } from './engine';
 import type { Grid } from './grid';
-import type { DataValueFrom, SelectionSource } from './types';
+import type { DataValueFrom, DetailGridInfo, SelectionSource } from './types';
 import { warnOnce } from './warn';
 
 /** A row, or a group of rows. The grid keeps one object per row for as long as the row exists. */
 export class RowNode<T = any> {
   readonly rowPinned: 'top' | 'bottom' | null = null;
-  readonly master = false;
+  /** Whether it can be opened to show its detail, which is then a row of its own below it. */
+  master = false;
+  readonly detail: boolean = false;
+  /** That row, once there is one. */
+  detailNode: RowNode<T> | undefined = undefined;
+  /** For a detail: the grid in it. */
+  detailGridInfo: DetailGridInfo | null = null;
   destroyed = false;
   /** Its own height, null for the usual one. */
   tall: number | null = null;
@@ -94,11 +100,11 @@ export class RowNode<T = any> {
   /** What this group's total is made of: rows, or the groups in it unless `recursive`. With a pivot column only the rows with its keys. */
   getAggregatedChildren(colKey?: string | Column<T> | null, recursive = false): RowNode<T>[] { return this.grid.addends(this, colKey == null ? null : this.grid.column(colKey), recursive); }
 
-  get expanded(): boolean { return this.group && this.grid.synced().isOpen(this.tree); }
+  get expanded(): boolean { return this.master ? this.grid.details.isOpen(this) : this.group && this.grid.synced().isOpen(this.tree); }
   set expanded(open: boolean) { this.setExpanded(open); }
-  setExpanded(open: boolean): void { if (this.group && this.tree !== 0 && !this.footer) this.grid.expand(this, open); }
+  setExpanded(open: boolean, event?: Event): void { if (this.master || (this.group && this.tree !== 0 && !this.footer)) this.grid.expand(this, open, event); }
   /** The lowest groups have nothing to show in pivot mode, where rows stay out of sight. */
-  isExpandable(): boolean { return this.group && !this.footer && !(this.grid.pivotMode && this.leafGroup); }
+  isExpandable(): boolean { return this.master || this.group && !this.footer && !(this.grid.pivotMode && this.leafGroup); }
   hasChildren(): boolean { return this.group; }
 
   get selectable(): boolean { return this.grid.selection.isSelectable(this); }
@@ -122,6 +128,22 @@ export class RowNode<T = any> {
     return typeof value.toNumber === 'function' ? value.toNumber() : 'value' in value ? value.value : value;
   }
   setDataValue(colKey: string | Column<T>, value: any, eventSource?: string): boolean { return this.grid.editCell(this, colKey, value, eventSource); }
+}
+
+/** The row below an open master row. It has the same data. */
+export class DetailNode<T = any> extends RowNode<T> {
+  override readonly detail = true;
+  /** Goes up when the data is replaced. */
+  version = 0;
+
+  constructor(grid: Grid<T>, readonly of: RowNode<T>) { super(grid, `detail_${of.id}`, of.data, detailOf(of.line), false); }
+
+  override get level(): number { return this.of.level + 1; }
+  override get uiLevel(): number { return 0; }
+  override get parent(): RowNode<T> | null { return this.of; }
+  override get selectable(): boolean { return false; }
+  override isSelected(): boolean { return false; }
+  override setSelected(): void {}
 }
 
 /** A row held above or below the others. The engine knows nothing of it: no sort, filter or group applies. */

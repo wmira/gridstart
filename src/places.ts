@@ -1,4 +1,4 @@
-import type { Engine } from './engine';
+import { detailOf, isDetail, type Engine } from './engine';
 import type { Grid } from './grid';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
@@ -18,6 +18,8 @@ export class Places<T = any> {
   private stale = true;
   /** How far down the first line on the page is among all of them. */
   private above = 0;
+  /** The engine's places of the open masters, each of which has its detail right below it. */
+  private masters: number[] = [];
   /** Room above and below the lines of the page, for a grand total that is on another one but sticks here. */
   lead = 0;
   tail = 0;
@@ -29,11 +31,11 @@ export class Places<T = any> {
     this.varied ||= this.asks;
     this.stale = true;
     // until then they stay as they are
-    if (ask && this.varied) for (const n of this.grid.everyNode()) if (n.sized) { if (this.asks) n.tall ??= this.grid.rowHeight; n.sized = false; }
+    if (ask && this.varied) for (const n of this.grid.everyNode()) if (n.sized && !(n.detail && this.grid.details.autoHeight)) { if (this.asks && !n.detail) n.tall ??= this.grid.rowHeight; n.sized = false; }
   }
   private get asks(): boolean { return typeof this.grid.options.getRowHeight === 'function'; }
   /** How high a row is, as far as that is known. */
-  of(n: RowNode<T> | undefined): number { return Math.max(n?.content ?? 0, n?.tall ?? (n?.sized || !this.asks ? this.grid.rowHeight : GUESS)); }
+  of(n: RowNode<T> | undefined): number { return Math.max(n?.content ?? 0, n?.tall ?? (n?.sized || !this.asks ? (n?.detail ? this.grid.details.height : this.grid.rowHeight) : GUESS)); }
   /** The height of a line of text in a row. */
   lineOf(n: RowNode<T>): number { return Math.min(LINE, this.asks ? (n.tall ?? GUESS) - 2 : this.grid.rowHeight); }
   /** Rows are no longer as high as what is in them. */
@@ -51,33 +53,83 @@ export class Places<T = any> {
     if (!this.stale && this.seen === grid.flushes) return;
     this.seen = grid.flushes;
     this.stale = false;
+    this.masters = grid.details.places();
     this.lay(e);
-    grid.pages.work(e);
+    grid.pages.work(e, e.displayed + this.masters.length, (i) => this.outer(i));
     this.above = this.tops === null ? 0 : this.tops[grid.pages.begin];
   }
   private lay(e: Engine): void {
     const { grid } = this;
-    if (!this.varied && !(this.varied = this.asks)) { this.tops = null; return; }
-    const n = e.displayed;
+    if (!this.varied && !(this.varied = this.asks) && this.masters.length === 0) { this.tops = null; return; }
+    const n = e.displayed + this.masters.length;
     if (this.tops === null || this.tops.length <= n) this.tops = new Float64Array(n + 1 + (n >> 2));
     const { tops } = this;
     const usual = grid.rowHeight;
     const guess = this.asks ? GUESS : usual;
-    const lines = e.window(0, n);
+    const lines = this.span(e, 0, n);
     let y = 0;
     for (let i = 0; i < n; i++) {
       tops[i] = y;
       const n = grid.made(lines[i]);
-      const h = n?.tall ?? (n?.sized ? usual : guess);
+      const h = n?.tall ?? (n?.detail && (n.sized || !this.asks) ? grid.details.height : n?.sized ? usual : guess);
       y += n !== undefined && n.content > h ? n.content : h;
     }
     tops[n] = y;
   }
 
-  get count(): number { return this.grid.synced().displayed; }
-  window(first: number, count: number): Int32Array { return this.grid.synced().window(first, count); }
+  /** How many open masters are before one of the engine's places. */
+  private before(i: number): number {
+    let lo = 0;
+    let hi = this.masters.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.masters[mid] < i) lo = mid + 1; else hi = mid; }
+    return lo;
+  }
+  /** Where a line is that has this place among those of the engine, which do not include details. */
+  outer(i: number): number { return this.masters.length === 0 ? i : i + this.before(i); }
+  /** The other way around. A detail counts as its master. */
+  inner(i: number): number {
+    const { masters } = this;
+    let lo = 0;
+    let hi = masters.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (masters[mid] + mid + 1 <= i) lo = mid + 1; else hi = mid; }
+    return i - lo;
+  }
+  /** The open master that a line is or is the detail of, or -1. */
+  masterAt(i: number): number {
+    const at = this.inner(i);
+    const k = this.before(at);
+    return this.masters[k] === at ? at + k : -1;
+  }
+  private span(e: Engine, first: number, count: number): Int32Array {
+    if (this.masters.length === 0) return e.window(first, count);
+    const n = Math.max(0, Math.min(count, e.displayed + this.masters.length - first));
+    const out = new Int32Array(n);
+    if (n === 0) return out;
+    let at = this.inner(first);
+    const from = at;
+    const lines = e.window(at, n);
+    let next = this.before(at);
+    let i = 0;
+    // it may begin with a detail
+    if (this.masters[next] === at && first === at + next + 1) { out[i++] = detailOf(lines[0]); next++; at++; }
+    for (; i < n; at++) {
+      const line = lines[at - from];
+      out[i++] = line;
+      if (this.masters[next] === at) { next++; if (i < n) out[i++] = detailOf(line); }
+    }
+    return out;
+  }
+
+  get count(): number { this.look(); return this.grid.synced().displayed + this.masters.length; }
+  window(first: number, count: number): Int32Array { this.look(); return this.span(this.grid.synced(), first, count); }
   lineAt(i: number): number { return this.window(i, 1)[0]; }
-  positionOf(line: number): number { return this.grid.synced().positionOf(line); }
+  positionOf(line: number): number {
+    this.look();
+    const e = this.grid.synced();
+    const at = e.positionOf(isDetail(line) ? line - detailOf(0) : line);
+    if (at < 0 || !isDetail(line)) return at < 0 ? -1 : this.outer(at);
+    return this.masters[this.before(at)] === at ? this.outer(at) + 1 : -1;
+  }
 
   /** The first line on the page, and the one after its last. */
   get begin(): number { this.look(); return this.grid.pages.begin; }
@@ -126,7 +178,7 @@ export class Places<T = any> {
 
   /** Finds out how high a row is, once. True if that is another height than it was taken for. */
   size(n: RowNode<T>): boolean {
-    if (n.sized) return false;
+    if (n.sized || (n.detail && this.grid.details.autoHeight)) return false;
     const before = n.rowHeight;
     n.sized = true;
     n.tall = this.asked(n);

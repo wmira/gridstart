@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 154 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 165 KB gzipped.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -38,6 +38,9 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
   `autoHeaderHeight` and `wrapHeaderText` for headers.
 - **Pagination**: `pagination` with `paginationPageSize`, `paginationPageSizeSelector`, `paginationAutoPageSize`,
   `paginateChildRows`, `paginationPanels` and the API. Keys, selection and sticky totals go by the page.
+- **Master/detail**: `masterDetail` with `isRowMaster`, `isMasterOpenByDefault`, details that are grids or renderers of
+  your own, templates, `detailRowHeight` and `detailRowAutoHeight`, the three refresh strategies, `keepDetailRows`,
+  `getDetailGridInfo` and `masterSelects`. Open masters stick above their detail, and arrows and Tab go in and out of it.
 - **Sorting**: click a header, shift-click for more columns, Enter on a focused header, custom comparators.
 - **Filtering**: text, number and date filters with AND/OR, in popups, in floating filters under the headers and by API;
   buttons, `debounceMs`, `closeOnApply`, `readOnly`, `filterOptions` of your own, filter components of your own,
@@ -94,7 +97,7 @@ Unsupported options and column properties log one warning each, so a page says w
 `enableFilterHandlers` and with it the new filters panel, the export entries of the context menu, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
-animation, tree data, master/detail, other row models, string expressions, framework wrappers, a
+animation, tree data, other row models, string expressions, framework wrappers, a
 published build.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
@@ -174,6 +177,10 @@ Compared with Enterprise:
 - The lists of the columns panel keep the focus when the columns change.
 - Opening a column menu closes a context menu that is open. AG Grid may leave both.
 - A group's checkbox in the columns panel is off when none of its columns can be changed.
+- `expandAll` leaves open details, and what was done in them, as they are, and so does another page of details that are
+  kept. AG Grid makes them anew.
+- The info of a kept detail goes when its row is removed. AG Grid keeps listing it.
+- Space on a grand total selects nothing. AG Grid then says that the root of all rows was selected.
 - Without Enterprise modules, `showColumnMenu` opens the column menu. AG Grid Community opens the filter, if there is one.
 
 ## Working on it
@@ -200,6 +207,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/menu.ts`, `src/tabs.ts` | The context menu and the column menu |
 | `src/sidebar.ts`, `src/columnspanel.ts`, `src/columnlist.ts`, `src/filterspanel.ts`, `src/chooser.ts` | The side bar, its panels and the column chooser |
 | `src/dropzone.ts`, `src/droppanels.ts`, `src/plan.ts` | Where columns are dropped to group by them, and changes that wait for Apply |
+| `src/places.ts`, `src/pages.ts`, `src/details.ts` | Where rows are once heights, pages and details count, the pages, and the details of master rows |
 | `src/groupedit.ts` | Shares a new total out among the rows it is made of |
 | `src/editing.ts`, `src/editors.ts`, `src/popup.ts`, `src/undo.ts` | Edits and batches, the editors, what floats over the grid, and undo |
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |

@@ -4,10 +4,10 @@ import { Focus } from './focus';
 import { Column, sameValue } from './columns';
 import { CSS } from './css';
 import { Editing, type Open } from './editing';
-import { nodeOf } from './engine';
+import { isDetail, nodeOf } from './engine';
 import type { Grid } from './grid';
 import type { HeaderGroup } from './groups';
-import type { RowNode } from './node';
+import type { DetailNode, RowNode } from './node';
 import type { Popups } from './popup';
 import { Ranges } from './ranges';
 import { DropPanels } from './droppanels';
@@ -319,6 +319,8 @@ export class View<T = any> {
     this.root.classList.toggle('ag-selectable', this.grid.options.enableCellTextSelection === true);
     this.main.setAttribute('aria-multiselectable', String(this.grid.selection.rules.mode === 'multi'));
     this.sizeHeader();
+    // before there is a header this would bring up a scrollbar, and pinned columns would have less room
+    if (this.laidOut > 0) this.sizeBody();
     this.showColumns(true);
     this.redraw();
   }
@@ -329,7 +331,8 @@ export class View<T = any> {
     this.pens.top.style.top = `${this.headerHeight}px`;
     this.seat();
   }
-  private sizeBody(): void { this.body.style.minHeight = `calc(100% - ${this.headerHeight + this.penHeight('top') + this.penHeight('bottom')}px)`; }
+  /** A grid as high as its rows still has room for a few. */
+  private sizeBody(): void { this.body.style.minHeight = this.auto ? 'var(--ag-auto-height-min-body-height,150px)' : `calc(100% - ${this.headerHeight + this.penHeight('top') + this.penHeight('bottom')}px)`; }
   private seat(): void {
     this.sticky.top.style.top = `${this.headerHeight + this.penHeight('top')}px`;
     this.sticky.bottom.style.bottom = `${this.penHeight('bottom')}px`;
@@ -792,6 +795,7 @@ export class View<T = any> {
     if (this.editing.busy) for (const n of this.editing.kept().keys()) if (n.rowPinned === null && !n.destroyed) far.add(places.positionOf(n.line));
     const seen = lines.length;
     for (const i of stick.keys()) far.add(i);
+    for (const n of grid.details.drawn()) { const i = n.rowIndex; if (i !== null) far.add(i); }
     for (const i of far) if (places.shows(i) && (i < first || i >= first + seen)) {
       lines.push(places.lineAt(i));
       at.push(i);
@@ -809,7 +813,7 @@ export class View<T = any> {
     nodes.forEach((n, i) => {
       let r = this.byNode.get(n);
       const line = lines[i];
-      const version = line >= 0 ? e.rowVersion[line] : e.nodeVersion[nodeOf(line)];
+      const version = isDetail(line) ? (n as DetailNode<T>).version : line >= 0 ? e.rowVersion[line] : e.nodeVersion[nodeOf(line)];
       const fresh = r === undefined;
       if (r === undefined) {
         r = this.spare.pop();
@@ -831,6 +835,7 @@ export class View<T = any> {
     // what is in them may make them higher, and so bring others into view
     if (round < 10 && this.measure()) { this.paint(round + 1); return; }
     this.markHeader();
+    grid.details.sweep();
     // out of the page, so nobody finds a row that is not there
     for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); }
     this.keepFocused();
@@ -906,33 +911,41 @@ export class View<T = any> {
       stuck[where] = where === 'top' ? y + h : view - y;
       out.set(line, { where, y: where === 'top' ? y : y - view, z: String(100 - out.size) });
     };
+    // what the engine is asked is in its own places, which leave out details
     const inside = Number(grand === 1);
     // below the last there is none
-    const under = (px: number) => (px >= places.foot ? places.end : places.at(px));
+    const under = (px: number) => places.inner(px >= places.foot ? places.end : places.at(px));
+    const topOf = (at: number) => places.top(places.outer(at));
 
     // where what sticks so far ends: one that ends no lower is wholly behind it
     let last = -Infinity;
+    let full = false;
+    let end = Infinity;
+    const push = (line: number): void => {
+      const h = places.height(line);
+      const y = Math.min(slots.top, end - h);
+      if (places.top(line) >= top + slots.top) return;
+      if (slots.top + h > most || y + h <= last) { full = true; return; }
+      add('top', line, y);
+      last = y + h;
+    };
     if (grand === 1 && off !== true && off !== 'grand' && (top > 0 || places.lead > 0) && places.height(0) <= most) { add('top', 0, 0); last = places.height(0); }
     for (let node = 0, at = inside; ; ) {
       const px = top + slots.top;
       const hit = e.groupWith(node, at, under(px));
-      if (hit === null || places.top(hit[1]) >= px || e.linesOf(hit[0]) <= Number(e.hasHead(hit[0]))) break;
+      if (hit === null || topOf(hit[1]) >= px || e.linesOf(hit[0]) <= Number(e.hasHead(hit[0]))) break;
       [node, at] = hit;
-      const end = places.top(at + e.linesOf(node)) - top;
-      let full = false;
-      const push = (line: number): void => {
-        const h = places.height(line);
-        const y = Math.min(slots.top, end - h);
-        if (places.top(line) >= top + slots.top) return;
-        if (slots.top + h > most || y + h <= last) { full = true; return; }
-        add('top', line, y);
-        last = y + h;
-      };
+      end = topOf(at + e.linesOf(node)) - top;
       const head = e.hasHead(node);
-      if (head) { if (heads) push(at); at++; }
+      if (head) { if (heads) push(places.outer(at)); at++; }
       // where the header gives way to an only child, so does this
-      if (e.footAt(node) === 1) { if (feet && head && !full) push(at); at++; }
+      if (e.footAt(node) === 1) { if (feet && head && !full) push(places.outer(at)); at++; }
       if (full) break;
+    }
+    // an open master stays above its detail as a group does above its rows
+    if (heads && !full && top + slots.top < places.foot) {
+      const master = places.masterAt(places.at(top + slots.top));
+      if (master >= 0) { end = places.top(master + 2) - top; push(master); }
     }
 
     last = view;
@@ -941,16 +954,16 @@ export class View<T = any> {
     for (let node = 0, at = inside; feet; ) {
       const px = top + view - slots.bottom;
       const hit = e.groupWith(node, at, under(px));
-      if (hit === null || places.top(hit[1]) >= px || e.linesOf(hit[0]) <= Number(e.hasHead(hit[0]))) break;
+      if (hit === null || topOf(hit[1]) >= px || e.linesOf(hit[0]) <= Number(e.hasHead(hit[0]))) break;
       [node, at] = hit;
       const head = Number(e.hasHead(node));
       const foot = e.footAt(node);
-      const line = at + e.linesOf(node) - 1;
+      const line = places.outer(at + e.linesOf(node) - 1);
       if (foot === 2) {
         if (!head) break;
         // over the line below the header, as in AG Grid: which rows stick, and so where showing a row scrolls to, turns on it
         const h = places.height(line);
-        const y = Math.max(view - slots.bottom - h, places.top(at + head) - top - 1);
+        const y = Math.max(view - slots.bottom - h, topOf(at + head) - top - 1);
         if (slots.bottom + h > most || y >= last) break;
         add('bottom', line, y);
         last = y;
@@ -1034,6 +1047,7 @@ export class View<T = any> {
 
   private drawWide(r: Row<T>, c: Cell<T>, n: RowNode<T>, remake: boolean): void {
     const { grid } = this;
+    if (n.detail) { this.dropComp(c); grid.details.draw(n as DetailNode<T>, c.into, r.el); return; }
     const { api, options: o } = grid;
     const group = n.group && !n.footer && grid.groupRows;
     const extra = group ? o.groupRowRendererParams : o.fullWidthCellRendererParams;
@@ -1227,7 +1241,7 @@ export class View<T = any> {
     const { editing } = this;
     const value = editing.batch ? editing.shown(node, col) : col.value(node);
     const picked = d.cellRendererSelector?.(this.rendererParams(c, node, value));
-    const auto = this.showsAsGroup(col, picked) && (shown !== null ? node.group || !col.ownValues || shown.whole : c.group !== '' || (!node.group && col.ownValues) || hasInner(d.cellRendererParams));
+    const auto = this.showsAsGroup(col, picked) && (!col.showsGroups ? !node.group : shown !== null ? node.group || !col.ownValues || shown.whole : this.mastersIn(node, col) || c.group !== '' || (!node.group && col.ownValues) || hasInner(d.cellRendererParams));
     this.markWaiting(c, node);
     const changed = force || auto || !(d.equals && c.value != null && value != null ? d.equals(c.value, value) : sameValue(c.value, value));
     c.value = value;
@@ -1266,7 +1280,7 @@ export class View<T = any> {
   }
 
   /** A component by its name, undefined for one of the grid's own. */
-  private rendererOf(renderer: any): any {
+  rendererOf(renderer: any): any {
     if (typeof renderer !== 'string') return renderer;
     const found = this.grid.options.components?.[renderer];
     if (!found && renderer === 'agCheckboxCellRenderer') return CHECKBOX;
@@ -1310,7 +1324,8 @@ export class View<T = any> {
   /** Whether a column shows groups the grid's own way, with a sign to open them. */
   private showsAsGroup(col: Column<T>, picked?: CellRendererSelectorResult): boolean {
     const renderer = picked?.component ?? col.renderer;
-    return col.showsGroups && (renderer === undefined ? col.auto && !col.colDef.cellRendererSelector : renderer === 'agGroupCellRenderer');
+    if (!col.showsGroups) return renderer === 'agGroupCellRenderer' && this.grid.details.on;
+    return (renderer === undefined ? col.auto && !col.colDef.cellRendererSelector : renderer === 'agGroupCellRenderer');
   }
 
   private rendererParams(c: Cell<T>, node: RowNode<T>, value: any): ICellRendererParams<T> {
@@ -1382,12 +1397,14 @@ export class View<T = any> {
     const whole = shown !== null && shown.whole && !of.footer;
     const label = shown === null ? (node.group ? '' : c.col.format(c.value, node))
       : of.footer && params?.totalValueGetter ? String(params.totalValueGetter(params) ?? '') : grid.titleOf(of);
-    const open = whole && of.expanded;
-    const expandable = whole && of.isExpandable();
+    // a master opens where it says nothing about its groups
+    const master = shown === null && this.mastersIn(node, c.col);
+    const open = (whole || master) && of.expanded;
+    const expandable = master || (whole && of.isExpandable());
     const count = whole && !params?.suppressCount ? `(${of.allChildrenCount})` : '';
     const level = params?.suppressPadding ? 0 : node.uiLevel;
     // what cannot be opened starts where the names of those that can do
-    const leaf = !whole && !node.group;
+    const leaf = !whole && !node.group && !master;
     const looks = `${level} ${leaf} ${of.id} ${open} ${expandable} ${count} ${label}`;
     const picked = params?.innerRendererSelector?.(params);
     let inner = this.rendererOf(picked?.component ?? params?.innerRenderer);
@@ -1425,7 +1442,7 @@ export class View<T = any> {
     wrap.className = `ag-cell-wrapper${expandable ? ' ag-cell-expandable ag-row-group' : ''}${leaf ? ' ag-row-group-leaf-indent' : ''} ag-row-group-indent-${level}`;
     wrap.style.paddingLeft = `${level * 24}px`;
     toggle.className = `ag-group-toggle ${open ? 'ag-group-expanded' : 'ag-group-contracted'}`;
-    toggle.style.display = whole || leaf ? '' : 'none';
+    toggle.style.display = whole || leaf || master ? '' : 'none';
     toggle.style.visibility = expandable ? '' : 'hidden';
     toggle.textContent = open ? '▾' : '▸';
     toggle.setAttribute('aria-expanded', String(open));
@@ -1455,7 +1472,7 @@ export class View<T = any> {
     }
     const onToggle = target.closest('.ag-group-toggle') !== null;
     const group = cell ? this.opens(node, cell.col) : r.wide && node.isExpandable() ? node : null;
-    if (group !== null && (what === 'Clicked' ? onToggle : !onToggle && !this.groupSetting(cell?.col ?? null, 'suppressDoubleClickExpand'))) group.setExpanded(!group.expanded);
+    if (group !== null && (what === 'Clicked' ? onToggle : !onToggle && !this.groupSetting(cell?.col ?? null, 'suppressDoubleClickExpand'))) group.setExpanded(!group.expanded, e);
     const common = { node, data: node.data, rowIndex: r.pos, rowPinned: node.rowPinned, event: e, eventPath: e.composedPath(), isEventHandlingSuppressed: false };
     if (cell) {
       const { col } = cell;
@@ -1466,12 +1483,14 @@ export class View<T = any> {
       this.editing.clicked(node, col, e, what === 'DoubleClicked');
     }
     grid.emit(`row${what}`, common);
-    if (what === 'Clicked' && !onToggle) grid.selection.act(node, e, 'rowClicked');
+    if (what === 'Clicked' && !onToggle && !node.detail) grid.selection.act(node, e, 'rowClicked');
   }
 
   private rightClicked(e: MouseEvent): void {
     const target = e.target as Element;
     const { grid } = this;
+    // a grid in a detail has menus of its own
+    if (this.focus.elsewhere(target)) return;
     if (this.header.contains(target)) {
       const head = this.heads.find((h) => h.el.contains(target));
       if (!head?.floating) grid.menus.onHeader(e, head?.column ?? null, head?.group?.group ?? null);
@@ -1492,9 +1511,13 @@ export class View<T = any> {
     grid.menus.onCells(e, { node, column, value, group: null });
   }
 
+  /** Whether a column can open the detail of a master. One that shows the groups of one column only does not. */
+  private mastersIn(node: RowNode<T>, col: Column<T>): boolean { return node.master && (!col.showsGroups || col.colDef.showRowGroup === true); }
+
   /** The group that a cell opens and closes. */
   opens(node: RowNode<T>, col: Column<T>): RowNode<T> | null {
     const shown = this.showsAsGroup(col) || (col.auto && node.group) ? this.grid.shownIn(node, col) : null;
+    if (shown === null && this.mastersIn(node, col) && this.showsAsGroup(col)) return node;
     return shown !== null && shown.whole && shown.node.isExpandable() ? shown.node : null;
   }
   groupSetting(col: Column<T> | null, key: 'suppressDoubleClickExpand' | 'suppressEnterExpand'): boolean {
@@ -1502,6 +1525,12 @@ export class View<T = any> {
     return typeof params === 'object' && params?.[key] === true;
   }
 
+  /** The row of the detail something is in, whatever rows are in there. */
+  detailOf(target: Element): Row<T> | undefined {
+    if (this.grid.details.drawn().next().done) return undefined;
+    for (const r of this.rows) if (r?.node?.detail && r.el.contains(target)) return r;
+    return undefined;
+  }
   /** The row and the cell an element of the page is in. */
   rowOf(target: Element): Row<T> | undefined {
     const el = target.closest('.ag-row');
