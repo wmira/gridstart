@@ -43,9 +43,9 @@ export class GridApi<T = any> {
   flushAsyncTransactions(): void { this.#grid.flushAsync(); }
   refreshClientSideRowModel(step?: string): void { this.#grid.refresh(step); }
   getRowNode(id: string): RowNode<T> | undefined { return this.#grid.node(id) ?? this.#grid.groupById(id); }
-  getDisplayedRowCount(): number { return this.#grid.synced().displayed; }
+  getDisplayedRowCount(): number { return this.#grid.lines.count; }
   getDisplayedRowAtIndex(index: number): RowNode<T> | undefined {
-    const [line] = index < 0 ? [] : this.#grid.synced().window(index, 1);
+    const [line] = index < 0 ? [] : this.#grid.lines.window(index, 1);
     return line === undefined ? undefined : this.#grid.nodeAt(line);
   }
   getFirstDisplayedRowIndex(): number { return this.#grid.view.range()[0]; }
@@ -188,6 +188,8 @@ export class GridApi<T = any> {
     this.#grid.view.refreshCells(params.rowNodes, params.columns && this.#cols(params.columns), params.force === true);
   }
   redrawRows(params: { rowNodes?: RowNode<T>[] } = {}): void { this.#grid.view.redraw(params.rowNodes); }
+  onRowHeightChanged(): void { this.#grid.heightsChanged(); }
+  resetRowHeights(): void { this.#grid.heightsChanged(true); }
   refreshHeader(): void { this.#grid.view.columnsChanged(); }
   ensureIndexVisible(index: number, position: 'top' | 'bottom' | 'middle' | null = null): void { this.#grid.view.showRow(index, position); }
   ensureNodeVisible(which: RowNode<T> | T | ((node: RowNode<T>) => boolean), position: 'top' | 'bottom' | 'middle' | null = null): void {

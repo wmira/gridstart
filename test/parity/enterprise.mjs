@@ -35,7 +35,7 @@ try {
     // where in its code AG Grid Enterprise fell over is not for us to read; with ranges it does so often, and our own errors are told as steps
     const errors = (HANDS.includes(name) ? [] : tab.errors).map((e) => String(e).split(/\n\s+at /)[0]).filter((e) => !/AG Grid: |licen[sc]e|trial|^\*+/i.test(e));
     if (errors.length > 0) { bad++; console.log(`${name}, page errors:`, hide([...new Set(errors)].slice(0, 3).join('\n')).slice(0, 900)); }
-    console.log(`${name}: ${results.length - failed.length} of ${results.length} ok${results.some((r) => r.cut) ? `, ${results.filter((r) => r.cut).length} of them only up to where AG Grid itself crashed` : ''}`);
+    console.log(`${name}: ${results.length - failed.length} of ${results.length} ok${results.some((r) => r.cut) ? `, ${results.filter((r) => r.cut).length} of them only up to where AG Grid itself went wrong` : ''}`);
   }));
 } finally {
   await chrome.close();

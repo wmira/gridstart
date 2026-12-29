@@ -59,7 +59,7 @@ export class Focus<T = any> {
   /** The focus is on its way out rather than in. */
   private inside(e: FocusEvent): boolean { return e.relatedTarget !== this.before && e.relatedTarget !== this.after && this.view.root.contains(e.relatedTarget as Node | null); }
   private get active(): Element | null { return (this.view.root.getRootNode() as Document | ShadowRoot).activeElement; }
-  private get lastRow(): number { return this.grid.synced().displayed - 1; }
+  private get lastRow(): number { return this.grid.lines.count - 1; }
   private pinned(where: 'top' | 'bottom'): RowNode<T>[] { return this.grid.pinnedRows[where]; }
 
   // ── cells ────────────────────────────────────────────────────────────────────────────────────
@@ -161,10 +161,11 @@ export class Focus<T = any> {
 
   /** Scrolls a cell that is out of view to the middle, and one that is partly so just into view. */
   private bring({ rowIndex, rowPinned, column }: CellPosition<T>): void {
-    const { grid: { rowHeight: h }, view, view: { scroller, widths } } = this;
+    const { grid: { lines: places }, view, view: { scroller, widths } } = this;
     if (this.element() === null || column.index < 0) return;
     if (rowPinned === null && !view.isStuck(rowIndex)) {
-      const y = view.header.offsetHeight + view.penHeight('top') + rowIndex * h;
+      const y = view.header.offsetHeight + view.penHeight('top') + places.top(rowIndex);
+      const h = places.height(rowIndex);
       const { scrollTop: top, clientHeight } = scroller;
       if (y + h <= top || y >= top + clientHeight) scroller.scrollTop = y + h / 2 - clientHeight / 2;
       else view.showRow(rowIndex, null);
@@ -409,12 +410,13 @@ export class Focus<T = any> {
     const way = up ? 'up' : 'down';
     if (now - this.paged[way] < PAGE_EVERY || this.lastRow < 0) return;
     this.paged[way] = now;
-    const { view, lastRow, grid: { rowHeight: h } } = this;
+    const { view, lastRow, grid: { lines: places } } = this;
+    const h = places.height(at.rowIndex);
     // a scrollbar less than there is to see, as in AG Grid
     const height = view.viewHeight - (view.scroller.offsetHeight - view.scroller.clientHeight);
     const keep = (i: number) => Math.max(0, Math.min(i, lastRow));
-    const rowAt = (px: number) => keep(Math.floor(px / h));
-    const top = at.rowIndex * h;
+    const rowAt = (px: number) => places.at(px);
+    const top = places.top(at.rowIndex);
     let edge = rowAt(view.scroller.scrollTop + (up ? 0 : height));
     let to = rowAt(up ? top + h - height : top + height);
     if (to === at.rowIndex) edge = to = keep(to + (up ? -1 : 1));

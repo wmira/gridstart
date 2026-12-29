@@ -9,6 +9,10 @@ export class RowNode<T = any> {
   readonly rowPinned: 'top' | 'bottom' | null = null;
   readonly master = false;
   destroyed = false;
+  /** Its own height, null for the usual one. */
+  tall: number | null = null;
+  /** Whether that is known, rather than taken to be so until it comes into view. */
+  sized = false;
 
   /** `line` is the engine's number of a row, of a group's header or of its total row; the root's header is -1. */
   constructor(readonly grid: Grid<T>, readonly id: string, public data: T | undefined, public line: number, readonly group: boolean) {}
@@ -21,11 +25,17 @@ export class RowNode<T = any> {
   /** Where the row is on display, or null when it is not. */
   get rowIndex(): number | null {
     if (this.destroyed) return null;
-    const at = this.grid.synced().positionOf(this.line);
+    const at = this.grid.lines.positionOf(this.line);
     return at < 0 ? null : at;
   }
-  get rowHeight(): number { return this.grid.rowHeight; }
-  get rowTop(): number | null { const at = this.rowIndex; return at === null ? null : at * this.rowHeight; }
+  get rowHeight(): number { return this.grid.lines.of(this); }
+  /** The rows move to make room at `api.onRowHeightChanged()`. */
+  setRowHeight(height: number | null | undefined): void {
+    this.tall = height ?? null;
+    this.sized = height != null;
+    this.grid.lines.vary();
+  }
+  get rowTop(): number | null { const at = this.rowIndex; return at === null ? null : this.grid.lines.top(at); }
   get displayed(): boolean { return this.rowIndex !== null; }
   get level(): number {
     if (this.tree === 0) return -1;
@@ -122,7 +132,7 @@ export class PinnedNode<T = any> extends RowNode<T> {
   constructor(grid: Grid<T>, id: string, data: T | undefined, override readonly rowPinned: 'top' | 'bottom', line = NaN) { super(grid, id, data, line, line < 0); }
 
   override get rowIndex(): number | null { return this.destroyed ? null : this.at; }
-  override get rowTop(): number | null { return this.destroyed ? null : this.at * this.rowHeight; }
+  override get rowTop(): number | null { return this.destroyed ? null : this.grid.pinnedRows[this.rowPinned].slice(0, this.at).reduce((y, n) => y + n.rowHeight, 0); }
   override get displayed(): boolean { return false; }
   override get level(): number { return this.group ? -1 : 0; }
   override get uiLevel(): number { return 0; }

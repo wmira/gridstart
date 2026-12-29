@@ -69,7 +69,7 @@ export class StatusBar<T = any> {
     });
     for (const p of before.values()) { p.comp.destroy?.(); p.el.remove(); }
     for (const side of ['left', 'center', 'right'] as const) this.sides[side].replaceChildren(...this.panels.filter((p) => (p.def.align ?? 'right') === side).map((p) => p.el));
-    this.el.hidden = grid.options.statusBar == null;
+    this.el.classList.toggle('ag-hidden', grid.options.statusBar == null);
     this.update();
   }
 

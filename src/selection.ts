@@ -349,7 +349,7 @@ export class Selection<T = any> {
     else {
       const e = grid.synced();
       const within = (n: RowNode<T>): void => { out.push(n); if (n.group) for (const line of grid.passing(n.tree)) within(grid.nodeAt(line)); };
-      for (const line of e.window(0, e.displayed).slice()) {
+      for (const line of grid.lines.window(0, grid.lines.count).slice()) {
         const n = grid.nodeAt(line);
         if (line < 0 && !e.isOpen(-1 - line)) within(n);
         else if (line >= 0 || !this.cascades) out.push(n);
@@ -492,7 +492,7 @@ export class Selection<T = any> {
     if (!this.cascades) {
       const [p, q] = [this.visible(a)?.rowIndex, this.visible(b)?.rowIndex];
       if (p == null || q == null) return null;
-      return Array.from(e.window(Math.min(p, q), Math.abs(p - q) + 1).slice(), (line) => grid.nodeAt(line));
+      return Array.from(grid.lines.window(Math.min(p, q), Math.abs(p - q) + 1).slice(), (line) => grid.nodeAt(line));
     }
     // here a range is made of rows, those in closed groups included
     const out: RowNode<T>[] = [];

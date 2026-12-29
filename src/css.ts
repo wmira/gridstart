@@ -124,7 +124,7 @@ export const CSS = `
 .gridstart.gridstart :is(.ag-fill-handle,.ag-range-handle){display:block;position:absolute;right:-1px;bottom:-1px;z-index:3;width:6px;height:6px}
 .gridstart.gridstart .ag-status-bar{display:flex;flex:none;justify-content:space-between;overflow:hidden}
 .gridstart.gridstart :is(.ag-status-bar-left,.ag-status-bar-center,.ag-status-bar-right,.ag-status-panel-aggregations){display:inline-flex;align-items:center}
-.gridstart.gridstart .ag-status-bar .ag-hidden{display:none}
+.gridstart.gridstart :is(.ag-status-bar.ag-hidden,.ag-status-bar .ag-hidden){display:none}
 .gridstart.gridstart .ag-overlay{display:grid;position:absolute;inset:0;place-items:center;pointer-events:none}
 .gridstart.gridstart .ag-overlay[hidden]{display:none}
 .gridstart.gridstart .ag-cell>:is(.ag-cell-edit-wrapper,.ag-cell-editor){display:flex;width:100%;height:100%;line-height:normal}
@@ -351,7 +351,7 @@ export const CSS = `
 :where(.gridstart .ag-fill-handle){cursor:crosshair}
 :where(.gridstart .ag-range-handle){cursor:nwse-resize}
 :where(.gridstart .ag-header-range-highlight){background:var(--ag-range-header-highlight-color,color-mix(in srgb,var(--gs-bg),var(--ag-accent-color,#2196f3) 24%))}
-:where(.gridstart .ag-status-bar:not([hidden])){min-height:32px;padding:0 var(--ag-cell-horizontal-padding,16px);border-top:1px solid var(--gs-line);font-size:.93em}
+:where(.gridstart .ag-status-bar:not(.ag-hidden)){min-height:32px;padding:0 var(--ag-cell-horizontal-padding,16px);border-top:1px solid var(--gs-line);font-size:.93em}
 :where(.gridstart .ag-status-name-value){margin:0 8px;white-space:nowrap}
 :where(.gridstart .ag-status-name-value-value){font-weight:600;font-variant-numeric:tabular-nums}
 :where(.gridstart .ag-group-child-count){opacity:.7}

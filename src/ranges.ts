@@ -68,7 +68,7 @@ export class Ranges<T = any> {
 
   get counts(): { top: number; body: number; bottom: number; all: number } {
     const { pinnedRows: p } = this.grid;
-    const body = this.grid.synced().displayed;
+    const body = this.grid.lines.count;
     return { top: p.top.length, body, bottom: p.bottom.length, all: p.top.length + body + p.bottom.length };
   }
   /** A range may reach further down than there are rows: that is a half past the last. */
@@ -88,7 +88,7 @@ export class Ranges<T = any> {
     const a = Math.max(0, Math.ceil(from));
     const b = Math.min(all - 1, Math.floor(to));
     if (b < a) return [];
-    const lines = Array.from(grid.synced().window(Math.max(0, a - top), Math.max(0, Math.min(body, b - top + 1) - Math.max(0, a - top))));
+    const lines = Array.from(grid.lines.window(Math.max(0, a - top), Math.max(0, Math.min(body, b - top + 1) - Math.max(0, a - top))));
     return [...grid.pinnedRows.top.slice(a, b + 1), ...lines.map((line) => grid.nodeAt(line)), ...grid.pinnedRows.bottom.slice(Math.max(0, a - top - body), Math.max(0, b + 1 - top - body))];
   }
   /** The numbers of a range's first and last row. */

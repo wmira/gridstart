@@ -6,6 +6,7 @@ import { follow, planFor } from './groupedit';
 import { arrange, married, type ColumnGroup, type HeaderGroup } from './groups';
 import { buildPivot, type PivotResult } from './pivot';
 import { PinnedNode, RowNode } from './node';
+import { Places } from './places';
 import { Selection } from './selection';
 import { Menus } from './menu';
 import { View } from './view';
@@ -38,7 +39,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   navigateToNextCell tabToNextCell navigateToNextHeader tabToNextHeader suppressHeaderFocus suppressCellFocus enterNavigatesVertically
   suppressNoRowsOverlay suppressContextMenu allowContextMenuWithControlKey preventDefaultOnContextMenu getContextMenuItems getMainMenuItems getColumnMenuItems getColumnDropZoneMenuItems postProcessPopup
   sideBar rowGroupPanelShow pivotPanelShow rowGroupPanelSuppressSort pivotPanelSuppressSort allowDragFromColumnsToolPanel functionsReadOnly columnMenu suppressMenuHide
-  groupLockGroupColumns suppressScrollOnNewData rowClass getRowClass rowClassRules rowStyle getRowStyle styleNonce`.split(/\s+/));
+  getRowHeight groupLockGroupColumns suppressScrollOnNewData rowClass getRowClass rowClassRules rowStyle getRowStyle styleNonce`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
 const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug suppressRowHoverHighlight
   suppressAnimationFrame suppressChangeDetection
@@ -160,6 +161,7 @@ export class Grid<T = any> {
 
   /** How often rows have been filed. As long as it stays the same, so do groups and what the filter shows. */
   flushes = 0;
+  readonly lines = new Places<T>(this);
   private staged = true;
   private regroup = true;
   private flushing = false;
@@ -214,7 +216,10 @@ export class Grid<T = any> {
     else if (key === 'domLayout' && value === 'print') warnOnce('domLayout "print" is not supported yet; using normal');
   }
 
+  /** The height of rows that have none of their own. */
   get rowHeight(): number { return this.options.rowHeight ?? 42; }
+  /** Rows got other heights, or with `ask` should be asked for them again. */
+  heightsChanged(ask = false): void { this.lines.changed(ask); this.modelUpdated(); }
 
   setOptions(changes: GridOptions<T>): void {
     const keys = Object.keys(changes) as (keyof GridOptions<T>)[];
@@ -246,6 +251,7 @@ export class Grid<T = any> {
     // null and undefined say nothing about the rows; an empty array clears them
     if (this.options.rowData && any('rowData')) this.setRowData(this.options.rowData);
     for (const [k, where] of [['pinnedTopRowData', 'top'], ['pinnedBottomRowData', 'bottom']] as const) if (any(k)) { this.setPinnedRows(where); this.emit('pinnedRowDataChanged'); }
+    if (any('rowHeight')) this.lines.changed(true);
     if (any('accentedSort')) this.sortChanged([]);
     // groups that are there stay open or closed as they are
     if (any('groupDefaultExpanded')) { this.staged = true; this.engine.invalidate(true); this.modelUpdated(); }
@@ -335,6 +341,9 @@ export class Grid<T = any> {
 
   node(id: string): RowNode<T> | undefined { return this.byId.get(id); }
   get rowCount(): number { return this.byId.size === 0 ? 0 : this.engine.rowCount; }
+  /** The same without making one for a group nobody asked about yet. */
+  made(line: number): RowNode<T> | undefined { return line >= 0 ? this.rows[line] : isFoot(line) ? this.feet[nodeOf(line)] : this.groups[-1 - line]; }
+  everyNode(): RowNode<T>[] { return [...this.sourceRows().map((r) => this.rows[r]), ...this.groups, ...this.feet, ...this.pinnedRows.top, ...this.pinnedRows.bottom].filter(Boolean); }
   nodeAt(line: number): RowNode<T> { return line >= 0 ? this.rows[line] : isFoot(line) ? this.footNode(nodeOf(line)) : this.groupNode(-1 - line); }
   footNode(node: number): RowNode<T> { return (this.feet[node] ??= new RowNode<T>(this, `rowGroupFooter_${this.groupNode(node).id}`, undefined, footOf(node), true)); }
 
@@ -1605,6 +1614,7 @@ export class Grid<T = any> {
   expand(node: RowNode<T>, open: boolean): void {
     if (node.expanded === open) return;
     this.synced().setOpen(node.tree, open);
+    this.lines.changed();
     this.unfolded();
     this.emit('rowGroupOpened', { node, data: undefined, expanded: open, rowIndex: node.rowIndex, rowPinned: null });
     this.modelUpdated();

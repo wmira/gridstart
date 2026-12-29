@@ -887,5 +887,6 @@ export interface GridOptions<T = any> extends Handlers<T> {
   rowClassRules?: Record<string, (params: RowClassParams<T>) => boolean>;
   rowStyle?: CellStyle;
   getRowStyle?: (params: RowClassParams<T>) => CellStyle | undefined;
+  getRowHeight?: (params: { node: RowNode<T>; data: T | undefined; api: GridApi<T>; context: any }) => number | null | undefined;
   styleNonce?: string;
 }

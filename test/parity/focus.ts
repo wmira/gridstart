@@ -58,6 +58,7 @@ function setup(r: ReturnType<typeof dice>, seed: number) {
     nextCell: r.chance(0.15) ? r.pick(['null', 'skip', 'echo']) : null, tabCell: r.chance(0.2) ? r.pick(['true', 'false', 'skip', 'echo']) : null,
     nextHeader: r.chance(0.15) ? r.pick(['null', 'echo', 'rows']) : null, tabHeader: r.chance(0.2) ? r.pick(['true', 'false', 'echo']) : null,
     top: r.chance(0.35) ? 1 + r.int(2) : 0, bottom: r.chance(0.35) ? 1 + r.int(2) : 0, rows: r.chance(0.1) ? 0 : r.pick([3, 60, 60]),
+    tall: r.chance(0.35),
   };
   return { tree, flags };
 }
@@ -92,6 +93,7 @@ function options({ tree, flags }: ReturnType<typeof setup>, events: string[]): a
   return {
     theme: 'legacy', rowHeight: 30, headerHeight: 40, groupHeaderHeight: 30, animateRows: false, suppressColumnMoveAnimation: true, columnDefs: tree.map(real), rowData: data(flags.rows), getRowId: (p: any) => p.data.id,
     pinnedTopRowData: data(flags.top, 100), pinnedBottomRowData: data(flags.bottom, 200),
+    ...(flags.tall ? { getRowHeight: (p: any) => { const n = +p.data.id.slice(1); return n % 6 === 0 ? undefined : 18 + (n * 7) % 40; } } : {}),
     ...(flags.enterNavigatesVertically ? { enterNavigatesVertically: true } : {}), ...(flags.suppressHeaderFocus ? { suppressHeaderFocus: true } : {}), ...(flags.suppressCellFocus ? { suppressCellFocus: true } : {}),
     ...(flags.select ? { rowSelection: { mode: 'multiRow', checkboxes: false, headerCheckbox: false, enableClickSelection: false } } : {}),
     ...(flags.nextCell ? { navigateToNextCell: (p: any) => nextCell(flags.nextCell!, p) } : {}), ...(flags.tabCell ? { tabToNextCell: (p: any) => nextCell(flags.tabCell!, p) } : {}),
