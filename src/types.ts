@@ -192,8 +192,18 @@ export interface ColDef<T = any, V = any> {
   sortingOrder?: SortDirection[];
   comparator?: Comparator<T> | { default?: Comparator<T> };
 
-  filter?: boolean | string;
+  filter?: any;
   filterParams?: any;
+  /** Shows an input under the header, or what the filter says. */
+  floatingFilter?: boolean;
+  floatingFilterComponent?: any;
+  floatingFilterComponentParams?: any;
+  suppressFloatingFilterButton?: boolean;
+  suppressHeaderFilterButton?: boolean;
+  /** What the quick filter finds in this column. */
+  getQuickFilterText?: (params: GetQuickFilterTextParams<T>) => string;
+  dateComponent?: any;
+  dateComponentParams?: any;
   filterValueGetter?: (params: ValueGetterParams<T>) => any;
 
   rowGroup?: boolean | null;
@@ -263,6 +273,14 @@ export interface ColumnStateParams {
 export interface ColumnState extends ColumnStateParams { colId: string }
 export interface ApplyColumnStateParams { state?: ColumnState[]; applyOrder?: boolean; defaultState?: ColumnStateParams }
 
+/** A way to compare of the page's own. */
+export interface FilterOptionDef {
+  displayKey: string;
+  displayName: string;
+  predicate?: (filterValues: any[], cellValue: any, params?: any) => boolean;
+  /** One if left out, and two at most. */
+  numberOfInputs?: number;
+}
 export interface SimpleFilterModel {
   filterType?: string;
   type?: string | null;
@@ -272,7 +290,8 @@ export interface SimpleFilterModel {
   dateTo?: string | null;
 }
 export interface CombinedFilterModel { filterType?: string; operator: 'AND' | 'OR'; conditions: SimpleFilterModel[] }
-export type ColumnFilterModel = SimpleFilterModel | CombinedFilterModel;
+export interface SetFilterModel { filterType?: 'set'; values: (string | null)[] }
+export type ColumnFilterModel = SimpleFilterModel | CombinedFilterModel | SetFilterModel;
 export type FilterModel = Record<string, ColumnFilterModel>;
 
 export interface RowDataTransaction<T = any> { add?: T[] | null; addIndex?: number | null; remove?: T[] | null; update?: T[] | null }
@@ -406,9 +425,12 @@ export type AutoSizeStrategy = { continuous?: boolean } & (
   | { type: 'fitProvidedWidth'; width: number }
   | ({ type: 'fitCellContents' } & AutoSizeColumnsParams));
 
+export interface GetQuickFilterTextParams<T = any> extends GridCommon<T> { value: any; node: RowNode<T>; data: T; column: Column<T>; colDef: ColDef<T> }
+
 export const EVENTS = [
   'gridReady', 'firstDataRendered', 'gridPreDestroyed', 'gridSizeChanged', 'viewportChanged', 'bodyScroll',
   'modelUpdated', 'rowDataUpdated', 'pinnedRowDataChanged', 'virtualColumnsChanged', 'asyncTransactionsFlushed', 'sortChanged', 'filterChanged',
+  'filterModified', 'filterOpened', 'filterClosed', 'filterDestroyed', 'columnMenuVisibleChanged',
   'rowSelected', 'selectionChanged', 'rowGroupOpened', 'expandOrCollapseAll', 'columnRowGroupChanged', 'columnValueChanged',
   'columnPivotChanged', 'columnPivotModeChanged', 'pivotMaxColumnsExceeded', 'columnGroupOpened',
   'newColumnsLoaded', 'displayedColumnsChanged', 'columnMoved', 'columnVisible', 'columnPinned', 'columnResized', 'columnHeaderClicked',
@@ -452,6 +474,20 @@ export interface GridOptions<T = any> extends Handlers<T> {
   multiSortKey?: 'ctrl';
   isExternalFilterPresent?: (params: GridCommon<T>) => boolean;
   doesExternalFilterPass?: (node: RowNode<T>) => boolean;
+  /** Rows this is true for are there whatever the filters say. */
+  alwaysPassFilter?: (node: RowNode<T>) => boolean;
+  /** Rows that have all of its words in them somewhere. */
+  quickFilterText?: string | null;
+  quickFilterParser?: (quickFilter: string) => string[];
+  quickFilterMatcher?: (quickFilterParts: string[], rowQuickFilterAggregateText: string) => boolean;
+  cacheQuickFilter?: boolean;
+  includeHiddenColumnsInQuickFilter?: boolean;
+  applyQuickFilterBeforePivotOrAgg?: boolean;
+  floatingFiltersHeight?: number;
+  /** Leaves `filter: true` with the text, number or date filter, also when the set filter was registered. */
+  suppressSetFilterByDefault?: boolean;
+  localeText?: Record<string, string | ((params: any) => string)>;
+  getLocaleText?: (params: GridCommon<T> & { key: string; defaultValue: string; variableValues?: string[] }) => string;
 
   rowSelection?: RowSelectionOptions<T> | 'single' | 'multiple';
   selectionColumnDef?: ColDef<T>;

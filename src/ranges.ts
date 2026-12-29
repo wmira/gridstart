@@ -467,6 +467,7 @@ export class Ranges<T = any> {
     const { highlight, columns } = this.on ? this.rules : { highlight: false, columns: false };
     const hit = new Set(highlight ? this.list.flatMap((r) => r.columns) : []);
     for (const h of this.view.heads) {
+      if (h.floating) continue;
       h.el.classList.toggle('ag-header-range-highlight', h.column ? hit.has(h.column) : h.group!.columns.every((c) => hit.has(c)));
       if (h.group) h.el.classList.toggle('ag-header-group-cell-selectable', columns);
     }

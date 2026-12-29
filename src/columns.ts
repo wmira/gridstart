@@ -2,7 +2,6 @@ import type { Grid } from './grid';
 import type { RowNode } from './node';
 import { ColumnGroup } from './groups';
 import type { ColDef, ColGroupDef, ColumnState, EditableCallback, IAggFunc, IAggFuncResult, SortDirection } from './types';
-import { filterKind } from './filters';
 import { warnOnce } from './warn';
 
 export const AUTO_COLUMN = 'ag-Grid-AutoColumn';
@@ -12,7 +11,8 @@ export type DataType = 'number' | 'text' | 'boolean' | 'date' | 'dateString' | '
 const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass headerTooltip context valueGetter valueFormatter
   valueSetter keyCreator equals refData cellRenderer cellRendererParams cellClass cellClassRules cellStyle hide initialHide width
   initialWidth minWidth maxWidth flex initialFlex suppressSizeToFit sortable sort initialSort sortIndex initialSortIndex sortingOrder
-  comparator filter filterParams filterValueGetter rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
+  comparator filter filterParams filterValueGetter floatingFilter floatingFilterComponent floatingFilterComponentParams suppressFloatingFilterButton
+  suppressHeaderFilterButton getQuickFilterText dateComponent dateComponentParams rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
   pivot initialPivot pivotIndex initialPivotIndex pivotComparator pivotSort initialPivotSort pivotKeys pivotValueColumn columnGroupShow
   valueParser editable cellEditor cellEditorParams cellEditorSelector cellEditorPopup cellEditorPopupPosition singleClickEdit suppressPaste suppressFillHandle useValueFormatterForExport useValueParserForImport
   onCellClicked onCellDoubleClicked onCellValueChanged checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
@@ -20,7 +20,7 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   suppressMovable suppressAutoSize suppressNavigable suppressKeyboardEvent suppressHeaderKeyboardEvent`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
 const COL_QUIET = new Set(`enableRowGroup enableValue enablePivot
-  suppressHeaderMenuButton suppressHeaderFilterButton suppressHeaderContextMenu suppressColumnsToolPanel
+  suppressHeaderMenuButton suppressHeaderContextMenu suppressColumnsToolPanel
   suppressFiltersToolPanel allowedAggFuncs
   chartDataType menuTabs unSortIcon`.split(/\s+/));
 
@@ -303,8 +303,8 @@ export class Column<T = any> {
   getAggFunc(): string | IAggFunc<T> | null { return this.aggFunc; }
   isRowGroupActive(): boolean { return this.rowGroup; }
   isValueActive(): boolean { return this.aggFunc !== null; }
-  isFilterActive(): boolean { return this.colId in this.grid.filterModel; }
-  isFilterAllowed(): boolean { return this.pivotKeys === null && filterKind(this) !== null; }
+  isFilterActive(): boolean { return this.grid.filters.isActive(this); }
+  isFilterAllowed(): boolean { return this.grid.filters.allows(this); }
   isPivotActive(): boolean { return this.pivot; }
   isPrimary(): boolean { return this.pivotKeys === null; }
   /** Whether the group column has something to show in rows too. */

@@ -1,4 +1,5 @@
 import { pad, readDate } from './columns';
+import { Dropdown } from './inputs';
 import type { Popups } from './popup';
 import type { ICellEditorComp, ICellEditorParams } from './types';
 import { div } from './view';
@@ -245,115 +246,46 @@ class CheckboxEditor implements ICellEditorComp {
 class SelectEditor implements ICellEditorComp {
   private params!: OwnParams;
   private el = div('ag-cell-edit-wrapper');
-  private wrap = div('ag-wrapper ag-picker-field-wrapper ag-picker-collapsed', 'combobox');
-  private shown = div('ag-picker-field-display');
-  private list = div('ag-list ag-select-list', 'listbox');
+  private drop!: Dropdown;
   private values: any[] = [];
-  private texts: string[] = [];
-  /** Which value it has, and which one the keys are at. */
-  private at = -1;
-  private near = -1;
   private seed = -1;
   private picked = false;
-  private hide: (() => void) | null = null;
   private gone = false;
 
   init(params: ICellEditorParams): void {
     this.params = params as OwnParams;
-    const { wrap, shown, list, el } = this;
-    const box = div('ag-select ag-picker-field ag-cell-editor', 'presentation');
-    const icon = div('ag-picker-field-icon');
-    icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = '▾';
-    wrap.tabIndex = 0;
-    wrap.setAttribute('aria-haspopup', 'listbox');
-    wrap.setAttribute('aria-expanded', 'false');
-    wrap.append(shown, icon);
-    box.append(wrap);
-    el.append(box);
-    this.values = Array.isArray(params.values) ? params.values : [];
-    this.texts = this.values.map((v) => String(params.formatValue(v) ?? v ?? ''));
-    this.values.forEach((_, i) => {
-      const item = div('ag-list-item ag-select-list-item', 'option');
-      const text = document.createElement('span');
-      text.className = 'ag-list-item-text ag-select-list-item-text';
-      text.textContent = this.texts[i];
-      item.append(text);
-      item.addEventListener('mouseover', () => this.light(i));
-      item.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); this.pick(i, null); });
-      list.append(item);
+    this.drop = new Dropdown(this.params.popups, (_, e) => {
+      this.picked = true;
+      this.params.validate();
+      if (!this.params.fullRow) this.params.stopEditing(e === null, e ?? undefined);
     });
-    list.addEventListener('mousedown', (e) => e.preventDefault());
+    this.drop.sameToo = true;
+    this.drop.look = { gap: params.valueListGap, width: params.valueListMaxWidth, maxHeight: params.valueListMaxHeight };
+    this.drop.el.classList.add('ag-cell-editor');
+    this.el.append(this.drop.el);
+    this.values = Array.isArray(params.values) ? params.values : [];
+    this.drop.options(this.values.map((v) => String(params.formatValue(v) ?? v ?? '')));
     this.setValue(params.value);
-    wrap.addEventListener('mousedown', (e) => { e.preventDefault(); wrap.focus(); if (this.hide) this.hide(); else this.open(); });
-    wrap.addEventListener('focusout', () => this.hide?.());
-    wrap.addEventListener('keydown', (e) => this.key(e));
   }
   setValue(value: any): void {
     this.params.value = value;
     // one that is not in the list looks like the first, and stays what it is until someone picks
-    this.at = this.seed = Math.max(this.values.indexOf(value), this.values.length > 0 ? 0 : -1);
+    this.drop.at = this.seed = Math.max(this.values.indexOf(value), this.values.length > 0 ? 0 : -1);
     this.picked = false;
-    this.shown.textContent = this.texts[this.at] ?? '';
   }
   getGui(): HTMLElement { return this.el; }
   afterGuiAttached(): void {
     if (this.params.cellStartedEdit) this.focusIn();
-    if (this.params.eventKey === 'Enter') setTimeout(() => { if (!this.gone) this.open(); }, 0);
+    if (this.params.eventKey === 'Enter') setTimeout(() => { if (!this.gone) this.drop.open(); }, 0);
   }
-  focusIn(): void { this.wrap.focus(); }
-  getValue(): any { return !this.picked && this.at === this.seed ? this.params.value : this.values[this.at]; }
-  getValidationElement(): HTMLElement { return this.wrap; }
+  focusIn(): void { this.drop.wrap.focus(); }
+  getValue(): any { return !this.picked && this.drop.at === this.seed ? this.params.value : this.values[this.drop.at]; }
+  getValidationElement(): HTMLElement { return this.drop.wrap; }
   getValidationErrors(): string[] | null {
     const v = this.getValue();
     return errorsOf(this.params, () => v, this.values.length > 0 && v != null && !this.values.includes(v) ? ['Invalid selection.'] : []);
   }
-  destroy(): void { this.gone = true; this.hide?.(); }
-
-  private light(i: number): void {
-    this.list.children[this.near]?.classList.remove('ag-active-item');
-    this.near = i;
-    const item = this.list.children[i];
-    [...this.list.children].forEach((x) => x.setAttribute('aria-selected', String(x === item)));
-    item?.classList.add('ag-active-item');
-    item?.scrollIntoView({ block: 'nearest' });
-  }
-  private open(): void {
-    if (this.hide || this.values.length === 0) return;
-    const { wrap, list, params: { valueListGap = 4, valueListMaxHeight, valueListMaxWidth, popups } } = this;
-    const px = (v: any) => (typeof v === 'number' ? `${v}px` : v);
-    list.style.width = px(valueListMaxWidth) ?? `${wrap.offsetWidth}px`;
-    list.style.maxHeight = px(valueListMaxHeight) ?? '100vh';
-    const show = (on: boolean) => { wrap.classList.toggle('ag-picker-expanded', on); wrap.classList.toggle('ag-picker-collapsed', !on); wrap.setAttribute('aria-expanded', String(on)); };
-    this.hide = popups.add({ el: list, anchor: wrap, place: 'under', gap: valueListGap, modal: true, toggles: true, still: true, closed: () => { this.hide = null; show(false); } });
-    show(true);
-    this.light(this.at);
-  }
-  private pick(i: number, e: KeyboardEvent | null): void {
-    this.at = i;
-    this.picked = true;
-    this.shown.textContent = this.texts[i];
-    this.hide?.();
-    this.params.validate();
-    if (!this.params.fullRow) this.params.stopEditing(e === null, e ?? undefined);
-  }
-  private key(e: KeyboardEvent): void {
-    const { key } = e;
-    if (key === 'Tab') { this.hide?.(); return; }
-    if (key === 'Escape') { if (this.hide) { e.preventDefault(); e.stopPropagation(); this.hide(); } return; }
-    const last = this.values.length - 1;
-    const page = Math.max(1, Math.floor(this.list.clientHeight / ((this.list.firstElementChild as HTMLElement | null)?.clientHeight || 24)));
-    const keep = (i: number) => Math.max(0, Math.min(i, last));
-    const to: Record<string, number> = { ArrowDown: keep(this.near + 1), ArrowUp: this.near < 0 ? last : keep(this.near - 1), PageDown: keep(this.near + page), PageUp: keep(this.near - page), Home: 0, End: last };
-    if (key !== 'Enter' && key !== ' ' && !(key in to)) return;
-    if (this.hide === null) {
-      if (key === 'Enter' || key === ' ' || key === 'ArrowUp' || key === 'ArrowDown') { e.preventDefault(); this.open(); } else e.preventDefault();
-      return;
-    }
-    e.preventDefault();
-    if (key === 'Enter') this.pick(this.near < 0 ? this.at : this.near, e);
-    else if (key in to) this.light(to[key]);
-  }
+  destroy(): void { this.gone = true; this.drop.close(); }
 }
 
 export const EDITORS: Record<string, new () => ICellEditorComp> = {

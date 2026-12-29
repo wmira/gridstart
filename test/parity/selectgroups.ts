@@ -54,7 +54,6 @@ async function run(seed: number, steps: number): Promise<string | null> {
   const host = document.createElement('div');
   host.style.cssText = 'width:600px;height:460px';
   document.body.append(host);
-  const errors: string[] = [];
   const isRowSelectable = (node: RowNode<Data>) => node.group || can(node.data!);
   const selection = () => ({ mode: 'multiRow' as const, enableClickSelection: true, groupSelects: groups, checkboxLocation: inAuto ? 'autoGroupColumn' as const : 'selectionColumn' as const, ...(picky ? { isRowSelectable } : {}) });
   const told = new Map<string, State>();

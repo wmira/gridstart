@@ -112,7 +112,7 @@ export class GridApi<T = any> {
     this.#grid.view.focus.set({ rowIndex, rowPinned: rowPinned ?? null, column: this.#grid.column(colKey)! }, true);
   }
   clearFocusedCell(): void { this.#grid.view.focus.clear(); }
-  setFocusedHeader(key: string | Column<T> | ColumnGroup<T>): void { this.#grid.view.focus.setHeader(key); }
+  setFocusedHeader(key: string | Column<T> | ColumnGroup<T>, floatingFilter = false): void { this.#grid.view.focus.setHeader(key, floatingFilter); }
   tabToNextCell(event?: KeyboardEvent): boolean { return this.#tab(false, event); }
   tabToPreviousCell(event?: KeyboardEvent): boolean { return this.#tab(true, event); }
   #tab(backwards: boolean, event?: KeyboardEvent): boolean {
@@ -268,18 +268,30 @@ export class GridApi<T = any> {
 
   // sorting and filtering
   onSortChanged(): void { this.#grid.refresh('sort'); }
-  setFilterModel(model: FilterModel | null): void { this.#grid.setFilters(model); }
+  setFilterModel(model: FilterModel | null): void { this.#grid.filters.setAll(model); }
   getFilterModel(): FilterModel { return { ...this.#grid.filterModel }; }
-  getColumnFilterModel(key: ColKey<T>): ColumnFilterModel | null { return this.#grid.filterModel[this.#grid.column(key)?.colId ?? ''] ?? null; }
+  getColumnFilterModel(key: ColKey<T>, useUnapplied = false): ColumnFilterModel | null {
+    if (useUnapplied) warnOnce('getColumnFilterModel: the unapplied model takes enableFilterHandlers, which is not supported yet; this is the applied one');
+    return this.#grid.filterModel[this.#grid.column(key)?.colId ?? ''] ?? null;
+  }
   async setColumnFilterModel(key: ColKey<T>, model: ColumnFilterModel | null): Promise<void> {
     const c = this.#grid.column(key);
     if (!c) return;
-    const { [c.colId]: _, ...rest } = this.#grid.filterModel;
-    this.#grid.setFilters(model ? { ...rest, [c.colId]: model } : rest);
+    this.#grid.filters.put(c, model);
   }
-  isColumnFilterPresent(): boolean { return Object.keys(this.#grid.filterModel).length > 0; }
-  isAnyFilterPresent(): boolean { return this.isColumnFilterPresent() || this.#grid.externalFilter(); }
-  onFilterChanged(): void { this.#grid.filterChanged(); }
+  isColumnFilterPresent(): boolean { return this.#grid.filters.columnFilters; }
+  isAnyFilterPresent(): boolean { return this.#grid.anyFilter(); }
+  onFilterChanged(source = 'api'): void { this.#grid.filterChanged([], source); }
+  isQuickFilterPresent(): boolean { return this.#grid.filters.quick.on; }
+  getQuickFilter(): string | undefined { return this.#grid.options.quickFilterText ?? undefined; }
+  /** Reads the texts of the rows again, where they are kept. */
+  resetQuickFilter(): void { this.#grid.filters.quick.forget(); }
+  showColumnFilter(key: ColKey<T>): void { const c = this.#grid.column(key); if (c) this.#grid.filters.showFor(c); }
+  hideColumnFilter(): void { this.#grid.filters.hide(); }
+  /** What a filter component of the page's own is, or the methods of a filter the grid has. */
+  async getColumnFilterInstance(key: ColKey<T>): Promise<any> { const c = this.#grid.column(key); return c ? this.#grid.filters.slot(c)?.instance ?? null : undefined; }
+  getColumnFilterHandler(key: ColKey<T>): any { const c = this.#grid.column(key); return c ? this.#grid.filters.slot(c)?.instance : undefined; }
+  destroyFilter(key: ColKey<T>): void { const c = this.#grid.column(key); if (c) this.#grid.filters.drop(c); }
 
   // selection
   /** The nodes in the order they were selected. */

@@ -35,7 +35,13 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
   Shift or Alt with arrows on a header to move or resize it.
 - **Rows**: `rowData`, `getRowId`, `applyTransaction`, `applyTransactionAsync`, `setDataValue`, row classes and styles.
 - **Sorting**: click a header, shift-click for more columns, Enter on a focused header, custom comparators.
-- **Filtering**: text, number and date filter models with AND/OR, and external filters. API only, no filter UI.
+- **Filtering**: text, number and date filters with AND/OR, in popups, in floating filters under the headers and by API;
+  buttons, `debounceMs`, `closeOnApply`, `readOnly`, `filterOptions` of your own, filter components of your own,
+  external filters, and the quick filter with `cacheQuickFilter`, `quickFilterParser` and `quickFilterMatcher`.
+- **Set filter**: `agSetColumnFilter` with its search, Select All, trees (`treeList`, dates by year, month and day),
+  `excelMode`, values of your own from a list or a function, `keyCreator`, `comparator` and `cellRenderer`. The values and
+  what other filters leave of them follow every tick. `filter: true` means this one once `SetFilterModule` or
+  `AllEnterpriseModule` is registered, as in AG Grid.
 - **Grouping**: `rowGroup`, `aggFunc` (`sum`, `avg`, `min`, `max`, `count`, `first`, `last` or your own), expand and
   collapse, sorting by a total. Totals and group order stay live as rows tick or change group.
 - **Pivoting**: `pivotMode` with any number of `pivot` and value columns. Result columns appear and go as keys do,
@@ -66,7 +72,7 @@ Unsupported options and column properties log one warning each, so a page says w
 
 ## Not there yet
 
-Set filters, filter UI, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
+The multi filter and `enableFilterHandlers`, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 the tool panel and drag zones for pivoting, `setPivotResultColumns`, `groupAggFiltering`,
 per-row heights, row animation, pagination, tree data, master/detail, other row models, other group
 display types, string expressions, framework wrappers, a published build.
@@ -96,6 +102,9 @@ their rows stay in memory until the grouping changes, and so do pivot keys until
 - Hiding a column whose editor is open keeps what was typed.
 - Numbers typed with an `e` are validated too.
 
+- What is being typed in a floating filter stays while other columns' filters change. AG Grid may empty the input.
+- An open filter goes along with its column when columns before it come or go.
+
 Compared with Enterprise:
 
 - After a change of row groups, the groups keep their places. AG Grid's change places once a row next joins one.
@@ -116,7 +125,11 @@ Compared with Enterprise:
 - Undo selects the cells that were selected then. In AG Grid that may have changed with what was selected since.
 - When an invalid value keeps the focus in its cell, Tab leaves the selected cells alone too.
 - `accumulatedRowIndex` counts rows. AG Grid gives the number of the column.
-- `filter: true` means a text, number or date filter. In Enterprise it means the set filter, which is not there yet.
+- In a set filter, the open branches, the focus and the state of the Apply button survive a change of the values. AG Grid
+  closes the branches, drops the focus and leaves the button as it was.
+- A tree's Select All is half ticked when only some of the values under it are chosen, also those other filters hide.
+  AG Grid goes by what it drew before.
+- With `excelMode: 'mac'`, Enter does not apply the same choice a second time.
 
 ## Working on it
 

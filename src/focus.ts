@@ -503,7 +503,7 @@ export class Focus<T = any> {
 
   // ── headers ──────────────────────────────────────────────────────────────────────────────────
 
-  private get headerRows(): number { return this.grid.options.suppressHeaderFocus || this.view.header.hidden ? 0 : this.view.groupRows.length + 1; }
+  private get headerRows(): number { return this.grid.options.suppressHeaderFocus || this.view.header.hidden ? 0 : this.view.groupRows.length + (this.view.floats ? 2 : 1); }
 
   private headAt({ headerRowIndex, column }: HeaderPosition<T>, near?: Column<T>): Head<T> | undefined {
     const hits = this.view.heads.filter((h) => h.level === headerRowIndex && (h.column ?? h.group!.group) === column);
@@ -513,7 +513,7 @@ export class Focus<T = any> {
   /** What is over a column in a header row: a group, or its own header where that reaches up. */
   private headerOver(c: Column<T>, level: number): HeaderPosition<T> & { near: Column<T> } {
     const g = this.view.groupRows[level]?.find((h) => h.columns.includes(c));
-    return g ? { headerRowIndex: level, column: g.group, near: c } : { headerRowIndex: this.view.groupRows.length, column: c, near: c };
+    return g ? { headerRowIndex: level, column: g.group, near: c } : { headerRowIndex: Math.max(level, this.view.groupRows.length), column: c, near: c };
   }
 
   private goHeader(to: HeaderPosition<T> & { near?: Column<T> }, along = this.along): boolean {
@@ -534,9 +534,9 @@ export class Focus<T = any> {
   /** Tells apart the headers of a group in several parts. */
   private near: Column<T> | undefined;
 
-  setHeader(key: string | Column<T> | ColumnGroup<T>): void {
+  setHeader(key: string | Column<T> | ColumnGroup<T>, floating = false): void {
     const column = typeof key !== 'string' ? key : this.grid.column(key) ?? this.grid.columnGroup(key);
-    if (column) this.goHeader({ headerRowIndex: column.isColumn ? this.view.groupRows.length : (column as ColumnGroup<T>).level, column });
+    if (column) this.goHeader({ headerRowIndex: column.isColumn ? this.view.groupRows.length + (floating && this.view.floats ? 1 : 0) : (column as ColumnGroup<T>).level, column });
   }
 
   /** The headers were drawn again while one of them had the focus. */
@@ -544,7 +544,8 @@ export class Focus<T = any> {
     if (was === null) return;
     const head = this.headAt(was, this.near);
     this.header = head ? was : null;
-    if (!head) return;
+    // a floating filter is where it was all along
+    if (!head || (head.floating && head.el.contains(this.active))) return;
     this.quiet = true;
     ((inside && head.el.querySelector<HTMLElement>('button,input')) || head.el).focus({ preventScroll: true });
     this.quiet = false;
@@ -562,9 +563,11 @@ export class Focus<T = any> {
     if (!head || this.quiet) return;
     const column = head.column ?? head.group!.group;
     this.near = head.column ?? head.group!.columns[0];
-    const fresh = !head.el.contains(e.relatedTarget as Node | null);
+    // Tab from one floating filter to the next goes into it at once
+    const into = head.floating && e.target === head.el && this.tabbing !== null && (e.relatedTarget as Element | null)?.closest('.ag-floating-filter') != null && !(e.relatedTarget as Element).matches('.ag-floating-filter');
+    if (into) this.into(head.el, this.tabbing!);
     this.header = { headerRowIndex: head.level, column };
-    if (fresh) this.grid.emit('headerFocused', { column });
+    if (e.target === head.el) this.grid.emit('headerFocused', { column });
   }
 
   private onHeaderKey(e: KeyboardEvent): void {
@@ -576,6 +579,7 @@ export class Focus<T = any> {
     const def: any = head.column ? head.column.colDef : head.group!.group.def;
     if (def.suppressHeaderKeyboardEvent?.({ api: grid.api, context: grid.options.context, event: e, column, colDef: def, headerRowIndex: head.level })) return;
     const own = this.active === head.el;
+    if (head.floating && this.floatingKey(head, e, own)) return;
     if (own && view.clipboard.copies(e)) { e.preventDefault(); return; }
     const sideways = key === 'ArrowLeft' || key === 'ArrowRight';
     if (own && sideways && (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)) {
@@ -596,11 +600,51 @@ export class Focus<T = any> {
       if (this.headerTo(e, this.beside2(head, key === 'ArrowLeft' ? -1 : 1))) e.preventDefault();
     } else if (key === 'ArrowUp' || key === 'ArrowDown') {
       if (this.vertical(head, key === 'ArrowDown', e)) e.preventDefault();
-    } else if (key === 'Enter') { if (own) head.press(e); }
+    } else if (key === 'Enter') {
+      if (own && (e.ctrlKey || e.metaKey) && head.column && !head.column.colDef.suppressHeaderFilterButton && grid.filters.allows(head.column)) { e.preventDefault(); grid.filters.showFor(head.column); } else if (own) head.press(e);
+    }
     else if (own && [' ', 'PageUp', 'PageDown', 'Home', 'End'].includes(key)) {
       e.preventDefault();
       if (key === ' ') head.tick?.();
     }
+  }
+
+  /** Goes into a floating filter, to the first or last thing in it that takes the focus. */
+  private into(cell: HTMLElement, last = false): boolean {
+    const stops = this.stops(cell);
+    const to = last ? stops[stops.length - 1] : stops[0];
+    to?.focus({ preventScroll: true });
+    return to !== undefined;
+  }
+  /** The button that opens the filter is one too, though Tab does not find it from elsewhere. */
+  private stops(cell: HTMLElement): HTMLElement[] {
+    return [...cell.querySelectorAll<HTMLElement>('input,button,select,textarea,a[href],[tabindex]')].filter((x) => !x.matches(':disabled') && x.getClientRects().length > 0);
+  }
+  /** Whether Tab is on its way from one header to another, and backwards at that. */
+  private tabbing: boolean | null = null;
+
+  /** Keys in the floating filter row. True when there is nothing more to do about one. */
+  private floatingKey(head: Head<T>, e: KeyboardEvent, own: boolean): boolean {
+    const { key } = e;
+    if (own) {
+      if (key === 'Enter') { if (this.into(head.el)) e.preventDefault(); return true; }
+      return false;
+    }
+    if (key === 'Escape') { head.el.focus({ preventScroll: true }); return true; }
+    if (key !== 'Tab') {
+      if (ARROWS.has(key) && !(e.target as Element).matches('input:not([type=checkbox],[type=button]),textarea,select')) e.preventDefault();
+      return true;
+    }
+    const stops = this.stops(head.el);
+    const next = stops[stops.indexOf(this.active as HTMLElement) + (e.shiftKey ? -1 : 1)];
+    if (next) { e.preventDefault(); next.focus(); return true; }
+    let column: Column<T> | undefined = head.column!;
+    do column = this.sideways(column, e.shiftKey ? -1 : 1); while (column && !(column.colDef.filter && column.colDef.floatingFilter));
+    if (!column) return false;
+    e.preventDefault();
+    this.tabbing = e.shiftKey;
+    try { this.goHeader({ headerRowIndex: head.level, column }); } finally { this.tabbing = null; }
+    return true;
   }
 
   /** The header next to one, in the row the moves go along. */
@@ -653,10 +697,11 @@ export class Focus<T = any> {
     const c = head.column ?? head.group!.columns[0];
     let to: (HeaderPosition<T> & { near: Column<T> }) | null = null;
     if (down) {
-      if (head.column) to = { headerRowIndex: -1, column: head.column, near: head.column };
+      if (head.column) to = { headerRowIndex: head.level + 1 < this.headerRows ? head.level + 1 : -1, column: head.column, near: head.column };
       else to = this.headerOver(c, head.level + 1);
-      this.along = head.column ? -1 : head.level + 1;
+      this.along = to.headerRowIndex === -1 ? -1 : head.level + 1;
     } else {
+      if (head.floating) { to = { headerRowIndex: groupRows.length, column: c, near: c }; this.along = groupRows.length; }
       for (let level = Math.min(head.level, groupRows.length) - 1; level >= 0 && to === null; level--) {
         const over = this.headerOver(c, level);
         // of a group its start comes into view

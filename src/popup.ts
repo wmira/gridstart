@@ -6,6 +6,8 @@ export interface PopupOptions {
   anchor: HTMLElement;
   place: 'over' | 'under';
   gap?: number;
+  /** How far to the right of the anchor it goes. */
+  nudge?: number;
   /** A press of the mouse elsewhere closes it, unless it is on the anchor and that sees to it itself. */
   modal?: boolean;
   toggles?: boolean;
@@ -46,6 +48,12 @@ export class Popups {
     p.box.remove();
   }
 
+  /** What it belongs to was drawn anew. */
+  move(el: HTMLElement, anchor: HTMLElement): void {
+    const p = this.open.find((o) => o.el === el);
+    if (p) { p.anchor = anchor; this.place(p); }
+  }
+
   has(el: Node | null): boolean { return el !== null && this.open.some((p) => p.el.contains(el)); }
 
   /** Puts them where they belong again after something moved. */
@@ -53,7 +61,9 @@ export class Popups {
 
   destroy(): void { for (const p of this.open.slice().reverse()) this.close(p, null); }
 
-  private place({ el, anchor, place, gap = 0 }: Popup): void {
+  private place({ el, anchor, place, gap = 0, nudge = 0 }: Popup): void {
+    // what it belongs to is out of view for now
+    if (!anchor.isConnected && el.style.left !== '') return;
     const { style } = el;
     Object.assign(style, { position: 'absolute', left: '0px', top: '0px' });
     const at = anchor.getBoundingClientRect();
@@ -61,7 +71,7 @@ export class Popups {
     const grid = this.root.getBoundingClientRect();
     // over the grid as far as it fits in there
     const within = (v: number, start: number, room: number, size: number) => start + Math.max(0, Math.min(v - start, room - Math.ceil(size)));
-    const x = within(at.left, grid.left, this.root.clientWidth, own.width);
+    const x = within(at.left + nudge, grid.left, this.root.clientWidth, own.width);
     let top = at.top;
     if (place === 'under') {
       const below = grid.bottom - at.bottom;

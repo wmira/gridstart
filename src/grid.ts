@@ -1,6 +1,6 @@
 import { AUTO_COLUMN, SELECTION_COLUMN, AggResult, Column, buildColumns, mergeDef } from './columns';
 import { Engine, type AggSpec, type Compare, type SortSpec } from './engine';
-import { compileFilter, filterKind } from './filters';
+import { Filters } from './filtering';
 import { GridApi } from './api';
 import { arrange, married, type ColumnGroup, type HeaderGroup } from './groups';
 import { buildPivot, type PivotResult } from './pivot';
@@ -14,6 +14,8 @@ import { autoSize, fit, fitGrid, MIN_CENTRE, total } from './widths';
 const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes autoGroupColumnDef maintainColumnOrder suppressFieldDotNotation components
   context gridId rowData getRowId resetRowDataOnUpdate suppressMaintainUnsortedOrder asyncTransactionWaitMillis rowModelType
   accentedSort sortingOrder suppressMultiSort alwaysMultiSort multiSortKey isExternalFilterPresent doesExternalFilterPass
+  quickFilterText quickFilterParser quickFilterMatcher cacheQuickFilter includeHiddenColumnsInQuickFilter applyQuickFilterBeforePivotOrAgg alwaysPassFilter
+  floatingFiltersHeight suppressSetFilterByDefault localeText getLocaleText
   groupDefaultExpanded groupDisplayType suppressGroupChangesColumnVisibility aggFuncs suppressAggFuncInHeader pivotMode pivotDefaultExpanded pivotMaxGeneratedColumns
   pivotRowTotals pivotColumnGroupTotals suppressExpandablePivotGroups enableStrictPivotColumnOrder removePivotHeaderRowWhenSingleValueColumn
   processPivotResultColDef processPivotResultColGroupDef hidePaddedHeaderRows rowHeight headerHeight groupHeaderHeight pivotHeaderHeight pivotGroupHeaderHeight suppressColumnVirtualisation rowBuffer domLayout loading
@@ -33,7 +35,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
 const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug suppressRowHoverHighlight
   suppressAnimationFrame suppressContextMenu suppressMenuHide suppressChangeDetection
   suppressPropertyNamesCheck suppressColumnMoveAnimation suppressRowTransform suppressTouch
-  suppressCsvExport suppressExcelExport suppressSetFilterByDefault suppressLoadingOverlay aggregateOnlyChangedColumns
+  suppressCsvExport suppressExcelExport suppressLoadingOverlay aggregateOnlyChangedColumns
   ensureDomOrder valueCache valueCacheNeverExpires columnMenu functionsReadOnly suppressGroupRowsSticky`.split(/\s+/));
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
   'groupSelectsChildren', 'groupSelectsFiltered', 'isRowSelectable'] as const;
@@ -104,7 +106,8 @@ export class Grid<T = any> {
   private dateAggs = new Set<Column<T>>();
   /** Columns with a total, in the order they were asked for. */
   valueColumns: Column<T>[] = [];
-  filterModel: FilterModel = {};
+  readonly filters: Filters<T>;
+  get filterModel(): FilterModel { return this.filters.model; }
 
   /** The rows that stay above and below the others. */
   readonly pinnedRows: Record<'top' | 'bottom', PinnedNode<T>[]> = { top: [], bottom: [] };
@@ -112,7 +115,7 @@ export class Grid<T = any> {
 
   private byId = new Map<string, RowNode<T>>();
   private byData: Map<T, RowNode<T>> | null = null;
-  private rows: RowNode<T>[] = [];
+  readonly rows: RowNode<T>[] = [];
   private groups: RowNode<T>[] = [];
   private aggCache: { version: number; data: Record<string, any> }[] = [];
   private nextId = 0;
@@ -141,13 +144,14 @@ export class Grid<T = any> {
   private asyncTimer = 0;
   private asyncFrame = 0;
 
-  constructor(host: HTMLElement, options: GridOptions<T>) {
+  constructor(host: HTMLElement, options: GridOptions<T>, readonly modules?: unknown[]) {
     this.options = { ...options };
     for (const k of Object.keys(options)) this.check(k);
     this.id = options.gridId ?? String(++grids);
     this.api = new GridApi(this);
     this.pivotMode = this.repivot = options.pivotMode === true;
     this.selection = new Selection(this);
+    this.filters = new Filters(this);
     this.engine.onGroup = (n) => this.meetGroup(n);
     this.setColumns(false);
     this.setPinnedRows('top');
@@ -205,7 +209,8 @@ export class Grid<T = any> {
     if (any('accentedSort')) this.sortChanged([]);
     // groups that are there stay open or closed as they are
     if (any('groupDefaultExpanded')) { this.staged = true; this.engine.invalidate(true); this.modelUpdated(); }
-    if (any('isExternalFilterPresent', 'doesExternalFilterPass')) { this.settleEdits(); this.staged = true; }
+    if (any('isExternalFilterPresent', 'doesExternalFilterPass', 'alwaysPassFilter')) this.filterChanged();
+    if (any('quickFilterText', 'quickFilterParser', 'quickFilterMatcher', 'includeHiddenColumnsInQuickFilter', 'applyQuickFilterBeforePivotOrAgg')) this.quickFilterChanged(any('includeHiddenColumnsInQuickFilter', 'applyQuickFilterBeforePivotOrAgg'));
     if (any('statusBar')) this.view.status.configure();
     if (any('editType')) this.view.editing.stop(undefined, { cancel: true, source: 'api' });
     this.view.optionsChanged();
@@ -219,6 +224,7 @@ export class Grid<T = any> {
     clearTimeout(this.eventTimer);
     clearTimeout(this.asyncTimer);
     cancelAnimationFrame(this.asyncFrame);
+    this.filters.destroy();
     this.view.destroy();
     this.listeners.clear();
     this.globals.clear();
@@ -415,11 +421,13 @@ export class Grid<T = any> {
     this.byId.set(id, node);
     this.byData?.set(data, node);
     this.selection.rowAdded(node);
+    this.filters?.rowIn(node);
     return node;
   }
 
   private dropRow(node: RowNode<T>): void {
     this.selection.rowDropped(node);
+    this.filters.rowOut(node);
     this.engine.removeRow(node.line);
     this.parked.delete(node.line);
     if (this.byId.get(node.id) === node) this.byId.delete(node.id);
@@ -432,6 +440,7 @@ export class Grid<T = any> {
     if (this.byData !== null) { this.byData.delete(node.data as T); this.byData.set(data, node); }
     node.data = data;
     this.engine.touchRow(node.line);
+    this.filters.rowIn(node);
     this.selection.rowChanged(node);
   }
 
@@ -486,6 +495,7 @@ export class Grid<T = any> {
     this.infer();
     if (first) { this.selection.settle(); return; }
     this.emit('rowDataUpdated');
+    this.filters.newRows();
     this.selection.settle();
     this.modelUpdated(true);
   }
@@ -532,6 +542,7 @@ export class Grid<T = any> {
     if (this.inferred || this.byId.size === 0) return;
     this.inferred = true;
     for (const c of this.columns) if (c.dataType === null) c.infer(this.byId.values());
+    this.filters.redefine((id) => this.known(id));
   }
 
   /** Applies a transaction to the rows; sorting and grouping wait until someone looks. */
@@ -669,6 +680,7 @@ export class Grid<T = any> {
 
   private editInPlace(node: RowNode<T>): void {
     if (node instanceof PinnedNode) { node.version++; this.view.schedule(); return; }
+    this.filters.rowIn(node);
     // while this row is still being filed, it goes where its new values say
     this.engine.touchRow(node.line, true);
     this.parked.add(node.line);
@@ -795,9 +807,8 @@ export class Grid<T = any> {
     if (this.autoColumn) this.autoColumn.redefine(null, this.autoDef());
     else this.autoColumn = new Column(this, AUTO_COLUMN, null, this.autoDef());
     this.makeSelectionColumn(true);
-    const filters = Object.entries(this.filterModel);
-    const kept = filters.filter(([id]) => this.columns.some((c) => c.colId === id) || this.pivotResult?.byId.has(id));
-    this.filterModel = Object.fromEntries(kept);
+    const refiltered = this.filters.redefine((id) => this.known(id));
+    this.filters.quick.forget();
     this.setGroupColumns(this.groupOrder());
     this.setPivotColumns(this.pivotOrder());
     this.followValues();
@@ -806,7 +817,9 @@ export class Grid<T = any> {
     this.view.editing.leave();
     this.settleEdits();
     this.relayout();
-    if (kept.length < filters.length) this.emit('filterChanged', { columns: [], source: 'columnFilter' });
+    const [changed, removed] = [true, false].map((there) => refiltered.filter(({ col }) => (this.known(col.colId) === col) === there));
+    if (removed.length > 0) this.emit('filterChanged', { columns: [], source: 'columnFilter' });
+    for (const { col, gone } of changed) this.emit('filterChanged', { columns: [col], source: gone ? 'api' : 'columnFilter' });
     this.emit('displayedColumnsChanged');
     const sorted = this.columnEvents(before, 'gridOptionsUpdated');
     if (sorted.length > 0) this.emit('sortChanged', { source: 'gridOptionsUpdated', columns: sorted });
@@ -934,7 +947,7 @@ export class Grid<T = any> {
     this.emit('displayedColumnsChanged', { source: 'api' });
     this.emit('columnPivotChanged', { columns: changed, column: changed.length === 1 ? changed[0] : null, source: 'api' });
     // what the filters apply to, rows or totals, goes by the pivot
-    if (Object.keys(this.filterModel).length > 0 || this.externalFilter()) this.emit('filterChanged', { columns: [] });
+    if (this.anyFilter()) this.emit('filterChanged', { columns: [] });
     this.modelUpdated();
   }
 
@@ -1253,27 +1266,38 @@ export class Grid<T = any> {
     return [...new Set(this.sortedColumns().map((c) => (auto !== null && this.groupColumns.includes(c) ? auto : c)))];
   }
 
-  setFilters(model: FilterModel | null): void {
-    const next: FilterModel = {};
-    for (const [id, m] of Object.entries(model ?? {})) {
-      if (!m) continue;
-      const col = this.columns.find((c) => c.colId === id) ?? (this.pivoting ? this.result?.byId.get(id) : undefined);
-      if (!col) { warnOnce(`setFilterModel: there is no column "${id}"`); continue; }
-      if (filterKind(col) === null) { warnOnce(`setFilterModel: column "${id}" has no filter; set "filter" on its definition`); continue; }
-      next[id] = m;
-    }
-    const columns = [...this.columns, ...(this.pivotResult?.columns ?? [])].filter((c) => JSON.stringify(next[c.colId]) !== JSON.stringify(this.filterModel[c.colId]));
-    if (columns.length === 0) return;
-    this.filterModel = next;
-    this.filterChanged(columns);
-  }
-
-  filterChanged(columns: Column<T>[] = []): void {
+  filterChanged(columns: Column<T>[] = [], source = 'api', extra: object = {}): void {
     this.settleEdits();
     this.staged = true;
-    this.emit('filterChanged', { columns, source: 'api' });
+    this.filters.announce(source === 'columnFilter' ? columns[0] : undefined, extra);
+    this.emit('filterChanged', { columns, source, ...extra });
     this.view.headerChanged();
     this.modelUpdated();
+  }
+  private quickFilterChanged(columns: boolean): void {
+    const { quick } = this.filters;
+    if (columns) quick.forget();
+    if (quick.take() || (columns && quick.on)) this.filterChanged([], 'quickFilter');
+  }
+  /** Whether anything at all filters the rows. */
+  anyFilter(): boolean { return this.filters.columnFilters || this.filters.quick.on || this.externalFilter(); }
+
+  /** A column that a filter may be on, as far as the columns are known by now. */
+  known(id: string): Column<T> | undefined { return this.columns.find((c) => c.colId === id) ?? (id === AUTO_COLUMN ? this.autoColumn ?? undefined : this.pivotResult?.byId.get(id)); }
+  filterable(id: string): Column<T> | undefined { return this.known(id) ?? (this.pivoting ? this.result?.byId.get(id) : undefined); }
+  /** In pivot mode there are only totals to see, so what filters them goes by those; next to pivot columns
+   * a value column shows up as many, and a filter on it goes by the rows. */
+  filtersTotals(c: Column<T>): boolean { return c.pivotKeys !== null || (this.pivotMode && !this.pivoting && c.aggFunc !== null); }
+  /** Whether any column, on display or not, asks for a floating filter. */
+  floats(): boolean { return [...(this.pivoting ? this.pivotColumnsMade : this.columns), ...(this.groupColumns.length > 0 && this.autoColumn ? [this.autoColumn] : [])].some((c) => c.colDef.floatingFilter); }
+  get pivotColumnsMade(): Column<T>[] { return this.pivotResult?.columns ?? []; }
+
+  /** One of the grid's own texts, or what the page has in place of it. */
+  say(key: string, defaultValue: string, variableValues?: string[]): string {
+    const { getLocaleText, localeText, context } = this.options;
+    if (getLocaleText) return getLocaleText({ key, defaultValue, variableValues, api: this.api, context });
+    const own = localeText?.[key];
+    return own === undefined ? defaultValue : typeof own === 'function' ? own({ key, defaultValue, variableValues }) : variableValues?.reduce((t, v, i) => t.replace(`\${${['variable', 'variable2'][i] ?? i}}`, v), own) ?? own;
   }
 
   externalFilter(): boolean {
@@ -1390,6 +1414,8 @@ export class Grid<T = any> {
     let user: Comparator<T> | undefined = typeof given === 'function' ? given : given?.default;
     if (user === undefined && this.options.accentedSort)
       user = (a, b) => (typeof a === 'string' && typeof b === 'string' ? a.localeCompare(b) : a == null ? (b == null ? 0 : -1) : b == null ? 1 : a > b ? 1 : a < b ? -1 : 0);
+    // objects go by what is shown of them
+    if (user === undefined && c.dataType === 'object') user = (a, b) => { const [x, y] = [a, b].map((v) => (v == null ? '' : c.format(v, null))); return x === y ? 0 : x > y ? 1 : -1; };
     if (user !== undefined && user.length > 2) this.fickleSort = true;
     const compare: Compare | null = user === undefined ? null : (a, b, x, y) => user(a, b, this.nodeAt(x), this.nodeAt(y), desc);
     const auto = c === this.autoColumn;
@@ -1453,7 +1479,7 @@ export class Grid<T = any> {
     this.columnsSeen = engine.columnsVersion;
     // what a column reads: the engine's numbers for its keys change when it starts over
     const reads = (c: Column<T>) => `${c.at} ${c.parts.join()} ${c.over.map((v) => v.colId).join()}`;
-    const filters = before?.columns.filter((c) => c.colId in this.filterModel).map((c) => ({ c, read: reads(c) })) ?? [];
+    const filters = before?.columns.filter((c) => c.isFilterActive()).map((c) => ({ c, read: reads(c) })) ?? [];
     const sorts = before?.columns.filter((c) => c.sort !== null).map((c) => ({ c, read: reads(c) })) ?? [];
     const next = buildPivot(this, engine, before, this.aggColumns, this.redefine, this.reorderPivot, shown === null);
     const told = this.redefine;
@@ -1479,11 +1505,11 @@ export class Grid<T = any> {
 
   /** A filter on a pivot result column ends with the column. */
   private dropFilters(before: PivotResult<T> | null): void {
-    const gone = Object.keys(this.filterModel).filter((id) => !this.columns.some((c) => c.colId === id) && !this.pivotResult?.byId.has(id));
+    if (before === null) return;
+    const gone = this.filters.redefine((id) => this.known(id));
     if (gone.length === 0) return;
-    this.filterModel = Object.fromEntries(Object.entries(this.filterModel).filter(([id]) => !gone.includes(id)));
     this.staged = true;
-    this.emit('filterChanged', { columns: gone.flatMap((id) => before?.byId.get(id) ?? []), source: 'api' });
+    this.emit('filterChanged', { columns: gone.map(({ col }) => col), source: 'api' });
   }
 
   private stageSorts(): void {
@@ -1506,20 +1532,13 @@ export class Grid<T = any> {
     if (this.repivot) engine.setPivots(this.pivoting ? this.pivotColumns.map((c) => this.groupSpec(c)) : [], this.pivotMode);
     this.regroup = this.repivot = false;
     this.stageSorts();
-    const all = Object.entries(this.filterModel).flatMap(([id, m]) => {
-      const col = this.columns.find((c) => c.colId === id) ?? this.pivotResult?.byId.get(id);
-      return col ? [{ col, test: compileFilter(m, col) }] : [];
-    });
-    // in pivot mode there are only totals to see, so what filters them goes by those; next to pivot columns
-    // a value column shows up as many, and a filter on it goes by the rows
-    const onTotals = (c: Column<T>) => c.pivotKeys !== null || (this.pivotMode && !this.pivoting && c.aggFunc !== null);
-    const tests = all.filter(({ col }) => !onTotals(col));
-    const totals = all.filter(({ col }) => onTotals(col));
-    const external = this.externalFilter() ? options.doesExternalFilterPass : undefined;
-    engine.setFilter(tests.length === 0 && !external ? null : (row) => {
-      const node = this.rows[row];
-      for (const { col, test } of tests) if (!test(col.filterValue(node))) return false;
-      return external === undefined || external(node) === true;
-    }, totals.length === 0 ? null : (n) => totals.every(({ col, test }) => test(this.plainTotal(n, col))));
+    const { filters } = this;
+    const { alwaysPassFilter } = options;
+    const all = filters.tests();
+    const totals = all.filter(({ col }) => this.filtersTotals(col));
+    const quick = filters.quick.totalTest((n, c) => this.plainTotal(n, c));
+    const rows = all.length > totals.length || this.externalFilter() || filters.quick.rowTest() !== null ? filters.rowTest() : null;
+    engine.setFilter(rows && ((row) => rows(this.rows[row])), totals.length === 0 && quick === null ? null : (n) =>
+      alwaysPassFilter?.(this.groupNode(n)) === true || ((quick === null || quick(n)) && totals.every(({ col, test }) => test(this.plainTotal(n, col), this.groupNode(n)))));
   }
 }

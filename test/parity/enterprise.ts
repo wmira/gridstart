@@ -9,6 +9,7 @@ import { batches } from './batches';
 import { edits } from './edits';
 import { ranges } from './ranges';
 import { play } from './selection';
+import { setFilters } from './setfilters';
 
 type Lib = { createGrid: (host: HTMLElement, options: any) => any };
 const LIBS: Lib[] = [ag as any, own as any];
@@ -215,6 +216,7 @@ async function run(seed: number, steps: number, pivot: boolean): Promise<string 
 
 const many = (from: number, pivot: boolean) => Promise.all(Array.from({ length: (globalThis as any).ONLY ? 1 : 16 }, async (_, i) => ({ name: `run ${from + i}`, failed: await run(from + i, 30, pivot).catch((e) => `threw ${e.stack ?? e}`) })));
 Object.assign(globalThis, {
+  entFilters: (from: number) => setFilters([ag, { createGrid: (host: any, o: any) => own.createGrid(host, o, { modules: [own.AllEnterpriseModule] }) }], from, (globalThis as any).ONLY ? 1 : 6, 30),
   LIBS,
   // before any grid, and never written into the bundle
   license(key: string) { LicenseManager.setLicenseKey(key); ag.ModuleRegistry.registerModules([ag.AllCommunityModule, AllEnterpriseModule]); },

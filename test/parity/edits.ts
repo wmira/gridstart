@@ -234,7 +234,7 @@ export async function edits(libs: Lib[], from: number, runs: number, steps: numb
         // how far it scrolls to show a cell is for the keys suite
         const theirs = seen[0]?.[looks.length];
         const near = (a: string, b: string) => a.split(',').every((v, i) => Math.abs(Number(v) - Number(b.split(',')[i])) <= 1);
-        if (theirs?.placed.length === now.placed.length && now.placed.every((p, i) => near(p, theirs.placed[i]))) now.placed = theirs.placed;
+        if (theirs?.placed.length === now.placed.length && now.placed.every((p: any, i: number) => near(p, theirs.placed[i]))) now.placed = theirs.placed;
         if (theirs?.scroll && String(now.scroll) !== String(theirs.scroll)) { for (const el of scrollers(host)) [el.scrollLeft, el.scrollTop] = theirs.scroll; now.scroll = theirs.scroll; await wait(30); }
         looks.push(now);
       }

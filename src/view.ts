@@ -85,6 +85,13 @@ export interface Head<T = any> {
   /** What Enter does, and Space. */
   press: (e: KeyboardEvent) => void;
   tick: (() => void) | null;
+  /** The place for a floating filter, under the column's own header. */
+  floating?: boolean;
+}
+/** Makes these the children of an element, and moves none that is in its place already. */
+function settle(parent: HTMLElement, wanted: HTMLElement[]): void {
+  for (const x of [...parent.children]) if (!wanted.includes(x as HTMLElement)) x.remove();
+  wanted.forEach((x, i) => { if (parent.children[i] !== x) parent.insertBefore(x, parent.children[i] ?? null); });
 }
 
 const list = (c: string | string[] | null | undefined): string[] => (c == null ? [] : (Array.isArray(c) ? c : [c]).flatMap((s) => String(s).split(/\s+/)).filter(Boolean));
@@ -140,6 +147,9 @@ export class View<T = any> {
   /** The columns whose widths came from their flex the last time they were laid out. */
   reflexed: Column<T>[] = [];
   groupRows: HeaderGroup<T>[][] = [];
+  /** Whether there is a row for floating filters. It stays the same element, for the sake of what is being typed there. */
+  floats = false;
+  private floatRow = { el: div('ag-header-row ag-header-row-filter', 'row'), left: div('ag-grid-pinned-left-cells', 'presentation'), right: div('ag-grid-pinned-right-cells', 'presentation') };
   heads: Head<T>[] = [];
   /** The headers' own checkboxes and what they select. */
   private allBoxes: { box: Box; which: SelectAllMode }[] = [];
@@ -215,11 +225,12 @@ export class View<T = any> {
   }
 
   /** The header with its bottom border, which comes on top of the height asked for. */
-  private get headerHeight(): number { const h = this.leafRowHeight + this.groupRows.length * this.groupRowHeight; return h > 0 ? h + 1 : 0; }
+  private get headerHeight(): number { const h = this.leafRowHeight + this.groupRows.length * this.groupRowHeight + (this.floats ? this.floatRowHeight : 0); return h > 0 ? h + 1 : 0; }
   private get leafRowHeight(): number {
     const { headerHeight = 48, pivotHeaderHeight } = this.grid.options;
     return this.grid.pivotMode ? pivotHeaderHeight ?? headerHeight : headerHeight;
   }
+  private get floatRowHeight(): number { const { floatingFiltersHeight, headerHeight = 48 } = this.grid.options; return floatingFiltersHeight ?? headerHeight; }
   private get groupRowHeight(): number {
     const { headerHeight = 48, groupHeaderHeight, pivotGroupHeaderHeight } = this.grid.options;
     return (this.grid.pivotMode ? pivotGroupHeaderHeight : undefined) ?? groupHeaderHeight ?? headerHeight;
@@ -283,6 +294,7 @@ export class View<T = any> {
     Object.assign(this, { columns, left, centre, right });
     if (!same) this.editing.hidden();
     this.groupRows = rows;
+    this.floats = this.grid.floats();
     this.sizeHeader();
     this.layout(resized ?? []);
     this.showColumns(true);
@@ -355,7 +367,8 @@ export class View<T = any> {
     });
     const leaf = this.headerRow('ag-header-row-column', this.leafRowHeight, rows.length);
     for (const c of this.drawn) leaf.put(this.columnHeader(c, rows.length - (c.group === null ? 0 : c.group.level + 1), sorted, rows.length), c.pinned);
-    this.focus.hush(() => header.replaceChildren(...rows, leaf.el));
+    this.focus.hush(() => settle(header, [...rows, leaf.el, ...(this.floats ? [this.drawFloats(rows.length + 1)] : [])]));
+    grid.filters.redrawn();
     this.markHeader();
     this.ranges.markHeads();
     // the headers are other elements now
@@ -373,6 +386,22 @@ export class View<T = any> {
     return { el, put: (h, pinned) => { if (pinned !== null) pens[pinned]!.append(h); else el.insertBefore(h, pens.right); } };
   }
 
+  private drawFloats(level: number): HTMLElement {
+    const { el, left, right } = this.floatRow;
+    el.style.height = `${this.floatRowHeight}px`;
+    el.setAttribute('aria-rowindex', String(level + 1));
+    const cells: Record<'left' | 'right' | 'centre', HTMLElement[]> = { left: [], right: [], centre: [] };
+    for (const c of this.drawn) {
+      const cell = this.grid.filters.floating(c);
+      this.dressHeader(cell.el, 'ag-header-cell ag-floating-filter', c.colId, c, c, c.width, c.colDef.headerClass, { ...c.params(null), floatingFilter: true });
+      this.heads.push({ el: cell.el, level, column: c, group: null, floating: true, press: () => {}, tick: null });
+      cells[c.pinned ?? 'centre'].push(cell.el);
+    }
+    for (const [pen, side] of [[left, 'left'], [right, 'right']] as const) { pen.style.width = `${this.widths[side]}px`; settle(pen, cells[side]); }
+    settle(el, [...(this.left.length > 0 ? [left] : []), ...cells.centre, ...(this.right.length > 0 ? [right] : [])]);
+    return el;
+  }
+
   private pen(side: 'left' | 'right'): HTMLElement | null {
     if (this[side].length === 0) return null;
     const el = div(`ag-grid-pinned-${side}-cells`, 'presentation');
@@ -382,15 +411,19 @@ export class View<T = any> {
 
   private headerCell(className: string, id: string, first: Column<T>, last: Column<T>, width: number, own: ColDef<T>['headerClass'] | ColGroupDef<T>['headerClass'], params: object, tooltip?: string): HTMLDivElement {
     const el = div(className, 'columnheader');
-    el.classList.add(...list(typeof own === 'function' ? own({ ...params, floatingFilter: false } as any) : own));
+    this.dressHeader(el, className, id, first, last, width, own, { ...params, floatingFilter: false });
+    if (tooltip) el.title = tooltip;
+    return el;
+  }
+  private dressHeader(el: HTMLElement, className: string, id: string, first: Column<T>, last: Column<T>, width: number, own: ColDef<T>['headerClass'] | ColGroupDef<T>['headerClass'], params: object): void {
+    el.className = className;
+    el.classList.add(...list(typeof own === 'function' ? own(params as any) : own));
     el.setAttribute('col-id', id);
     el.setAttribute('aria-colindex', String(first.ariaIndex));
     this.markEnds(el, first, last, className.includes('ag-header-group-cell') ? null : 'ag-header-cell');
     if (!this.grid.options.suppressHeaderFocus) el.tabIndex = -1;
     el.style.left = `${this.offset(first)}px`;
     el.style.width = `${width}px`;
-    if (tooltip) el.title = tooltip;
-    return el;
   }
 
   /** Where a column starts in its row, or in the row's place for pinned ones. */
@@ -481,8 +514,12 @@ export class View<T = any> {
         label.append(mark);
       }
     }
-    el.classList.toggle('ag-header-cell-filtered', c.isFilterActive());
+    const filtered = c.isFilterActive();
+    el.classList.toggle('ag-header-cell-filtered', filtered);
     el.append(label);
+    const filter = grid.filters.headerButton(c);
+    if (filter) el.append(filter);
+    if (grid.filters.allows(c)) el.setAttribute('aria-description', [...(filtered ? [grid.say('ariaColumnFiltered', 'Column Filtered')] : []), grid.say('ariaFilterColumn', 'Press CTRL ENTER to open filter')].join('. '));
     const selects = (e: MouseEvent | KeyboardEvent) => this.ranges.on && this.ranges.rules.columns && !e.altKey;
     const press = (e: MouseEvent) => {
       const { alwaysMultiSort, suppressMultiSort, multiSortKey } = grid.options;
