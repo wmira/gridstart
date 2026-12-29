@@ -1,5 +1,6 @@
 import type { Grid } from './grid';
 import type { RowNode } from './node';
+import { planFor } from './groupedit';
 import { ColumnGroup } from './groups';
 import type { ColDef, ColGroupDef, ColumnState, EditableCallback, IAggFunc, IAggFuncResult, SortDirection } from './types';
 import { warnOnce } from './warn';
@@ -9,12 +10,12 @@ export const SELECTION_COLUMN = 'ag-Grid-SelectionColumn';
 export type DataType = 'number' | 'text' | 'boolean' | 'date' | 'dateString' | 'object' | null;
 
 const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass headerTooltip context valueGetter valueFormatter
-  valueSetter keyCreator equals refData cellRenderer cellRendererParams cellClass cellClassRules cellStyle hide initialHide width
+  valueSetter keyCreator equals refData cellRenderer cellRendererParams cellRendererSelector cellClass cellClassRules cellStyle hide initialHide width
   initialWidth minWidth maxWidth flex initialFlex suppressSizeToFit sortable sort initialSort sortIndex initialSortIndex sortingOrder
   comparator filter filterParams filterValueGetter floatingFilter floatingFilterComponent floatingFilterComponentParams suppressFloatingFilterButton
   suppressHeaderFilterButton getQuickFilterText dateComponent dateComponentParams rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
   pivot initialPivot pivotIndex initialPivotIndex pivotComparator pivotSort initialPivotSort pivotKeys pivotValueColumn columnGroupShow showRowGroup
-  valueParser editable cellEditor cellEditorParams cellEditorSelector cellEditorPopup cellEditorPopupPosition singleClickEdit suppressPaste suppressFillHandle useValueFormatterForExport useValueParserForImport
+  valueParser editable groupRowEditable groupRowValueSetter cellEditor cellEditorParams cellEditorSelector cellEditorPopup cellEditorPopupPosition singleClickEdit suppressPaste suppressFillHandle useValueFormatterForExport useValueParserForImport
   onCellClicked onCellDoubleClicked onCellValueChanged checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
   headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes pinned initialPinned lockPinned lockPosition lockVisible resizable
   suppressMovable suppressAutoSize suppressNavigable suppressKeyboardEvent suppressHeaderKeyboardEvent`.split(/\s+/));
@@ -22,7 +23,7 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
 const COL_QUIET = new Set(`enableRowGroup enableValue enablePivot
   suppressHeaderMenuButton suppressHeaderContextMenu suppressColumnsToolPanel
   suppressFiltersToolPanel allowedAggFuncs
-  chartDataType menuTabs unSortIcon`.split(/\s+/));
+  chartDataType menuTabs unSortIcon pivotTotalColumnIds`.split(/\s+/));
 
 export class AggResult implements IAggFuncResult {
   constructor(readonly value: number | null, readonly count?: number) {}
@@ -174,6 +175,15 @@ export class Column<T = any> {
     return v;
   }
 
+  /** What an edit starts from: a row's value, or the plain total of a group whether or not it shows. */
+  held(node: RowNode<T>): any {
+    if (!node.group) return this.dataValue(node);
+    const v = node.aggData?.[this.colId];
+    return v instanceof AggResult ? v.value : v;
+  }
+  /** How many values are in a group's average. */
+  countIn(node: RowNode<T>): number { return node.aggData?.[this.colId]?.count ?? 0; }
+
   /** The value a line shows: a row's own, or a group's total. */
   value(node: RowNode<T>): any {
     if (this.showsGroups) {
@@ -184,7 +194,7 @@ export class Column<T = any> {
     if (!node.group) return this.dataValue(node);
     if (node.blank) return undefined;
     if (this.pivotKeys !== null) return this.grid.pivotValue(node, this);
-    return this.aggFunc !== null ? node.aggData?.[this.colId] : undefined;
+    return this.aggFunc !== null || this.grid.rowAgg >= 0 ? node.aggData?.[this.colId] : undefined;
   }
 
   filterValue(node: RowNode<T>): any {
@@ -205,16 +215,43 @@ export class Column<T = any> {
     return this.formatter !== undefined || this.colDef.refData !== undefined || (this.dataType !== null && this.dataType !== 'text');
   }
 
-  format(value: any, node: RowNode<T> | null): string {
+  /** Text has no formatter of its own that would turn a blank into something, nor have totals. */
+  formatsBlank(node: RowNode<T>): boolean {
+    const { aggFunc } = this.valueColumn ?? this;
+    return this.formats && (!node.group || !aggFunc || aggFunc === 'first' || aggFunc === 'last' || this.formatter !== undefined || this.colDef.refData !== undefined);
+  }
+  format(value: any, node: RowNode<T> | null): string { return this.formatted(value, node) ?? (value == null ? '' : String(value)); }
+  /** What a formatter, the column's own or its type's, makes of a value: null if none has anything to say. */
+  formatted(value: any, node: RowNode<T> | null): string | null {
     const { colDef, formatter } = this;
-    if (formatter) return formatter({ ...this.params(node), value }) ?? '';
+    if (formatter) {
+      const text = formatter({ ...this.params(node), value }) as unknown;
+      return text == null ? (Array.isArray(value) ? value.join(', ') : null) : String(text);
+    }
     if (colDef.refData) return colDef.refData[value] ?? '';
-    if (value == null) return '';
+    if (value == null) return this.formats ? '' : null;
     // numbers of groups may come as objects, and how many there are is a number for any type
     if (this.dataType === 'number' && !(node?.group && typeof value === 'object') && (typeof value !== 'number' || Number.isNaN(value)) && !(node?.group && typeof value === 'bigint')) return 'Invalid Number';
     if (value instanceof Date && this.dataType === 'date')
       return Number.isNaN(value.getTime()) ? '' : `${pad(value.getFullYear(), 4)}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
-    return Array.isArray(value) ? value.join(', ') : String(value);
+    return this.formats ? String(value) : Array.isArray(value) ? value.join(', ') : null;
+  }
+
+  /** What rows with this value are grouped or pivoted by. Dates and objects go by what is shown of them. */
+  key(value: any, node: RowNode<T>): string {
+    const { keyCreator } = this.colDef;
+    const key: unknown = keyCreator ? keyCreator({ ...this.params(node), value })
+      : value === '' || this.dataType === null || this.dataType === 'number' || this.dataType === 'text' || this.dataType === 'boolean' ? value : this.formatted(value, node);
+    return key == null ? '' : String(key);
+  }
+
+  /** What draws its values. One set for all columns gives way to the type's own, and to the look of groups. */
+  get renderer(): any {
+    const { cellRenderer } = this.colDef;
+    const type = this.dataType === 'boolean' ? 'agCheckboxCellRenderer' : undefined;
+    if (cellRenderer === undefined) return type;
+    const shared = (type !== undefined || this.auto) && cellRenderer === this.grid.options.defaultColDef?.cellRenderer && (this.auto ? this.grid.options.autoGroupColumnDef : this.userDef)?.cellRenderer === undefined;
+    return shared ? type : cellRenderer;
   }
 
   /** Makes a value for this column of text, or of a value from another one: with its own parser, or by its type. */
@@ -250,14 +287,19 @@ export class Column<T = any> {
     }
   }
   private yes(what: boolean | EditableCallback<T> | undefined, node: RowNode<T>): boolean { return typeof what === 'function' ? what(this.params(node)) === true : what === true; }
-  isCellEditable(node: RowNode<T>): boolean { return !node.group && !this.service && this.yes(this.colDef.editable, node); }
+  isCellEditable(node: RowNode<T>): boolean {
+    if (node.group) return this.total !== 'group' && this.yes(this.colDef.groupRowEditable, node) && planFor(this) !== null;
+    return !this.service && this.yes(this.colDef.editable, node);
+  }
+  /** Whether a new value for a group goes on to the rows in it, which code may ask for where people cannot edit. */
+  get sharesOut(): boolean { return this.total !== 'group' && (this.colDef.groupRowValueSetter != null || !!this.colDef.groupRowEditable) && planFor(this) !== null; }
   isSuppressPaste(node: RowNode<T>): boolean { return this.yes(this.colDef.suppressPaste, node); }
 
   /** Whether writing the value would change the cell. One of another type is turned down. */
   takes(node: RowNode<T>, newValue: any): boolean {
     if (this.valueColumn !== null) return this.valueColumn.takes(node, newValue);
     // with a setter of the page's own it is that which knows
-    if (!this.colDef.valueSetter && this.dataValue(node) === newValue) return false;
+    if (!node.group && !this.colDef.valueSetter && this.dataValue(node) === newValue) return false;
     if (this.fits(newValue)) return true;
     warnOnce(`a ${typeof newValue} is no ${this.dataType} for column "${this.colId}"; the cell stays as it is`);
     return false;

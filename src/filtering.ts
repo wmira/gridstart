@@ -543,12 +543,12 @@ export class Filters<T = any> {
       return slot && slot.active ? [{ col: col!, test: slot.handler.test(slot.model!) }] : [];
     });
   }
-  /** Whether a row passes all there is, but for the filter of one column. */
-  rowTest(except?: Column<T>): (node: RowNode<T>) => boolean {
+  /** Whether a row passes all there is, but for the filter of one column. With `totals` only those filters count that totals can pass as well. */
+  rowTest(except?: Column<T>, totals = false): (node: RowNode<T>) => boolean {
     const { alwaysPassFilter, doesExternalFilterPass } = this.grid.options;
-    const tests = this.tests().filter(({ col }) => col !== except && !this.grid.filtersTotals(col));
-    const quick = this.quick.rowTest();
-    const external = this.grid.externalFilter() ? doesExternalFilterPass : undefined;
+    const tests = this.tests().filter(({ col }) => col !== except && this.grid.filtersTotals(col) === totals);
+    const quick = this.quick.rowTest(totals);
+    const external = !totals && this.grid.externalFilter() ? doesExternalFilterPass : undefined;
     return (node) => {
       if (alwaysPassFilter?.(node) === true) return true;
       if (quick !== null && !quick(node)) return false;

@@ -95,9 +95,8 @@ export class GridApi<T = any> {
     const v = this.#grid.view.editing.valueFor(rowNode, c, from);
     if (!useFormatter) return v;
     const shown = c.showsGroups && (rowNode.group || !c.ownValues) ? this.#grid.shownIn(rowNode, c) : null;
-    if (shown) return this.#grid.titleOf(shown.node);
-    // text has no formatter of its own, so there is nothing to turn a blank into
-    return v == null && !c.formats ? null : c.format(v, rowNode);
+    if (shown) return shown.node.footer ? this.#grid.titleOf(shown.node) : this.#grid.nameOf(shown.node) ?? shown.node.groupValue;
+    return v == null && !c.formatsBlank(rowNode) ? null : c.format(v, rowNode);
   }
 
   // rows that stay above and below the others

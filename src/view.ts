@@ -11,11 +11,13 @@ import type { RowNode } from './node';
 import { Ranges } from './ranges';
 import { StatusBar } from './statusbar';
 import { Undo } from './undo';
-import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
+import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, CellRendererSelectorResult, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
 import { warnOnce } from './warn';
 import { flexColumns } from './widths';
 
-const BUILT_IN = new Set(['agGroupCellRenderer', 'agTextCellRenderer', 'agCheckboxCellRenderer']);
+const BUILT_IN = new Set(['agGroupCellRenderer', 'agTextCellRenderer']);
+/** Stands for the grid's own checkbox where a renderer is asked for. */
+const CHECKBOX = (): void => {};
 
 /** How far outside the view columns still get cells, so that small scrolls need none. */
 const SPARE_WIDTH = 240;
@@ -34,6 +36,8 @@ export interface Cell<T = any> {
   /** What the cell currently holds: plain text, a renderer's output, or a built-in widget. */
   text: Text | null;
   comp: ICellRendererComp<T> | null;
+  /** What made that. */
+  by: any;
   /** What a group cell shows, to leave it alone while that stays the same. */
   group: string;
   classes: string[];
@@ -107,6 +111,9 @@ export function div(className: string, role?: string): HTMLDivElement {
   if (role) el.setAttribute('role', role);
   return el;
 }
+
+/** Whether a group column may have something in it on other lines than those of its groups. */
+const hasInner = (params: any): boolean => typeof params === 'function' || (params != null && (params.innerRenderer != null || params.innerRendererSelector != null));
 
 function checkbox(className: string): Box {
   const el = div(className, 'presentation');
@@ -855,7 +862,7 @@ export class View<T = any> {
     if (wide) {
       const el = div('ag-full-width-anchor', 'presentation');
       const col = (this.wideColumn ??= new Column<T>(this.grid, 'gridstart-full-width', null, {}));
-      r.wide = { el, into: el, box: null, boxed: false, col, value: undefined, text: null, comp: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
+      r.wide = { el, into: el, box: null, boxed: false, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
     } else {
       this.dropComp(r.wide!);
       r.wide!.el.remove();
@@ -961,7 +968,7 @@ export class View<T = any> {
         // a click on a cell leaves the focus there, for the keys that follow
         if (!this.grid.options.suppressCellFocus) el.tabIndex = -1;
         const box = boxed ? checkbox('ag-selection-checkbox') : null;
-        c = { el, into: box ? document.createElement('span') : el, box, boxed, col, value: undefined, text: null, comp: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
+        c = { el, into: box ? document.createElement('span') : el, box, boxed, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
         r.fresh = true;
       }
       c.el.setAttribute('aria-colindex', String(col.ariaIndex));
@@ -1043,16 +1050,17 @@ export class View<T = any> {
     const d = col.colDef;
     // a group row says where it is in its group column and shows totals elsewhere
     const shown = col.showsGroups ? this.grid.shownIn(node, col) : null;
-    const auto = col.showsGroups && (d.cellRenderer === undefined ? col.auto : d.cellRenderer === 'agGroupCellRenderer') && (shown !== null ? node.group || !col.ownValues || shown.whole : c.group !== '' || (!node.group && col.ownValues));
     const { editing } = this;
     const value = editing.batch ? editing.shown(node, col) : col.value(node);
+    const picked = d.cellRendererSelector?.(this.rendererParams(c, node, value));
+    const auto = this.showsAsGroup(col, picked) && (shown !== null ? node.group || !col.ownValues || shown.whole : c.group !== '' || (!node.group && col.ownValues) || hasInner(d.cellRendererParams));
     this.markWaiting(c, node);
     const changed = force || auto || !(d.equals && c.value != null && value != null ? d.equals(c.value, value) : sameValue(c.value, value));
     c.value = value;
     if (!auto && c.box !== null && c.into.parentElement?.parentElement !== el) this.makeRoom(c, node, c.box);
     if (changed) {
-      if (auto) this.drawGroup(c, node, shown, this.groupParams(c, node, value), force && remake);
-      else this.drawValue(c, node, value, force && remake);
+      if (auto) this.drawGroup(c, node, shown, this.groupParams(c, node, value, picked), force && remake);
+      else this.drawValue(c, node, value, force && remake, picked);
     }
     if (!changed && !d.cellClassRules && typeof d.cellClass !== 'function' && typeof d.cellStyle !== 'function') return;
     if (!d.cellClass && !d.cellClassRules && !d.cellStyle) return;
@@ -1073,11 +1081,11 @@ export class View<T = any> {
     c.el.replaceChildren(wrap);
   }
 
-  private drawValue(c: Cell<T>, node: RowNode<T>, value: any, remake: boolean): void {
+  private drawValue(c: Cell<T>, node: RowNode<T>, value: any, remake: boolean, picked?: CellRendererSelectorResult): void {
     const { col } = c;
-    const renderer = this.rendererOf(col.colDef.cellRenderer);
-    if (renderer) { this.render(c, node, value, renderer, remake); return; }
-    if (col.dataType === 'boolean' && !col.formatter && !node.group) { this.drawCheckbox(c, node, value); return; }
+    const renderer = this.rendererOf(picked?.component ?? col.renderer);
+    if (renderer === CHECKBOX && col.colDef.cellRendererParams === undefined && !picked?.params) { this.drawCheckbox(c, c.into, node, value); return; }
+    if (renderer) { this.make(c, c.into, renderer, Object.assign(this.rendererParams(c, node, value), picked?.params), remake); return; }
     const shown = col.showsGroups ? this.grid.shownIn(node, col) : null;
     this.setText(c, shown !== null && (node.group || !col.ownValues) ? this.grid.titleOf(shown.node) : col.format(value, node));
   }
@@ -1086,6 +1094,7 @@ export class View<T = any> {
   private rendererOf(renderer: any): any {
     if (typeof renderer !== 'string') return renderer;
     const found = this.grid.options.components?.[renderer];
+    if (!found && renderer === 'agCheckboxCellRenderer') return CHECKBOX;
     if (!found && !BUILT_IN.has(renderer)) warnOnce(`cell renderer "${renderer}" is not registered; showing the value instead`);
     return found;
   }
@@ -1099,28 +1108,34 @@ export class View<T = any> {
     if (c.text.data !== text) c.text.data = text;
   }
 
-  private drawCheckbox(c: Cell<T>, node: RowNode<T>, value: any): void {
+  private drawCheckbox(c: Cell<T>, into: HTMLElement, node: RowNode<T>, value: any, disabled: boolean = !c.col.isCellEditable(node)): void {
     this.dropComp(c);
     c.text = null;
+    // a group has one only where it has a value
+    if (node.group && !c.col.auto && typeof value !== 'boolean' && node.aggData?.[c.col.colId] === undefined) { into.replaceChildren(); return; }
+    // and only the names of groups may say it in words
+    const on = typeof value === 'boolean' ? value : node.group && c.col.auto && value != null && value !== '' ? value === 'true' : undefined;
     const box = document.createElement('input');
     box.type = 'checkbox';
-    box.disabled = !c.col.isCellEditable(node);
-    box.checked = value === true;
-    box.indeterminate = value == null;
+    box.disabled = disabled;
+    box.checked = on === true;
+    box.indeterminate = on === undefined;
     box.className = 'ag-checkbox-input';
     box.tabIndex = -1;
-    const state = value == null ? 'indeterminate' : value === true ? 'checked' : 'unchecked';
+    const state = on === undefined ? 'indeterminate' : on ? 'checked' : 'unchecked';
     box.setAttribute('aria-label', box.disabled ? c.col.title() : `Press SPACE to toggle cell value (${state})`);
     if (!box.disabled) {
       // these are about the box alone
       for (const type of ['click', 'dblclick']) box.addEventListener(type, (e) => e.stopPropagation());
       box.addEventListener('change', () => this.editing.toggle(node, c.col, box.checked));
     }
-    c.into.replaceChildren(box);
+    into.replaceChildren(box);
   }
 
-  private render(c: Cell<T>, node: RowNode<T>, value: any, renderer: any, remake: boolean): void {
-    this.make(c, c.into, renderer, this.rendererParams(c, node, value), remake);
+  /** Whether a column shows groups the grid's own way, with a sign to open them. */
+  private showsAsGroup(col: Column<T>, picked?: CellRendererSelectorResult): boolean {
+    const renderer = picked?.component ?? col.renderer;
+    return col.showsGroups && (renderer === undefined ? col.auto && !col.colDef.cellRendererSelector : renderer === 'agGroupCellRenderer');
   }
 
   private rendererParams(c: Cell<T>, node: RowNode<T>, value: any): ICellRendererParams<T> {
@@ -1129,7 +1144,7 @@ export class View<T = any> {
     const shown = col.showsGroups ? grid.shownIn(node, col) : null;
     const extra = col.colDef.cellRendererParams;
     const params: ICellRendererParams<T> = {
-      ...col.params(node), node, value, valueFormatted: shown !== null && (node.group || !col.ownValues) ? grid.titleOf(shown.node) : col.formats ? col.format(value, node) : null, eGridCell: el, eParentOfValue: into,
+      ...col.params(node), node, value, valueFormatted: shown !== null && (node.group || !col.ownValues) ? shown.node.footer ? grid.titleOf(shown.node) : grid.nameOf(shown.node) : col.formatted(value, node), eGridCell: el, eParentOfValue: into, pinned: col.pinned,
       getValue: () => col.value(node), setValue: (v) => { grid.editCell(node, col, v); }, formatValue: (v) => col.format(v, node),
       refreshCell: () => this.refreshCells([node], [col], true),
     };
@@ -1138,9 +1153,11 @@ export class View<T = any> {
 
   /** Has a renderer fill an element. */
   private make(c: Cell<T>, into: HTMLElement, renderer: any, params: any, remake: boolean): void {
-    if (c.comp && !remake && c.comp.refresh(params)) return;
+    if (c.comp && !remake && c.by === renderer && c.comp.refresh(params)) return;
     this.dropComp(c);
+    c.by = renderer;
     c.text = null;
+    if (renderer === CHECKBOX) { this.drawCheckbox(c, into, params.node, params.value, params.disabled); return; }
     if (typeof renderer.prototype?.getGui === 'function') {
       c.comp = new renderer() as ICellRendererComp<T>;
       c.comp.init?.(params);
@@ -1179,7 +1196,9 @@ export class View<T = any> {
     this.ranges.handle.place();
   }
 
-  private groupParams(c: Cell<T>, node: RowNode<T>, value: any): any { return c.col.colDef.cellRendererParams === undefined ? null : this.rendererParams(c, node, value); }
+  private groupParams(c: Cell<T>, node: RowNode<T>, value: any, picked?: CellRendererSelectorResult): any {
+    return c.col.colDef.cellRendererParams === undefined && picked?.params === undefined ? null : Object.assign(this.rendererParams(c, node, value), picked?.params);
+  }
 
   /** Draws the sign that opens a group, its name and its count. `params` are what a renderer would get, or null for none that are special. */
   private drawGroup(c: Cell<T>, node: RowNode<T>, shown: { node: RowNode<T>; whole: boolean } | null, params: any, remake: boolean): void {
@@ -1196,7 +1215,18 @@ export class View<T = any> {
     const leaf = !whole && !node.group;
     const looks = `${level} ${leaf} ${of.id} ${open} ${expandable} ${count} ${label}`;
     const picked = params?.innerRendererSelector?.(params);
-    const inner = shown === null ? undefined : this.rendererOf(picked?.component ?? params?.innerRenderer);
+    let inner = this.rendererOf(picked?.component ?? params?.innerRenderer);
+    let own: any;
+    // without one for the group column, groups look as the values they are made of do
+    const by = shown === null || c.col === this.wideColumn ? null : of.rowGroupColumn;
+    if (!inner && by !== null && (by.renderer !== undefined || by.colDef.cellRendererSelector)) {
+      params ??= this.rendererParams(c, node, c.value);
+      const its = by.colDef.cellRendererSelector?.(params);
+      const chosen = its?.component ?? by.renderer;
+      if (chosen !== 'agGroupCellRenderer') inner = this.rendererOf(chosen);
+      const given = by.colDef.cellRendererParams;
+      own = { ...(typeof given === 'function' ? given(params) : given), ...its?.params };
+    }
     const there = c.el.firstElementChild?.classList.contains('ag-cell-wrapper') === true && c.el.querySelector(':scope > .ag-cell-wrapper > .ag-group-toggle') !== null;
     if (there && looks === c.group && (!inner || !remake)) return;
     c.group = looks;
@@ -1227,8 +1257,8 @@ export class View<T = any> {
     toggle.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${label}`);
     counter.textContent = count;
     if (!inner) { this.dropComp(c); value.textContent = label; return; }
-    const extra = picked?.params ?? params.innerRendererParams;
-    const told = { ...params, value: c.col === this.wideColumn || shown === null ? params.value : of.groupValue ?? null, valueFormatted: label };
+    const extra = own ?? picked?.params ?? params.innerRendererParams;
+    const told = { ...params, value: c.col === this.wideColumn ? params.value : shown !== null ? of.groupValue ?? null : node.group ? null : params.value, valueFormatted: shown === null ? params.valueFormatted : of.footer ? label : grid.nameOf(of) };
     this.make(c, value, inner, Object.assign(told, typeof extra === 'function' ? extra(told) : extra), remake);
   }
 
@@ -1266,8 +1296,7 @@ export class View<T = any> {
 
   /** The group that a cell opens and closes. */
   opens(node: RowNode<T>, col: Column<T>): RowNode<T> | null {
-    const { cellRenderer } = col.colDef;
-    const shown = (cellRenderer === undefined ? col.auto : cellRenderer === 'agGroupCellRenderer') || (col.auto && node.group) ? this.grid.shownIn(node, col) : null;
+    const shown = this.showsAsGroup(col) || (col.auto && node.group) ? this.grid.shownIn(node, col) : null;
     return shown !== null && shown.whole && shown.node.isExpandable() ? shown.node : null;
   }
   groupSetting(col: Column<T> | null, key: 'suppressDoubleClickExpand' | 'suppressEnterExpand'): boolean {

@@ -90,7 +90,7 @@ export class Undo<T = any> {
     grid.emit(`${way}Started`, { source });
     const action = from.pop();
     if (action) {
-      for (const { node, col, from: was, to: is } of action.changes) if (node.rowIndex !== null) grid.editCell(node, col, way === 'undo' ? was : is, way);
+      grid.hold(() => { for (const { node, col, from: was, to: is } of action.changes) if (node.rowIndex !== null) grid.editCell(node, col, way === 'undo' ? was : is, way); });
       // showing it may end an edit, which is a step of its own and forgets what was undone before
       this.show(action, way);
       to.push(action);

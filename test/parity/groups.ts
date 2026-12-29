@@ -75,8 +75,9 @@ async function random(seed: number): Promise<string | null> {
   const api: GridApi<Data> = createGrid<Data>(host, {
     columnDefs: defs(), rowData: rows, getRowId: (p) => p.data.id, rowHeight: 20, rowBuffer: 200, aggFuncs: { range: (p) => Math.max(...p.values.map((v: any) => (typeof v === 'object' && v ? v.max : v))) - Math.min(...p.values.map((v: any) => (typeof v === 'object' && v ? v.min : v))) },
   });
-  // a range cannot be made from ranges, so this total is taken over the rows themselves
-  api.setColumnAggFunc('range', (p) => { const q = p.rowNode.allLeafChildren!.map((x) => x.data!.qty); return Math.max(...q) - Math.min(...q); });
+  // a range cannot be made from ranges, so this total is taken over the rows themselves, those the filter lets through
+  const below = (node: any): any[] => node.childrenAfterFilter.flatMap((x: any) => (x.group ? below(x) : [x]));
+  api.setColumnAggFunc('range', (p) => { const q = below(p.rowNode).map((x) => x.data!.qty); return Math.max(...q) - Math.min(...q); });
   let failed: string | null = null;
   for (let i = 0; i < 45 && failed === null; i++) {
     const what = r.int(9);

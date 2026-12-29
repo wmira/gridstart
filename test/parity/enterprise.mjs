@@ -1,4 +1,4 @@
-/** node test/parity/enterprise.mjs [entGroups|entPivots|entLayouts|entSelection|entRanges|entEdits|entFilters|entSticky]: (FROM=n for other seeds, ONLY=n for one run in full) against AG Grid Enterprise, with the licence in .env. */
+/** node test/parity/enterprise.mjs [entGroups|entPivots|entLayouts|entSelection|entRanges|entEdits|entFilters|entSticky|entTotals|entCustomTotals|entGroupEdits]: (FROM=n for other seeds, ONLY=n for one run in full) against AG Grid Enterprise, with the licence in .env. */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { launch, serve } from '../../scripts/chrome.mjs';
@@ -16,10 +16,10 @@ const server = await serve({ '/': ['text/html', () => page], '/page.js': ['text/
 const chrome = await launch();
 let bad = 0;
 try {
-  await Promise.all([['entGroups'], ['entPivots'], ...(process.env.ONLY ? [0] : [0, 16]).map((at) => ['entLayouts', at]), ['entSelection'], ['entSticky'], ...(process.env.ONLY ? [] : [['entSticky', 12]]), ...(process.env.ONLY ? [0] : [0, 3, 6, 9, 12]).map((at) => ['entRanges', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entEdits', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entFilters', at])].filter(([n]) => !process.argv[2] || process.argv[2] === n).map(async ([name, at = 0]) => {
+  await Promise.all([['entGroups'], ['entPivots'], ...(process.env.ONLY ? [0] : [0, 16]).map((at) => ['entLayouts', at]), ['entSelection'], ['entTotals'], ['entCustomTotals'], ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entGroupEdits', at]), ['entSticky'], ...(process.env.ONLY ? [] : [['entSticky', 12]]), ...(process.env.ONLY ? [0] : [0, 3, 6, 9, 12]).map((at) => ['entRanges', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entEdits', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entFilters', at])].filter(([n]) => !process.argv[2] || process.argv[2] === n).map(async ([name, at = 0]) => {
     const tab = await chrome.open(`${server.origin}/`);
     await tab.ready(name);
-    if (['entRanges', 'entEdits', 'entFilters'].includes(name)) await tab.takeInput();
+    if (['entRanges', 'entEdits', 'entFilters', 'entGroupEdits'].includes(name)) await tab.takeInput();
     await tab.evaluate(`license(${JSON.stringify(key)})`);
     // one run, with everything that led up to it
     if (process.env.ONLY) await tab.evaluate('ONLY = 1; STEPS = 99; WIDE = 5000; TRACE = []');
@@ -31,7 +31,7 @@ try {
     const licence = [...tab.errors, ...tab.logs].filter((e) => /licen[sc]e|trial/i.test(e));
     if (licence.length > 0) console.log(`${name}, about the licence:`, hide([...new Set(licence)].join(' ')).replace(/[*\s]+/g, ' ').slice(0, 400));
     // where in its code AG Grid Enterprise fell over is not for us to read; with ranges it does so often, and our own errors are told as steps
-    const errors = (['entRanges', 'entEdits', 'entFilters'].includes(name) ? [] : tab.errors).map((e) => String(e).split(/\n\s+at /)[0]).filter((e) => !/AG Grid: |licen[sc]e|trial|^\*+/i.test(e));
+    const errors = (['entRanges', 'entEdits', 'entFilters', 'entGroupEdits'].includes(name) ? [] : tab.errors).map((e) => String(e).split(/\n\s+at /)[0]).filter((e) => !/AG Grid: |licen[sc]e|trial|^\*+/i.test(e));
     if (errors.length > 0) { bad++; console.log(`${name}, page errors:`, hide([...new Set(errors)].slice(0, 3).join('\n')).slice(0, 900)); }
     console.log(`${name}: ${results.length - failed.length} of ${results.length} ok${results.some((r) => r.cut) ? `, ${results.filter((r) => r.cut).length} of them only up to where AG Grid itself crashed` : ''}`);
   }));

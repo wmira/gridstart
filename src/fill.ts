@@ -197,13 +197,13 @@ export class Handle<T = any> {
     };
     let i = 0;
     for (const { node, c } of to) {
-      // a group's totals are nothing to write to, and the row does not count
-      if (node.group) continue;
+      // most totals are nothing to write to, and the row does not count
+      if (node.group && !c.isCellEditable(node)) continue;
       const index = i++;
       let said: any = USUAL;
       const ask = handle.setFillValue;
       if (ask) {
-        const currentCellValue = c.dataValue(node);
+        const currentCellValue = c.held(node);
         const params: FillOperationParams<T> = {
           api, context, event, values: values.slice(), initialValues, initialNonAggregatedValues, initialFormattedValues, currentIndex: index, currentCellValue, direction, column: c, rowNode: node,
           skipCell: () => SKIP, useDefault: () => USUAL, useValue: (v) => v,

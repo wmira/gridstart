@@ -93,7 +93,7 @@ export class Clipboard<T = any> {
   copy(params: CopyParams = {}, cut = false): void {
     const { parts } = this.parts();
     if (parts.length > 0) this.send(parts, params);
-    if (cut) for (const { nodes, columns } of parts) this.empty(nodes, columns, 'clipboardSvc');
+    if (cut) this.grid.hold(() => { for (const { nodes, columns } of parts) this.empty(nodes, columns, 'clipboardSvc'); });
   }
 
   copyRows(params: CopyRowsParams<T> = {}): void {
@@ -170,7 +170,8 @@ export class Clipboard<T = any> {
   private copied(node: RowNode<T>, c: Column<T>, type: 'csv' | 'dragCopy', accumulatedRowIndex?: number): any {
     const { api, options: { context, processCellForClipboard } } = this.grid;
     const shown = c.showsGroups && (node.group || !c.ownValues) ? this.grid.shownIn(node, c) : null;
-    const value = shown ? c.value(node) : this.view.editing.shown(node, c);
+    // an open group with a total row shows nothing, but copied down that is its total
+    const value = shown ? c.value(node) : type === 'dragCopy' && node.group ? node.aggData?.[c.colId] ?? c.value(node) : this.view.editing.shown(node, c);
     const format = (v: any) => (shown ? this.grid.titleOf(shown.node) : c.format(v, node));
     if (processCellForClipboard) return processCellForClipboard({ value, node, column: c, api, context, type, accumulatedRowIndex, formatValue: format, parseValue: (v) => c.parse(node, v) });
     return c.colDef.useValueFormatterForExport === false ? value : format(value);
@@ -209,7 +210,7 @@ export class Clipboard<T = any> {
     const { grid, view: { focus, editing } } = this;
     grid.emit('pasteStart', { source: 'clipboard' });
     this.pasted.clear();
-    work();
+    grid.hold(work);
     for (const node of this.pasted) editing.tellRow('rowValueChanged', node);
     if (focus.there) focus.tell(false);
     grid.emit('pasteEnd', { source: 'clipboard' });
@@ -222,6 +223,8 @@ export class Clipboard<T = any> {
     const parse = (v: any) => (column.colDef.useValueParserForImport === false ? v : column.parse(node, v));
     const value = process ? process({ value: text, node, column, api, context, type, formatValue: (v) => column.format(v, node), parseValue: parse }) : parse(text);
     grid.editCell(node, column, value, 'paste');
+    // what was pasted into rows shows in the totals at the end, or once a group had its turn
+    if (node.group) grid.recount();
     if (grid.options.editType === 'fullRow') this.pasted.add(node);
   }
 
@@ -233,9 +236,10 @@ export class Clipboard<T = any> {
     const { all } = ranges.counts;
     let n = from;
     for (const line of data) {
-      // rows of groups are passed over
+      // total rows are passed over, and groups with nothing to edit from this column on
+      const into = columns.slice(cell!.column.index);
       let [node] = ranges.rows(n, n);
-      while (node?.group) [node] = ranges.rows(++n, n);
+      while (node?.group && (node.footer || !into.some((c) => c.isCellEditable(node)))) [node] = ranges.rows(++n, n);
       if (n >= all) return;
       line.forEach((text, i) => { const c = columns[cell!.column.index + i]; if (c) this.put(node, c, text, 'clipboard'); });
       n++;
@@ -274,7 +278,6 @@ export class Clipboard<T = any> {
       }
       const cols = r.columns.slice().sort((a, b) => a.index - b.index);
       ranges.nodesIn(r).forEach((node, i) => {
-        if (node.group) return;
         const line = data[i % data.length];
         cols.forEach((c, k) => this.put(node, c, line[k % line.length], 'clipboard'));
       });
@@ -290,7 +293,7 @@ export class Clipboard<T = any> {
       const [first, ...others] = ranges.nodesIn(r);
       if (!first) return;
       const values = r.columns.map((c) => this.copied(first, c, 'dragCopy'));
-      for (const node of others) r.columns.forEach((c, i) => { if (!node.group && c.colId !== SELECTION_COLUMN) this.put(node, c, values[i], 'dragCopy'); });
+      for (const node of others) r.columns.forEach((c, i) => { if (c.colId !== SELECTION_COLUMN) this.put(node, c, values[i], 'dragCopy'); });
     });
   }
 
@@ -324,7 +327,7 @@ export class Clipboard<T = any> {
         const { editing } = this.view;
         const { readOnlyEdit, editType } = this.grid.options;
         const value = c.emptied(node);
-        if ((readOnlyEdit || value !== c.dataValue(node)) && this.grid.editCell(node, c, value, readOnlyEdit ? 'cellClear' : 'edit') && editType === 'fullRow') editing.tellRow('rowValueChanged', node);
+        if ((readOnlyEdit || value !== c.held(node)) && this.grid.editCell(node, c, value, readOnlyEdit ? 'cellClear' : 'edit') && editType === 'fullRow') editing.tellRow('rowValueChanged', node);
         if (editing.has() && !editing.batch) editing.stopAll();
       });
       return true;
@@ -341,7 +344,7 @@ export class Clipboard<T = any> {
     const { grid, view: { ranges } } = this;
     const both = (types: ['cellSelectionDeleteStart', 'rangeDeleteStart'] | ['cellSelectionDeleteEnd', 'rangeDeleteEnd']) => { for (const type of types) grid.emit(type, { source: 'deleteKey' }); };
     both(['cellSelectionDeleteStart', 'rangeDeleteStart']);
-    for (const r of ranges.list) this.empty(ranges.nodesIn(r), r.columns, 'rangeSvc');
+    grid.hold(() => { for (const r of ranges.list) this.empty(ranges.nodesIn(r), r.columns, 'rangeSvc'); });
     both(['cellSelectionDeleteEnd', 'rangeDeleteEnd']);
   }
 }

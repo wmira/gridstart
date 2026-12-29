@@ -104,7 +104,7 @@ export class Editing<T = any> {
     let row = this.edits.get(node);
     if (!row) this.edits.set(node, (row = new Map()));
     let edit = row.get(col);
-    if (!edit) row.set(col, (edit = { source: col.dataValue(node), seen: undefined, next: SAME, open, started: false, stopped: false, dropped: false }));
+    if (!edit) row.set(col, (edit = { source: col.held(node), seen: undefined, next: SAME, open, started: false, stopped: false, dropped: false }));
     else if (open && !edit.open) Object.assign(edit, { open, started: false, stopped: false, dropped: false });
     return edit;
   }
@@ -266,14 +266,14 @@ export class Editing<T = any> {
 
   private paramsFor(node: RowNode<T>, col: Column<T>, edit: Edit, cell: Cell<T>, key: string | null, first: boolean): ICellEditorParams<T> {
     const own: ICellEditorParams<T> = {
-      ...col.params(node), node, value: edit.next === SAME ? edit.source ?? col.dataValue(node) : edit.next, eventKey: key, rowIndex: node.rowIndex!, cellStartedEdit: first, eGridCell: cell.el,
+      ...col.params(node), node, value: edit.next === SAME ? edit.source ?? col.held(node) : edit.next, eventKey: key, rowIndex: node.rowIndex!, cellStartedEdit: first, eGridCell: cell.el,
       onKeyDown: (e) => { this.view.focus.fromEditor(e, node, col); },
       stopEditing: (stay = false, event?: Event) => {
         this.stop({ node, col }, { source: this.batch ? 'ui' : 'api', stay, event });
         const left = this.get(node, col);
         if (left?.open && !(this.blocks && this.isBad(node))) this.close(node, col, left);
       },
-      parseValue: (v) => col.parse(node, v, this.shown(node, col)), formatValue: (v) => (col.formats ? col.format(v, node) : v), validate: () => { this.validate(true); },
+      parseValue: (v) => col.parse(node, v, node.group ? col.held(node) : this.shown(node, col)), formatValue: (v) => (col.formats ? col.format(v, node) : v), validate: () => { this.validate(true); },
     };
     const { cellEditorParams: extra } = col.colDef;
     if (col.dataType === 'object') own.useFormatter = true;
@@ -356,7 +356,7 @@ export class Editing<T = any> {
   /** Puts what was edited into the data. */
   private write(source: string): void {
     this.committing = true;
-    try { for (const [node, col, e] of this.all()) if (changed(e)) this.grid.editCell(node, col, e.next, source === 'ui' || source === 'api' ? 'edit' : source); } finally { this.committing = false; }
+    try { this.grid.hold(() => { for (const [node, col, e] of this.all()) if (changed(e)) this.grid.editCell(node, col, e.next, source === 'ui' || source === 'api' ? 'edit' : source); }); } finally { this.committing = false; }
   }
 
   private dropAll(keepBatch: boolean): void {
@@ -572,7 +572,7 @@ export class Editing<T = any> {
   /** Whether anything can be wrong at all. If not, the editors are left alone until they are to be read. */
   private get rules(): boolean {
     if (this.grid.options.getFullRowEditValidationErrors || [...this.opens.values()].some(({ editor }) => editor.getValidationElement || editor.getValidationErrors)) return true;
-    return this.grid.columns.some(({ colDef: { editable, cellEditorParams: p } }) => editable && p && (typeof p === 'function' || ['minLength', 'maxLength', 'min', 'max', 'getValidationErrors'].some((k) => p[k] !== undefined)));
+    return this.grid.columns.some(({ colDef: { editable, groupRowEditable, cellEditorParams: p } }) => (editable || groupRowEditable) && p && (typeof p === 'function' || ['minLength', 'maxLength', 'min', 'max', 'getValidationErrors'].some((k) => p[k] !== undefined)));
   }
   /** Asks every open editor, and the page about whole rows. */
   validate(force = false): void {
@@ -830,7 +830,7 @@ export class Editing<T = any> {
     for (const r of ranges.list) for (const n of ranges.nodesIn(r)) for (const c of r.columns) {
       if (!this.editable(n, c, true)) continue;
       const v = c.parse(n, value);
-      next.set(`${n.rowPinned} ${n.id} ${c.colId}`, [n, c, { source: c.dataValue(n), seen: undefined, next: Number.isNaN(v) ? null : v, open: false, started: false, stopped: false, dropped: false }]);
+      next.set(`${n.rowPinned} ${n.id} ${c.colId}`, [n, c, { source: c.held(n), seen: undefined, next: Number.isNaN(v) ? null : v, open: false, started: false, stopped: false, dropped: false }]);
     }
     this.stop(undefined, { cancel: true, source: 'api' });
     this.edits.clear();

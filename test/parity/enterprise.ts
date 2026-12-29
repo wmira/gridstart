@@ -10,6 +10,8 @@ import { edits } from './edits';
 import { ranges } from './ranges';
 import { play } from './selection';
 import { setFilters } from './setfilters';
+import { customTotals } from './customtotals';
+import { groupEdits } from './groupedit';
 import { sticky } from './sticky';
 
 type Lib = { createGrid: (host: HTMLElement, options: any) => any };
@@ -49,6 +51,21 @@ const LAYOUT: Record<string, (r: Dice) => any> = {
   groupSuppressBlankHeader: (r) => r.chance(0.5), groupHideColumnsUntilExpanded: (r) => r.chance(0.5),
 };
 const layoutOf = (r: Dice, p: number) => Object.fromEntries(Object.entries(LAYOUT).filter(() => r.chance(p)).map(([k, f]) => [k, f(r)]));
+
+/** A function of the page, with a name for the list of what was done. */
+const called = <F,>(name: string, f: F): F => Object.assign(f as any, { toJSON: () => name });
+const byKey = called('keys backwards', ({ nodeA: a, nodeB: b }: any) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
+const rowAgg = called('count and sum', ({ nodes }: any) => {
+  const of = (k: string) => nodes.reduce((s: number, n: any) => s + ((n.group ? n.aggData[k] : n.data[k]) ?? 0), 0);
+  return { qty: of('qty') * 2, price: nodes.length, id: `${nodes.length} in it` };
+});
+/** Options about what groups add up to, which of them show and in what order. */
+const TOTALS: Record<string, (r: Dice) => any> = {
+  suppressAggFilteredOnly: (r) => r.chance(0.7), groupMaintainOrder: (r) => r.chance(0.7), initialGroupOrderComparator: (r) => (r.chance(0.7) ? byKey : undefined),
+  groupAggFiltering: (r) => r.pick([true, true, called('leaf groups', (p: any) => !!p.node.leafGroup), called('top groups', (p: any) => p.node.level === 0), called('rows', (p: any) => !p.node.group), false]),
+  getGroupRowAgg: (r) => (r.chance(0.5) ? rowAgg : undefined), applyQuickFilterBeforePivotOrAgg: (r) => r.chance(0.4),
+};
+const totalsOf = (r: Dice, p: number) => Object.fromEntries(Object.entries(TOTALS).filter(() => r.chance(p)).map(([k, f]) => [k, f(r)]));
 
 function look({ api, host, events }: Side): Record<string, any> {
   const cols: any[] = api.getAllDisplayedColumns();
@@ -91,7 +108,13 @@ let again = 0;
 const brief = (t: any) => [...(t.remove ?? []).map((d: Data) => `-${d.id}`), ...(t.update ?? []).map((d: Data) => `~${row(d)}`), ...(t.add ?? []).map((d: Data) => `+${row(d)}`)].join(' ');
 const row = (d: Data) => `${d.id}(${d.region}/${d.desk}/${d.year}/${d.side}/${d.qty}/${d.price})`;
 type Step = { name: string; run: (s: Side) => any };
-function step(r: Dice, rows: Map<string, Data>, fresh: () => string, pivot: boolean, layouts: boolean): Step {
+function step(r: Dice, rows: Map<string, Data>, fresh: () => string, pivot: boolean, layouts: boolean, totals = false): Step {
+  if (totals && r.chance(0.12)) { const o = totalsOf(r, 0.25); return { name: `options ${show(o)}`, run: ({ api }) => { api.updateGridOptions(o); } }; }
+  if (totals && r.chance(0.15)) {
+    const m = { ...(r.chance(0.6) && { qty: { filterType: 'number', type: r.pick(['greaterThan', 'lessThan']), filter: r.int(80) } }), ...(r.chance(0.4) && { price: { filterType: 'number', type: 'greaterThan', filter: r.int(60) } }), ...(r.chance(0.3) && { side: { filterType: 'text', type: 'contains', filter: r.pick(['B', 'S', 'u']) } }) };
+    return { name: `filter ${JSON.stringify(m)}`, run: ({ api }) => api.setFilterModel(m) };
+  }
+  if (totals && r.chance(0.08)) { const text = r.pick(['', '1', '2', 'b', '4 1']); return { name: `quick ${text}`, run: ({ api }) => api.setGridOption('quickFilterText', text) }; }
   if (layouts && r.chance(0.2)) { const o = layoutOf(r, 0.25); return { name: `options ${show(o)}`, run: ({ api }) => { api.updateGridOptions(o); } }; }
   const kind = r.int(pivot ? 24 : 18);
   const at = r.int(12);
@@ -110,10 +133,9 @@ function step(r: Dice, rows: Map<string, Data>, fresh: () => string, pivot: bool
   if (kind === 5) {
     const [id] = some(1);
     if (id === undefined) return { name: 'nothing', run: () => {} };
-    // not the filtered column: gridstart filters the row again at the next sort, AG Grid at the next filter
-    const price = r.int(400) / 4;
-    rows.set(id, { ...rows.get(id)!, price });
-    return { name: `${id} setDataValue ${price}`, run: ({ api }) => { api.getRowNode(id).setDataValue('price', price); } };
+    const [col, value] = r.pick<[keyof Data, any]>([['price', r.int(400) / 4], ['price', r.int(400) / 4], ['qty', r.int(50) - 10], ['desk', r.pick(['Rates', 'FX', 'Credit'])]]);
+    rows.set(id, { ...rows.get(id)!, [col]: value });
+    return { name: `${id} ${col} setDataValue ${value}`, run: ({ api }) => { api.getRowNode(id).setDataValue(col, value); } };
   }
   if (kind === 6) {
     const kept = [...rows.values()].filter(() => r.chance(0.85)).map((d) => (r.chance(0.3) ? { ...d, qty: r.int(50) - 10 } : d));
@@ -147,8 +169,8 @@ function step(r: Dice, rows: Map<string, Data>, fresh: () => string, pivot: bool
   return { name: `column group ${which} open ${open}`, run: ({ api }) => { const g = columnGroups(api); if (g.length > 0) api.setColumnGroupOpened(g[which % g.length].groupId, open); } };
 }
 
-async function run(seed: number, steps: number, pivot: boolean, layouts = false): Promise<string | null> {
-  const r = dice(seed + (pivot ? 5000 : 0) + (layouts ? 9000 : 0));
+async function run(seed: number, steps: number, pivot: boolean, layouts = false, totals = false): Promise<string | null> {
+  const r = dice(seed + (pivot ? 5000 : 0) + (layouts ? 9000 : 0) + (totals ? 21000 : 0));
   let n = 0;
   const fresh = () => `r${n++}`;
   const rows = new Map(Array.from({ length: [6, 14, 40][seed % 3] }, () => { const d = data(r, fresh()); return [d.id, d] as const; }));
@@ -159,10 +181,11 @@ async function run(seed: number, steps: number, pivot: boolean, layouts = false)
     ...(pivot ? { pivotMode: true, ...(r.chance(0.3) && { pivotRowTotals: r.pick(['before', 'after']) }), ...(r.chance(0.25) && { pivotColumnGroupTotals: r.pick(['before', 'after']) }), ...(r.chance(0.2) && { suppressExpandablePivotGroups: true }),
       ...(r.chance(0.3) && { enableStrictPivotColumnOrder: true }), ...(r.chance(0.3) && { removePivotHeaderRowWhenSingleValueColumn: true }), ...(r.chance(0.5) && { pivotDefaultExpanded: r.pick([1, -1]) }) } : {}),
     ...(r.chance(0.2) && { suppressAggFuncInHeader: true }), ...(layouts && layoutOf(r, 0.5)), ...(layouts && r.chance(0.3) && { groupAllowUnbalanced: true }),
+    ...(totals && totalsOf(r, 0.35)), ...(totals && r.chance(0.3) && { grandTotalRow: 'bottom' }), ...(totals && r.chance(0.2) && { groupTotalRow: 'bottom' }),
   };
   const columnDefs = () => [
-    ...KEYS.map((field) => ({ field, width: 80, rowGroup: group.includes(field), pivot: across.includes(field) })), { field: 'id', width: 60 },
-    { field: 'qty', aggFunc: 'sum', width: 90, filter: 'agNumberColumnFilter' }, { field: 'price', aggFunc: 'avg', width: 90, valueFormatter: (p: any) => (p.value == null ? '' : Number(p.value).toFixed(2)) },
+    ...KEYS.map((field) => ({ field, width: 80, rowGroup: group.includes(field), pivot: across.includes(field), ...(totals && { filter: 'agTextColumnFilter' }) })), { field: 'id', width: 60 },
+    { field: 'qty', aggFunc: 'sum', width: 90, filter: 'agNumberColumnFilter' }, { field: 'price', aggFunc: 'avg', width: 90, ...(totals && { filter: 'agNumberColumnFilter' }), valueFormatter: (p: any) => (p.value == null ? '' : Number(p.value).toFixed(2)) },
     { colId: 'n', headerName: 'N', field: 'qty', width: 70, aggFunc: 'count' },
   ];
   const defs = columnDefs;
@@ -185,6 +208,8 @@ async function run(seed: number, steps: number, pivot: boolean, layouts = false)
   let before: string[] = [];
   const compare = (what: string) => {
     const [a, b] = sides.map(look);
+    // with several options at once AG Grid may update its model once more before it filters again
+    if (totals) for (const x of [a, b]) x.events = x.events.filter((e: string, i: number) => e !== 'modelUpdated' || x.events[i + 1] !== 'filterChanged');
     // while there are no keys to make columns of, AG Grid's row totals keep the names they had with other pivot columns
     if (b.results?.length && b.results.every((id: string) => id.startsWith('PivotRowTotal_')) && a.results?.length === b.results.length) {
       const named = a.results.map((id: string, i: number) => [id, b.results[i]]);
@@ -201,9 +226,8 @@ async function run(seed: number, steps: number, pivot: boolean, layouts = false)
   };
   failed = compare('at first');
   let regrouped = false;
-  let edited = false;
   for (let k = 0; k < steps && failed === null; k++) {
-    const s = step(r, rows, fresh, pivot, layouts);
+    const s = step(r, rows, fresh, pivot, layouts, totals);
     // AG Grid sorts rows that are in no group in among the groups, here they stay in front
     if ((options as any).groupAllowUnbalanced && /^sort/.test(s.name)) continue;
     history.push(s.name);
@@ -213,14 +237,11 @@ async function run(seed: number, steps: number, pivot: boolean, layouts = false)
       // back to the order they were made in. gridstart's stay where they are. This puts both in the order of the data.
       // Which rows name the hidden groups they are in, AG Grid does not look at again for a row that comes to be the first.
       if ((regrouped || side.api.getGridOption('groupHideOpenParents')) && /^(transaction|rowData|filter)/.test(s.name)) side.api.refreshClientSideRowModel('group');
-      // After an edit in place AG Grid's next transaction only sorts the groups it reaches, gridstart's sorts them all.
-      if (edited && /^transaction/.test(s.name)) side.api.refreshClientSideRowModel('sort');
       // AG Grid decides whether a filter goes by rows or totals when the filter is set, or the pivot. When a column
       // gets or loses its total later, only gridstart follows.
       const model = side.api.getFilterModel();
       if (pivot && /^(values|\w+ aggFunc)/.test(s.name) && 'qty' in model) { side.api.setFilterModel(null); side.api.setFilterModel(model); }
     } catch (e) { side.events.push(`threw ${(e as Error).message}`); }
-    edited = / setDataValue /.test(s.name) || (edited && !/^transaction/.test(s.name));
     regrouped ||= /^(group by|pivotMode|options)/.test(s.name);
     await settle();
     // with no groups and no row left by the filter, AG Grid ignores every change of the pivot columns, so that is where this ends
@@ -230,12 +251,14 @@ async function run(seed: number, steps: number, pivot: boolean, layouts = false)
       sides[0].api.forEachNodeAfterFilter((n: any) => { if (!n.group) left++; });
       if (left === 0) break;
     }
+    // without groups AG Grid does not filter by value columns at all when groups are to be filtered; here the rows still are
+    if (totals && !sides[0].api.isPivotMode() && sides[0].api.getRowGroupColumns().length === 0 && sides[0].api.getGridOption('groupAggFiltering') && sides[0].api.isAnyFilterPresent()) break;
     // a group column that waited for a group to open goes on waiting in AG Grid when it comes to be the first
     const front = `ag-Grid-AutoColumn-${sides[1].api.getRowGroupColumns()[0]?.getColId()}`;
     const [group1, group2] = sides.map((x) => x.api.getAllDisplayedColumns().some((c: any) => c.getColId() === front));
     if (layouts && !group1 && group2 && sides[0].api.getGridOption('groupHideColumnsUntilExpanded')) break;
     failed = compare(`step ${k}`);
-    if (failed !== null && layouts) {
+    if (failed !== null && (layouts || totals)) {
       // now and then AG Grid leaves a name or a total as it was before; what counts is what it says when asked to look again
       sides[0].api.refreshClientSideRowModel('group');
       sides[0].api.redrawRows();
@@ -249,10 +272,13 @@ async function run(seed: number, steps: number, pivot: boolean, layouts = false)
   return failed;
 }
 
-const many = (from: number, pivot: boolean, layouts = false) => Promise.all(Array.from({ length: (globalThis as any).ONLY ? 1 : 16 }, async (_, i) => ({ name: `run ${from + i}`, failed: await run(from + i, 30, layouts ? (from + i) % 4 === 0 : pivot, layouts).catch((e) => `threw ${e.stack ?? e}`) })));
+const many = (from: number, pivot: boolean, layouts = false, totals = false) => Promise.all(Array.from({ length: (globalThis as any).ONLY ? 1 : 16 }, async (_, i) => ({ name: `run ${from + i}`, failed: await run(from + i, 30, layouts ? (from + i) % 4 === 0 : pivot, layouts, totals).catch((e) => `threw ${e.stack ?? e}`) })));
 Object.assign(globalThis, {
   entFilters: (from: number) => setFilters([ag, { createGrid: (host: any, o: any) => own.createGrid(host, o, { modules: [own.AllEnterpriseModule] }) }], from, (globalThis as any).ONLY ? 1 : 6, 30),
   LIBS,
+  entTotals: (from: number) => many(from, false, false, true).then((all) => { console.log(`entTotals: AG Grid looked again ${again} times`); return all; }),
+  entCustomTotals: (from: number) => customTotals(LIBS, from, (globalThis as any).ONLY ? 1 : 24, 16),
+  entGroupEdits: (from: number) => groupEdits(LIBS, from, (globalThis as any).ONLY ? 1 : 6, 40),
   entSticky: (from: number) => sticky(LIBS, from, (globalThis as any).ONLY ? 1 : 12, 40),
   // before any grid, and never written into the bundle
   license(key: string) { LicenseManager.setLicenseKey(key); ag.ModuleRegistry.registerModules([ag.AllCommunityModule, AllEnterpriseModule]); },

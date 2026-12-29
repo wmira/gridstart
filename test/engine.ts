@@ -16,6 +16,8 @@ interface Case {
   pivots?: number[];
   /** Total rows, hidden headers and rows outside of groups. */
   layouts?: boolean;
+  /** Totals that ignore the filter, and groups that pass it for all their rows. */
+  whole?: boolean;
 }
 const cases: Case[] = [
   { rows: 3, edits: 2, flushes: 4000, view: 6, distinct: 3, churn: 0.05, adds: 2 },
@@ -36,6 +38,8 @@ const cases: Case[] = [
   { rows: 12, edits: 3, flushes: 6000, view: 16, distinct: 4, churn: 0.05, adds: 2, groups: [3, 2, 2], layouts: true },
   { rows: 200, edits: 10, flushes: 2500, view: 30, distinct: 30, churn: 0.03, adds: 4, groups: [4, 40, 3], layouts: true },
   { rows: 40, edits: 6, flushes: 2500, view: 20, distinct: 30, churn: 0.03, adds: 3, groups: [3, 9], pivots: [3], layouts: true },
+  { rows: 14, edits: 3, flushes: 5000, view: 20, distinct: 12, churn: 0.05, adds: 2, groups: [3, 2, 2], layouts: true, whole: true },
+  { rows: 250, edits: 8, flushes: 2000, view: 40, distinct: 60, churn: 0.03, adds: 4, groups: [4, 30, 3], layouts: true, whole: true },
 ];
 
 const only = process.argv[2];
@@ -112,14 +116,37 @@ type Agg = { col: number; kind: AggSpec['kind'] };
 let sorts: Sort[] = [], pass: ((x: Row) => boolean) | null = null, groupCols: number[] = [], aggs: Agg[] = [], openLevels = 0;
 let pivotCols: number[] = [], hidden = false;
 /** Total rows by path, '' for the grand total. */
+/** Groups that nothing sorts come by their keys, backwards. */
+let backwards = false;
+const birth = (a: { path: string; first: number }, b: { path: string; first: number }) => {
+  const [x, y] = [a, b].map((g) => { const key = g.path.slice(g.path.lastIndexOf('/') + 1); return layout.loose ? key.slice(key.indexOf(' ') + 1) : key; });
+  return (backwards && x !== y ? (x < y ? 1 : -1) : 0) || a.first - b.first;
+};
 let layout = { feet: 0, grand: 0, hideOpen: false, solo: 0, loose: false };
 const footFor = (path: string, level: number) => (layout.feet === 3 ? (path.length * 7 + level) % 3 : layout.feet);
 function applyLayout() {
   const { grand, hideOpen, solo, loose } = layout;
   const pathTo = (node: number): string => { const p = e.parentOf(node), key = loose ? `${e.levelOf(node)} ${e.keyOfNode(node)}` : e.keyOfNode(node); return p === 0 ? key : `${pathTo(p)}/${key}`; };
-  const made: GroupLayout = { foot: (node) => (node === 0 ? grand : footFor(pathTo(node), e.levelOf(node))), hideOpen, solo, loose, root: grand > 0, always: false };
+  const made: GroupLayout = { foot: (node) => (node === 0 ? grand : footFor(pathTo(node), e.levelOf(node))), hideOpen, solo, loose, root: grand > 0, always: false, order: backwards ? (a, b) => { const x = e.keyOfNode(a), y = e.keyOfNode(b); return x < y ? 1 : x > y ? -1 : 0; } : null };
   e.setLayout(made);
 }
+/** 0: totals of what passes, 1: of everything, 2: of everything, and a group that has enough passes for all its rows. */
+let whole = 0, enough = 0;
+const groupPasses = (n: any) => has(n) && num(n) > enough;
+function applyFilter() {
+  const row = pass && ((id: number) => pass!(at(id)));
+  if (whole < 2) e.setFilter(row);
+  else e.setFilter((id) => at(id).v[1] !== 0, null, { row: row ?? (() => false), group: (n) => aggs.length > 0 && groupPasses(e.aggValue(n, 0)) });
+}
+const passes = (x: Row) => {
+  if (whole < 2) return pass === null || pass(x);
+  return x.v[1] !== 0 && ((pass !== null && pass(x)) || (aggs.length > 0 && chain(x).some(({ path }, level) => goodGroup(path, level))));
+};
+let good = new Map<string, boolean>();
+const goodGroup = (path: string, level: number) => {
+  if (!good.has(path)) good.set(path, groupPasses(total(model.filter((x) => chain(x)[level]?.path === path), aggs[0], level)));
+  return good.get(path)!;
+};
 /** Pivot columns by their keys, as the engine last numbered them. */
 let columns = new Map<string, number>();
 let columnsSeen = -1;
@@ -214,9 +241,11 @@ function groupsIn(xs: Row[], level: number) {
     if (by.has(p)) by.get(p)!.push(x);
     else by.set(p, [x]);
   }
-  return [...by].map(([path, members]) => ({ path, members, first: seen.get(path)! })).sort((a, b) => blank(a.path) - blank(b.path) || a.first - b.first);
+  return [...by].map(([path, members]) => ({ path, members, first: seen.get(path)! })).sort((a, b) => blank(a.path) - blank(b.path) || birth(a, b));
 }
-const footLine = (path: string, level: number, xs: Row[]): Line => ({ foot: true, row: null, path, level, open: false, count: xs.length, totals: aggs.map((a) => total(xs, a, path === '' ? -1 : level)), first: 0, members: xs });
+/** What a group's totals are of. */
+const counted = (path: string, level: number, xs: Row[]) => (whole === 0 ? xs : model.filter((x) => chain(x)[level]?.path === path));
+const footLine = (path: string, level: number, xs: Row[], all = whole === 0 ? xs : model): Line => ({ foot: true, row: null, path, level, open: false, count: xs.length, totals: aggs.map((a) => total(all, a, path === '' ? -1 : level)), first: 0, members: xs });
 function lines(xs: Row[], level: number, out: Line[]): Line[] {
   const { grand } = layout;
   const all = linesIn(xs, level, []);
@@ -245,12 +274,12 @@ function linesIn(xs: Row[], level: number, out: Line[]): Line[] {
     if (loose.length === xs.length) return out;
   }
   const levelOf = (g: { members: Row[] }) => chain(g.members[0])[level].level;
-  const gs = groupsIn(xs, level).map((g) => ({
+  const gs = groupsIn(xs, level).map((g) => ({ ...g, counted: counted(g.path, level, g.members) })).map((g) => ({
     ...g,
     by: sorts.map((q) => {
       const a = aggs.find((y) => y.col === q.col);
       if (q.path !== undefined) return a ? cell(g.members, a, level, q.path) : null;
-      return a ? total(g.members, a, level) : groupCols[levelOf(g)] === q.col ? firstValue.get(g.path) : null;
+      return a ? total(g.counted, a, level) : groupCols[levelOf(g)] === q.col ? firstValue.get(g.path) : null;
     }),
   }));
   gs.sort((a, b) => {
@@ -259,7 +288,7 @@ function linesIn(xs: Row[], level: number, out: Line[]): Line[] {
       const n = q.compare && !(x == null && y == null) ? q.compare(x, y, 0, 0) : compareValues(x, y);
       if (n) return n * q.dir;
     }
-    return blank(a.path) - blank(b.path) || a.first - b.first;
+    return blank(a.path) - blank(b.path) || birth(a, b);
   });
   for (const g of gs) {
     const at = levelOf(g);
@@ -267,12 +296,12 @@ function linesIn(xs: Row[], level: number, out: Line[]): Line[] {
     const all = model.filter((x) => chain(x)[level]?.path === g.path);
     const below = all.filter((x) => chain(x).length === level + 1).length + groupsIn(all, level + 1).length;
     const solo = below === 1 && (layout.solo === 1 || (layout.solo === 2 && level === groupCols.length - 1));
-    if (!solo && !(layout.hideOpen && open)) out.push({ row: null, path: g.path, level: at, open, count: g.members.length, totals: aggs.map((a) => total(g.members, a, level)), first: g.first, members: g.members });
+    if (!solo && !(layout.hideOpen && open)) out.push({ row: null, path: g.path, level: at, open, count: g.members.length, totals: aggs.map((a) => total(g.counted, a, level)), first: g.first, members: g.members });
     const shows = open || (solo && !(hidden && at === groupCols.length - 1));
     const foot = shows ? footFor(g.path, at) : 0;
-    if (foot === 1) out.push(footLine(g.path, at, g.members));
+    if (foot === 1) out.push(footLine(g.path, at, g.members, g.counted));
     if (shows) linesIn(g.members, level + 1, out);
-    if (foot === 2) out.push(footLine(g.path, at, g.members));
+    if (foot === 2) out.push(footLine(g.path, at, g.members, g.counted));
   }
   return out;
 }
@@ -314,13 +343,13 @@ for (let f = 0; f < c.flushes && !bad; f++) {
     if (c.drain) sorts = [{ col: 0, dir: 1, compare: null }];
     const min = r() < 0.1 ? Infinity : r() * c.distinct * 0.7;
     pass = c.drain || r() < 0.4 ? null : (x) => (x.v[0] ?? -1) > min;
-    e.setFilter(pass && ((row) => pass!(at(row))));
     full = true;
   }
   let relaid = false;
   if (c.layouts && (f === 0 || r() < c.churn)) {
     const was = layout.loose;
     layout = { feet: int(4), grand: int(3), hideOpen: r() < 0.3, solo: r() < 0.5 ? 0 : 1 + int(2), loose: !c.pivots && r() < 0.4 };
+    backwards = r() < 0.3;
     applyLayout();
     full = true;
     relaid = was !== layout.loose;
@@ -351,7 +380,15 @@ for (let f = 0; f < c.flushes && !bad; f++) {
     applyGroups(reset);
     full = true;
   }
-  if (full) applySorts();
+  if (c.whole && (f === 0 || r() < c.churn)) {
+    whole = int(3);
+    enough = r() * c.distinct * 3;
+    e.setWhole(whole > 0);
+    applyLayout();
+    applyGroups(false);
+    full = true;
+  }
+  if (full) { applyFilter(); applySorts(); }
   const n = int(c.edits + 1);
   for (let i = 0; i < n && model.length > 0; i++) {
     const x = model[int(model.length)];
@@ -389,11 +426,12 @@ for (let f = 0; f < c.flushes && !bad; f++) {
   e.showRoot = model.length > 0;
   if (e.pending) e.flush();
   // the engine recovers from an index that lost its order, which would hide the bug that caused it
-  if (!rebuilt && rebuilds > 0 && !c.wild) { bad = `flush ${f}: had to recover`; break; }
+  if (!rebuilt && rebuilds > 0 && !c.wild && whole < 2) { bad = `flush ${f}: had to recover`; break; }
   if (!c.wild) { seeColumns(rebuilt ? model.slice().sort((a, b) => a.ord - b.ord) : queue); see(queue, afresh); }
 
   let want: Line[];
-  const passing = model.filter((x) => pass === null || pass(x));
+  good = new Map();
+  const passing = model.filter(passes);
   const had = [...columns.keys()].sort().join(' ');
   const version = e.columnsVersion;
   columns = engineColumns();
@@ -465,7 +503,7 @@ for (let f = 0; f < c.flushes && !bad; f++) {
       if (!close(num(e.aggValue(node, a)), num(t))) bad ||= `${where} total ${a} (${typeof aggs[a].kind === 'function' ? 'custom' : aggs[a].kind}) is ${e.aggValue(node, a)}, want ${t}`;
     });
   });
-  const filtered = model.find((x) => pass !== null && !pass(x));
+  const filtered = model.find((x) => !passes(x));
   if (filtered && e.positionOf(filtered.id) !== -1) bad ||= `flush ${f}: a filtered row has a position`;
   if (hidden && passing.length > 0 && e.positionOf(passing[0].id) !== -1) bad ||= `flush ${f}: a row has a position in pivot mode`;
 }

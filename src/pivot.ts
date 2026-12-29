@@ -15,7 +15,7 @@ export interface PivotResult<T = any> {
 }
 
 /** What a value column's definition says about the value column itself, not about what is made from it. */
-const OWN: (keyof ColDef)[] = ['field', 'valueGetter', 'valueSetter', 'hide', 'initialHide', 'sort', 'initialSort', 'sortIndex', 'initialSortIndex',
+const OWN: (keyof ColDef)[] = ['field', 'valueGetter', 'valueSetter', 'hide', 'initialHide',
   'rowGroup', 'initialRowGroup', 'rowGroupIndex', 'initialRowGroupIndex', 'aggFunc', 'initialAggFunc',
   'pivot', 'initialPivot', 'pivotIndex', 'initialPivotIndex', 'pivotComparator', 'pivotSort', 'initialPivotSort', 'columnGroupShow'];
 
@@ -108,19 +108,13 @@ export function buildPivot<T>(grid: Grid<T>, engine: Engine, before: PivotResult
     return c;
   };
 
-  const headerOf = (level: number, x: number): string => {
-    const key = engine.keyOfColumn(x);
-    const value = engine.valueOfColumn(x);
-    const by = pivotColumns[level];
-    return value instanceof Date && !by.colDef.keyCreator ? by.format(value, null) : key;
-  };
   const sorted = (level: number, xs: number[]): number[] => {
     const by = pivotColumns[level];
     const dir = by.pivotSort === undefined ? 'asc' : by.pivotSort;
     if (dir === null) return xs;
     const compare = by.colDef.pivotComparator;
     const way = dir === 'desc' ? -1 : 1;
-    return xs.sort((a, b) => way * (compare ? Number(compare(engine.keyOfColumn(a), engine.keyOfColumn(b))) || 0 : compareValues(headerOf(level, a), headerOf(level, b))));
+    return xs.sort((a, b) => way * (compare ? Number(compare(engine.keyOfColumn(a), engine.keyOfColumn(b))) || 0 : compareValues(engine.keyOfColumn(a), engine.keyOfColumn(b))));
   };
 
   const tooMany = () => max >= 0 && columns.length > max;
@@ -148,7 +142,7 @@ export function buildPivot<T>(grid: Grid<T>, engine: Engine, before: PivotResult
       if (tooMany()) return;
       const keys = [...above, engine.keyOfColumn(x)];
       const path = keys.join('-');
-      const headerName = headerOf(level, x);
+      const headerName = engine.keyOfColumn(x);
       const leaf = level === depth - 1;
       if (leaf && single) { column(leafId(keys, values[0]), keys, values[0], x, parent, '', show, headerName); continue; }
       const g = group(`pivotGroup_${prefix}_${path}`, { headerName, pivotKeys: keys, children: [], columnGroupShow: show }, parent, open < 0 || level < open);

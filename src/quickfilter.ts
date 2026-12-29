@@ -33,11 +33,11 @@ export class QuickFilter<T = any> {
   forget(node?: RowNode<T>): void { if (node) this.cache.delete(node); else this.cache = new WeakMap(); }
 
   /** Whether it goes by totals: what there is to see in pivot mode. */
-  get onTotals(): boolean { return this.grid.pivotMode && !this.grid.options.applyQuickFilterBeforePivotOrAgg; }
+  get onTotals(): boolean { return (this.grid.pivotMode || this.grid.filtersGroups) && !this.grid.options.applyQuickFilterBeforePivotOrAgg; }
 
   private columns(): Column<T>[] {
     const { grid, onTotals } = this;
-    const all = onTotals ? grid.pivotColumnsMade : grid.columns;
+    const all = onTotals && grid.pivotMode ? grid.pivotColumnsMade : grid.columns;
     const auto = [...all, ...grid.autoColumns.filter((c) => onTotals || c.ownValues)];
     return grid.options.includeHiddenColumnsInQuickFilter ? auto : auto.filter((c) => !c.hide || c.rowGroup);
   }
@@ -51,8 +51,8 @@ export class QuickFilter<T = any> {
     const all = texts().filter((t): t is string => t !== null);
     return matcher ? matcher(parts, all.join('\n')) === true : parts.every((p) => all.some((t) => t.includes(p)));
   }
-  rowTest(): ((node: RowNode<T>) => boolean) | null {
-    if (!this.on || this.onTotals) return null;
+  rowTest(totals = false): ((node: RowNode<T>) => boolean) | null {
+    if (!this.on || this.onTotals !== totals) return null;
     const cols = this.columns();
     const read = (node: RowNode<T>) => cols.map((c) => this.say(c, node, this.filters.value(c, node)));
     if (!this.grid.options.cacheQuickFilter) return (node) => this.passes(() => read(node));

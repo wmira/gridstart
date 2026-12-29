@@ -44,6 +44,14 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
   `AllEnterpriseModule` is registered, as in AG Grid.
 - **Grouping**: `rowGroup`, `aggFunc` (`sum`, `avg`, `min`, `max`, `count`, `first`, `last` or your own), expand and
   collapse, sorting by a total. Totals and group order stay live as rows tick or change group.
+- **Group layouts**: `groupDisplayType` (`singleColumn`, `multipleColumns`, `groupRows`, `custom`), `autoGroupColumnDef`,
+  `groupHideOpenParents`, `groupHideParentOfSingleChild`, `groupAllowUnbalanced`, `showOpenedGroup`, full width rows, and
+  groups that stick to the top while their rows scroll. Dates and objects group by what is shown of them, and groups are
+  drawn by the renderer of their column, `innerRenderer` or `cellRendererSelector`.
+- **Totals**: `groupTotalRow` and `grandTotalRow`, also pinned, `getGroupRowAgg`, `suppressAggFilteredOnly`,
+  `groupAggFiltering`, `groupMaintainOrder`, `initialGroupOrderComparator`, and `getAggregatedChildren`.
+- **Editing groups**: `groupRowEditable` and `groupRowValueSetter` share a new total among the rows: evenly, by
+  percentage, by increment or as it is, with `precision`, or with a function of yours. Paste, fill and undo work on them.
 - **Pivoting**: `pivotMode` with any number of `pivot` and value columns. Result columns appear and go as keys do,
   and their totals tick like any other. Sorting by a result column, `pivotComparator`, `pivotSort`, row totals and
   group totals, `pivotDefaultExpanded`, `pivotMaxGeneratedColumns`, `enableStrictPivotColumnOrder`,
@@ -73,9 +81,10 @@ Unsupported options and column properties log one warning each, so a page says w
 ## Not there yet
 
 The multi filter and `enableFilterHandlers`, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
-the tool panel and drag zones for pivoting, `setPivotResultColumns`, `groupAggFiltering`,
-per-row heights, row animation, pagination, tree data, master/detail, other row models, other group
-display types, string expressions, framework wrappers, a published build.
+the tool panel and drag zones for pivoting, `setPivotResultColumns`,
+`groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, per-row heights, row
+animation, pagination, tree data, master/detail, other row models, string expressions, framework wrappers, a
+published build.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
 their rows stay in memory until the grouping changes, and so do pivot keys until the pivot columns change.
@@ -107,8 +116,24 @@ their rows stay in memory until the grouping changes, and so do pivot keys until
 
 Compared with Enterprise:
 
+- With `groupAllowUnbalanced`, rows without a group stay in front of the groups when sorted, and in several group columns
+  each row says which group it is in where AG Grid leaves that blank.
+- With `groupHideOpenParents` the total rows count their rows as they are now, also after a transaction.
+- Sticky groups never cover pinned rows, nor each other when two of one level meet.
+- Options that only change how groups look, such as `groupTotalRow`, also sort rows that were edited in place.
+- With `groupAggFiltering` and no groups, filters on value columns still filter the rows. New totals have all filters
+  looked at again, not only those on totals.
+- Filters and totals are never left as they were before a transaction, which happens in AG Grid with groups that the
+  transaction did not reach.
+- Copying a blank total down copies the blank, not 0.
+- With `groupRowValueSetter: true`, totals made by an aggregation function of yours cannot be edited. AG Grid opens the
+  editor and then drops what was typed.
+- Totals follow `setData` at once. AG Grid's wait for the next edit or transaction.
+- Groups that the filter left empty have no totals. AG Grid calls your aggregation functions for them with no values.
+- An aggregation function that looks beyond the values it gets, say at `rowNode.allLeafChildren`, runs again for every
+  change in the group, but while pivoting only for changes in its own column.
+- With a filter on totals, `childrenAfterFilter` leaves out the groups that filter hides too.
 - After a change of row groups, the groups keep their places. AG Grid's change places once a row next joins one.
-- After a cell edited in place, the next transaction puts all groups in order. AG Grid does so only for the groups it reaches.
 - `setSelected(true, true)` on a group that stands for its rows leaves those rows selected; in AG Grid nothing is.
 - With `filteredDescendants`, a plain click on a partly selected group selects it. AG Grid leaves nothing selected.
 - Removing all row groups drops the groups from the selection, and changing them raises `selectionChanged` where the
@@ -151,6 +176,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/pivot.ts`, `src/groups.ts` | The columns a pivot makes, and column groups |
 | `src/view.ts`, `src/css.ts` | Draws the rows in view, touching only cells that changed |
 | `src/ranges.ts`, `src/fill.ts`, `src/clipboard.ts`, `src/statusbar.ts` | Selecting cells, the handles, copy and paste, and totals of what is selected |
+| `src/groupedit.ts` | Shares a new total out among the rows it is made of |
 | `src/editing.ts`, `src/editors.ts`, `src/popup.ts`, `src/undo.ts` | Edits and batches, the editors, what floats over the grid, and undo |
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
 | `test/engine.ts` | Random edits against a naive model |
@@ -158,7 +184,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
-`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys` or `edits` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entSelection`, `entRanges` or `entEdits`, and `ONLY=17` for one run.
+`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys` or `edits` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entLayouts`, `entTotals`, `entCustomTotals`, `entSticky`, `entGroupEdits`, `entSelection`, `entRanges`, `entEdits` or `entFilters`, and `ONLY=17` for one run.
 
 ## Benchmark
 

@@ -1,7 +1,7 @@
 import type { Column } from './columns';
 import { isFoot, nodeOf } from './engine';
 import type { Grid } from './grid';
-import type { SelectionSource } from './types';
+import type { DataValueFrom, SelectionSource } from './types';
 import { warnOnce } from './warn';
 
 /** A row, or a group of rows. The grid keeps one object per row for as long as the row exists. */
@@ -65,12 +65,22 @@ export class RowNode<T = any> {
   get childrenAfterGroup(): RowNode<T>[] | null {
     return this.group ? this.grid.membersOf(this.tree).map((line) => this.grid.nodeAt(line)) : null;
   }
+  /** The same without what the filter hides. */
+  get childrenAfterFilter(): RowNode<T>[] | null {
+    return this.group ? this.grid.passing(this.tree).map((line) => this.grid.nodeAt(line)) : null;
+  }
   get childrenAfterSort(): RowNode<T>[] | null {
     return this.group ? this.grid.synced().childrenOf(this.tree).map((line) => this.grid.nodeAt(line)) : null;
   }
+  /** The rows below, whatever the filter hides. */
   get allLeafChildren(): RowNode<T>[] | null {
-    return this.group ? this.grid.synced().rowsOf(this.tree).map((line) => this.grid.nodeAt(line)) : null;
+    if (!this.group) return null;
+    const within = (node: number): number[] => this.grid.membersOf(node).flatMap((line) => (line < 0 ? within(-1 - line) : [line]));
+    return (this.tree === 0 ? [...this.grid.sourceRows()] : within(this.tree)).map((line) => this.grid.nodeAt(line));
   }
+
+  /** What this group's total is made of: rows, or the groups in it unless `recursive`. With a pivot column only the rows with its keys. */
+  getAggregatedChildren(colKey?: string | Column<T> | null, recursive = false): RowNode<T>[] { return this.grid.addends(this, colKey == null ? null : this.grid.column(colKey), recursive); }
 
   get expanded(): boolean { return this.group && this.grid.synced().isOpen(this.tree); }
   set expanded(open: boolean) { this.setExpanded(open); }
@@ -88,6 +98,17 @@ export class RowNode<T = any> {
   /** Replaces the data. The row keeps its place until the grid next sorts and filters. */
   setData(data: T): void { this.grid.editRow(this, data); }
   updateData(data: T): void { this.grid.editRow(this, data); }
+  /** The value in a column, with what is in an editor (`edit`) or waits in a batch (`batch`) or without. Totals that are objects come as such by default. */
+  getDataValue(colKey: string | Column<T>, from: DataValueFrom = 'data'): any {
+    let col = this.grid.column(colKey);
+    if (col === null) return undefined;
+    if (!this.group) col = col.valueColumn ?? col;
+    if (from === 'data-raw' && !col.showsGroups) return this.group ? undefined : col.dataValue(this);
+    const v = from === 'edit' || from === 'batch' ? this.grid.view.editing.valueFor(this, col, from) : undefined;
+    const value = v ?? (this.group ? this.aggData?.[col.colId] ?? col.value(this) : col.dataValue(this));
+    if (from === 'data' || value === null || typeof value !== 'object' || !(col.valueColumn ?? col).aggFunc) return value;
+    return typeof value.toNumber === 'function' ? value.toNumber() : 'value' in value ? value.value : value;
+  }
   setDataValue(colKey: string | Column<T>, value: any, eventSource?: string): boolean { return this.grid.editCell(this, colKey, value, eventSource); }
 }
 

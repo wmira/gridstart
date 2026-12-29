@@ -22,6 +22,36 @@ export interface ValueFormatterParams<T = any, V = any> extends ValueParams<T> {
 export interface ValueSetterParams<T = any, V = any> extends ValueParams<T> { data: T; oldValue: V; newValue: V }
 export interface KeyCreatorParams<T = any, V = any> extends ValueParams<T> { value: V }
 export interface ValueParserParams<T = any, V = any> extends ValueParams<T> { oldValue: V; newValue: any }
+export interface GroupRowValueSetterParams<T = any> extends ValueParams<T> {
+  node: RowNode<T>;
+  oldValue: any;
+  newValue: any;
+  /** What asked for it, such as `edit`, `paste` or `undo`. */
+  eventSource: string | undefined;
+  valueChanged: boolean;
+  /** The rows or groups right in the group that its total is made of. */
+  aggregatedChildren: RowNode<T>[];
+}
+/** Returns false if nothing changed. */
+export type GroupRowValueSetterFunc<T = any> = (params: GroupRowValueSetterParams<T>) => boolean | void;
+export type GroupRowValueSetterDistribution = 'uniform' | 'percentage' | 'increment' | 'overwrite';
+export interface DistributionGetValueParams<T = any> extends ValueParams<T> { node: RowNode<T>; groupParams: GroupRowValueSetterParams<T> }
+export interface DistributionSetValueParams<T = any> extends DistributionGetValueParams<T> { value: any }
+export interface GroupRowValueSetterDistributionOptions {
+  distribution?: GroupRowValueSetterDistribution | boolean | null;
+  /** How many decimals rows get. What rounding leaves over goes to the first ones. */
+  precision?: number | false;
+  getValue?: (params: DistributionGetValueParams) => unknown;
+  /** Returns whether it changed anything. */
+  setValue?: (params: DistributionSetValueParams) => boolean;
+}
+export type GroupRowValueSetterDistributionEntry<T = any> = GroupRowValueSetterDistribution | GroupRowValueSetterDistributionOptions | GroupRowValueSetterFunc<T> | boolean | null | undefined;
+export interface GroupRowValueSetterOptions<T = any> extends Omit<GroupRowValueSetterDistributionOptions, 'distribution'> {
+  /** One way for all, or one by the name of each function that makes totals. */
+  distribution?: GroupRowValueSetterDistribution | boolean | null | Record<string, GroupRowValueSetterDistributionEntry<T>>;
+  /** For functions that `distribution` does not name. */
+  default?: GroupRowValueSetterDistributionEntry<T>;
+}
 export type EditableCallback<T = any> = (params: ValueParams<T>) => boolean;
 export interface CellClassParams<T = any, V = any> extends ValueParams<T> { value: V; rowIndex: number }
 export interface ICellRendererParams<T = any, V = any> extends GridCommon<T> {
@@ -45,6 +75,7 @@ export interface ICellRendererComp<T = any> {
   refresh(params: ICellRendererParams<T>): boolean;
   destroy?(): void;
 }
+export interface CellRendererSelectorResult { component?: any; params?: any }
 export interface CellEditorSelectorResult { component?: any; params?: any; popup?: boolean; popupPosition?: 'over' | 'under' }
 export interface ICellEditorParams<T = any, V = any> extends GridCommon<T> {
   /** What the cell holds. */
@@ -132,6 +163,10 @@ export interface ColDef<T = any, V = any> {
   /** Makes a value of what was pasted, filled in or typed. Without one it goes by the data type. */
   valueParser?: (params: ValueParserParams<T, V>) => any;
   editable?: boolean | EditableCallback<T>;
+  /** The same for groups, whose rows share what is typed there. */
+  groupRowEditable?: boolean | EditableCallback<T>;
+  /** How they share it. `true` goes by the total: rows get equal parts of a sum, and all of an average. */
+  groupRowValueSetter?: boolean | GroupRowValueSetterFunc<T> | GroupRowValueSetterOptions<T>;
   /** What values are typed in: one of the grid's own by its name, one of `components`, or a class. By default it goes by the data type. */
   cellEditor?: any;
   cellEditorParams?: any;
@@ -155,6 +190,8 @@ export interface ColDef<T = any, V = any> {
 
   cellRenderer?: CellRenderer<T>;
   cellRendererParams?: any;
+  /** Picks a renderer cell by cell; without one the cell has the column's own. */
+  cellRendererSelector?: (params: ICellRendererParams<T>) => CellRendererSelectorResult | undefined;
   cellClass?: string | string[] | ((params: CellClassParams<T, V>) => string | string[] | null | undefined);
   cellClassRules?: Record<string, (params: CellClassParams<T, V>) => boolean>;
   cellStyle?: CellStyle | ((params: CellClassParams<T, V>) => CellStyle | null | undefined);
@@ -301,6 +338,7 @@ export interface RowNodeTransaction<T = any> { add: RowNode<T>[]; remove: RowNod
 
 export type CheckboxCallback<T = any> = (params: ValueParams<T> & { node: RowNode<T> }) => boolean;
 export type SelectAllMode = 'all' | 'filtered' | 'currentPage';
+export type DataValueFrom = 'data' | 'value' | 'data-raw' | 'edit' | 'batch';
 export type SelectionSource = 'api' | 'apiSelectAll' | 'apiSelectAllFiltered' | 'apiSelectAllCurrentPage' | 'checkboxSelected' | 'rowClicked' | 'rowDataChanged'
   | 'rowGroupChanged' | 'selectableChanged' | 'spaceKey' | 'keyboardSelectAll' | 'uiSelectAll' | 'uiSelectAllFiltered' | 'uiSelectAllCurrentPage';
 interface CommonRowSelection<T> {
@@ -593,6 +631,16 @@ export interface GridOptions<T = any> extends Handlers<T> {
   /** Open groups show their totals even when they have a total row. */
   groupSuppressBlankHeader?: boolean;
   alwaysAggregateAtRootLevel?: boolean;
+  /** Sorting by anything but what they are made of leaves groups where they are, and only sorts the rows in them. */
+  groupMaintainOrder?: boolean;
+  /** The order of groups that nothing sorts, in place of the one they came in. */
+  initialGroupOrderComparator?: (params: { nodeA: RowNode<T>; nodeB: RowNode<T>; api: GridApi<T>; context: any }) => number;
+  /** Makes all totals of a group at once, by column id. */
+  getGroupRowAgg?: (params: { nodes: RowNode<T>[]; api: GridApi<T>; context: any }) => any;
+  /** Totals are of all rows, also those the filter hides. */
+  suppressAggFilteredOnly?: boolean;
+  /** Filters on value columns look at the totals of groups as well as at rows, and a group that passes shows all its rows. */
+  groupAggFiltering?: boolean | ((params: { node: RowNode<T>; api: GridApi<T>; context: any }) => boolean);
   /** Rows also say which group they are in. */
   showOpenedGroup?: boolean;
   /** Groups of one give way to the one. */

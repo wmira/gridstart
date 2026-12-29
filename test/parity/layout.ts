@@ -74,9 +74,11 @@ async function drag({ host, events, api }: Side, el: Element, from: [number, num
   const tick = async () => { for (const f of [...timers.values()]) f(); await frame(); };
   for (const [i, [x, y]] of path.entries()) {
     point('pointermove', document, left + x, top + y, more);
+    // under load, AG Grid may take two moves for one unless it gets another frame
+    await frame();
     await frame();
     if (i % 2 === 1) await tick();
-    if (trace) { await frame(); trace.push(`${x}/${y}: ${events.slice(told).join('; ')} [${api.getColumnState().map((c: any) => `${c.colId}${c.hide ? '-' : ''}${c.pinned?.[0] ?? ''}`).join(' ')}]`); told = events.length; }
+    if (trace) { trace.push(`${x}/${y}: ${events.slice(told).join('; ')} [${api.getColumnState().map((c: any) => `${c.colId}${c.hide ? '-' : ''}${c.pinned?.[0] ?? ''}`).join(' ')}]`); told = events.length; }
   }
   for (let i = 0; i < hold; i++) await tick();
   Object.assign(window, { setInterval: every, clearInterval: never });

@@ -10,6 +10,7 @@ export function createGrid<T = any>(host: HTMLElement, options: GridOptions<T>, 
 
 export { GridApi } from './api';
 export { Column } from './columns';
+export { distributeGroupValue } from './groupedit';
 export { ColumnGroup } from './groups';
 export { AllCommunityModule, AllEnterpriseModule, ModuleRegistry, SetFilterModule } from './modules';
 export { RowNode } from './node';
