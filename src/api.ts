@@ -4,7 +4,7 @@ import { ColumnGroup, inner } from './groups';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, setWidths } from './widths';
-import type { ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
+import type { ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
 
 type Keys<T> = ColKey<T> | ColKey<T>[];
 
@@ -88,10 +88,11 @@ export class GridApi<T = any> {
       if (line < 0) this.#walk(-1 - line, visit);
     }
   }
-  getCellValue({ rowNode, colKey, useFormatter }: { rowNode: RowNode<T>; colKey: ColKey<T>; useFormatter?: boolean }): any {
+  /** `from` says whether what is in an editor or waits in a batch counts. */
+  getCellValue({ rowNode, colKey, useFormatter, from = 'edit' }: { rowNode: RowNode<T>; colKey: ColKey<T>; useFormatter?: boolean; from?: 'edit' | 'batch' | 'data' }): any {
     const c = this.#grid.column(colKey);
     if (!c) return undefined;
-    const v = c.value(rowNode);
+    const v = this.#grid.view.editing.valueFor(rowNode, c, from);
     if (!useFormatter) return v;
     if (rowNode.group && rowNode.rowGroupColumn && c === this.#grid.autoColumn) return rowNode.rowGroupColumn.format(v, rowNode);
     // text has no formatter of its own, so there is nothing to turn a blank into
@@ -142,6 +143,45 @@ export class GridApi<T = any> {
   copySelectedRangeDown(): void { this.#grid.view.clipboard.copyDown(); }
   pasteFromClipboard(): void { this.#grid.view.clipboard.pasteFromApi(); }
   getStatusPanel<P = IStatusPanelComp<T>>(key: string): P | undefined { return this.#grid.view.status.get(key) as P | undefined; }
+
+  // editing
+  startEditingCell({ rowIndex, colKey, rowPinned = null, key }: { rowIndex: number; colKey: ColKey<T>; rowPinned?: 'top' | 'bottom' | null; key?: string }): void {
+    const { view } = this.#grid;
+    const column = this.#grid.column(colKey);
+    if (!column) { warnOnce(`startEditingCell: there is no column "${String(colKey)}"`); return; }
+    const node = view.focus.nodeAt({ rowIndex, rowPinned, column });
+    if (!node || !view.editing.editable(node, column, true)) return;
+    if (rowPinned === null) view.showRow(rowIndex, null);
+    view.showColumn(column);
+    // there is nowhere to put an editor for a hidden one, and nobody to end it
+    if (column.index < 0 && this.#grid.options.editType !== 'fullRow') return;
+    view.editing.startAt(node, column, key);
+  }
+  stopEditing(cancel = false): void {
+    const { editing } = this.#grid.view;
+    if (editing.batch) editing.stopEditors(cancel);
+    else editing.stop(undefined, { cancel, source: 'edit', forceStop: !cancel, forceCancel: cancel });
+  }
+  getEditingCells(): EditingCellPosition<T>[] { return this.#grid.view.editing.positions(); }
+  getEditRowValues(node: RowNode<T>): Record<string, any> | undefined { return this.#grid.view.editing.rowValues(node); }
+  isEditing({ rowIndex, rowPinned, column }: CellPosition<T>): boolean {
+    const { focus, editing } = this.#grid.view;
+    const node = focus.nodeAt({ rowIndex, rowPinned: rowPinned ?? null, column });
+    return node !== undefined && editing.has({ node, col: column });
+  }
+  getCellEditorInstances(params: { rowNodes?: RowNode<T>[]; columns?: ColKey<T>[] } = {}): ICellEditorComp<T>[] { return this.#grid.view.editing.editors(params.rowNodes, params.columns && this.#cols(params.columns)); }
+  /** What is wrong with the values in the editors, or null. */
+  validateEdit(): ICellEditorValidationError<T>[] | null { this.#grid.view.editing.validate(true); return this.getEditValidationErrors(); }
+  getEditValidationErrors(): ICellEditorValidationError<T>[] | null { return this.#grid.view.editing.errors(); }
+  /** From here on edits wait to be written until the batch is committed. */
+  startBatchEdit(): void { this.#grid.view.editing.startBatch(); }
+  commitBatchEdit(): void { this.#grid.view.editing.endBatch(true); }
+  cancelBatchEdit(): void { this.#grid.view.editing.endBatch(false); }
+  isBatchEditing(): boolean { return this.#grid.view.editing.batch; }
+  undoCellEditing(): void { this.#grid.view.undo.undo('api'); }
+  redoCellEditing(): void { this.#grid.view.undo.redo('api'); }
+  getCurrentUndoSize(): number { return this.#grid.view.undo.sizes[0]; }
+  getCurrentRedoSize(): number { return this.#grid.view.undo.sizes[1]; }
 
   // drawing
   refreshCells(params: { rowNodes?: RowNode<T>[]; columns?: ColKey<T>[]; force?: boolean } = {}): void {

@@ -14,7 +14,7 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   initialWidth minWidth maxWidth flex initialFlex suppressSizeToFit sortable sort initialSort sortIndex initialSortIndex sortingOrder
   comparator filter filterParams filterValueGetter rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
   pivot initialPivot pivotIndex initialPivotIndex pivotComparator pivotSort initialPivotSort pivotKeys pivotValueColumn columnGroupShow
-  valueParser editable suppressPaste suppressFillHandle useValueFormatterForExport useValueParserForImport
+  valueParser editable cellEditor cellEditorParams cellEditorSelector cellEditorPopup cellEditorPopupPosition singleClickEdit suppressPaste suppressFillHandle useValueFormatterForExport useValueParserForImport
   onCellClicked onCellDoubleClicked onCellValueChanged checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
   headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes pinned initialPinned lockPinned lockPosition lockVisible resizable
   suppressMovable suppressAutoSize suppressNavigable suppressKeyboardEvent suppressHeaderKeyboardEvent`.split(/\s+/));
@@ -213,12 +213,12 @@ export class Column<T = any> {
   }
 
   /** Makes a value for this column of text, or of a value from another one: with its own parser, or by its type. */
-  parse(node: RowNode<T>, newValue: any): any {
+  parse(node: RowNode<T>, newValue: any, oldValue: any = this.dataValue(node)): any {
     const { colDef, dataType } = this;
     if (this.valueColumn !== null) return this.valueColumn.parse(node, newValue);
     // like formatters, one set for all columns gives way to the type's own
     const shared = dataType !== null && this.userDef?.valueParser === undefined && colDef.valueParser === this.grid.options.defaultColDef?.valueParser;
-    if (colDef.valueParser && !shared) return colDef.valueParser({ ...this.params(node), oldValue: this.dataValue(node), newValue });
+    if (colDef.valueParser && !shared) return colDef.valueParser({ ...this.params(node), oldValue, newValue });
     const blank = typeof newValue === 'string' && newValue.trim() === '';
     switch (dataType) {
       case 'number': return blank ? null : Number(newValue);
@@ -231,7 +231,7 @@ export class Column<T = any> {
     }
   }
   /** What a cell holds after it was cleared. */
-  emptied(node: RowNode<T>): any { return this.dataType === null && !this.colDef.valueParser ? null : this.parse(node, '') ?? null; }
+  emptied(node: RowNode<T>): any { return this.dataType === null && !this.colDef.valueParser ? null : this.parse(node, '', this.grid.view.editing.valueFor(node, this, 'edit')) ?? null; }
   /** Whether a value is of the column's type. */
   private fits(value: any): boolean {
     if (value == null) return true;
@@ -251,7 +251,8 @@ export class Column<T = any> {
   /** Whether writing the value would change the cell. One of another type is turned down. */
   takes(node: RowNode<T>, newValue: any): boolean {
     if (this.valueColumn !== null) return this.valueColumn.takes(node, newValue);
-    if (this.dataValue(node) === newValue) return false;
+    // with a setter of the page's own it is that which knows
+    if (!this.colDef.valueSetter && this.dataValue(node) === newValue) return false;
     if (this.fits(newValue)) return true;
     warnOnce(`a ${typeof newValue} is no ${this.dataType} for column "${this.colId}"; the cell stays as it is`);
     return false;
@@ -262,7 +263,7 @@ export class Column<T = any> {
     const { colDef, path } = this;
     if (this.valueColumn !== null) return this.valueColumn.write(node, newValue);
     const oldValue = this.dataValue(node);
-    if (colDef.valueSetter) return colDef.valueSetter({ ...this.params(node), oldValue, newValue }) === true;
+    if (colDef.valueSetter) return Boolean(colDef.valueSetter({ ...this.params(node), oldValue, newValue }) ?? true);
     if (colDef.field === undefined) return false;
     let at: any = node.data;
     const keys = path ?? [colDef.field];

@@ -42,6 +42,10 @@ export class Clipboard<T = any> {
     for (const el of [view.pens.top, view.body, view.pens.bottom]) el.addEventListener('paste', (e) => {
       const target = e.target as HTMLElement;
       if (this.mute || e.defaultPrevented || !target.matches('.ag-cell') || grid.options.suppressClipboardPaste || !e.clipboardData) return;
+      // nor is it for a cell whose editor is in a popup next to it
+      const r = view.rowOf(target);
+      const cell = r?.cells.find((c) => c.el === target);
+      if (r?.node && cell && view.editing.isOpen(r.node, cell.col)) return;
       e.preventDefault();
       this.paste(e.clipboardData.getData('text/plain'));
     });
@@ -166,7 +170,7 @@ export class Clipboard<T = any> {
   private copied(node: RowNode<T>, c: Column<T>, type: 'csv' | 'dragCopy', accumulatedRowIndex?: number): any {
     const { api, options: { context, processCellForClipboard } } = this.grid;
     const by = c.colId === AUTO_COLUMN && node.group ? node.rowGroupColumn : null;
-    const value = c.colId === AUTO_COLUMN && node.group ? node.groupValue : c.value(node);
+    const value = c.colId === AUTO_COLUMN && node.group ? node.groupValue : this.view.editing.shown(node, c);
     const format = (v: any) => (by ? (by.colDef.keyCreator ? node.key! : by.format(v, node)) : c.format(v, node));
     if (processCellForClipboard) return processCellForClipboard({ value, node, column: c, api, context, type, accumulatedRowIndex, formatValue: format, parseValue: (v) => c.parse(node, v) });
     return c.colDef.useValueFormatterForExport === false ? value : format(value);
@@ -198,10 +202,15 @@ export class Clipboard<T = any> {
     });
   }
 
+  /** Rows that something was pasted into, where whole rows are edited. */
+  private pasted = new Set<RowNode<T>>();
+
   private pasting(work: () => void): void {
-    const { grid, view: { focus } } = this;
+    const { grid, view: { focus, editing } } = this;
     grid.emit('pasteStart', { source: 'clipboard' });
+    this.pasted.clear();
     work();
+    for (const node of this.pasted) editing.tellRow('rowValueChanged', node);
     if (focus.there) focus.tell(false);
     grid.emit('pasteEnd', { source: 'clipboard' });
   }
@@ -213,6 +222,7 @@ export class Clipboard<T = any> {
     const parse = (v: any) => (column.colDef.useValueParserForImport === false ? v : column.parse(node, v));
     const value = process ? process({ value: text, node, column, api, context, type, formatValue: (v) => column.format(v, node), parseValue: parse }) : parse(text);
     grid.editCell(node, column, value, 'paste');
+    if (grid.options.editType === 'fullRow') this.pasted.add(node);
   }
 
   /** From the cell with the focus on, over as many rows and columns as there is text for. */
@@ -298,21 +308,32 @@ export class Clipboard<T = any> {
 
   /** True when the key was one of these. */
   pressed(e: KeyboardEvent): boolean {
-    const { ranges, focus } = this.view;
+    const { ranges } = this.view;
     if (this.copies(e)) return true;
     const held = (e.ctrlKey || e.metaKey) && !e.altKey;
     const key = e.key.toLowerCase();
-    if (key === 'delete' && !held) {
-      if (ranges.on) this.deleteRanges();
-      else {
-        const node = focus.cell && focus.nodeAt(focus.cell);
-        if (node) this.empty([node], [focus.cell!.column], 'edit');
-      }
+    if ((key === 'delete' || key === 'backspace') && !held) {
+      this.view.undo.key(() => {
+        if (ranges.on) { this.deleteRanges(); return; }
+        const r = this.view.rowOf(e.target as Element);
+        const node = r?.node;
+        const c = r?.cells.find((x) => x.el.contains(e.target as Node))?.col;
+        if (!node || !c) return;
+        // which for a row edited as a whole is an edit of the row
+        if (!c.isCellEditable(node)) return;
+        const { editing } = this.view;
+        const { readOnlyEdit, editType } = this.grid.options;
+        const value = c.emptied(node);
+        if ((readOnlyEdit || value !== c.dataValue(node)) && this.grid.editCell(node, c, value, readOnlyEdit ? 'cellClear' : 'edit') && editType === 'fullRow') editing.tellRow('rowValueChanged', node);
+        if (editing.has() && !editing.batch) editing.stopAll();
+      });
       return true;
     }
+    if (held && key === 'z' && this.grid.options.undoRedoCellEditing) { if (e.shiftKey) this.view.undo.redo('ui'); else this.view.undo.undo('ui'); return true; }
     if (!held || e.shiftKey) return false;
     if (key === 'x') { this.cut('ui'); return true; }
     if (key === 'd' && ranges.on) { this.copyDown(); return true; }
+    if (key === 'y') { this.view.undo.redo('ui'); return this.view.undo.on; }
     return false;
   }
 

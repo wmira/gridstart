@@ -1,4 +1,4 @@
-/** node test/parity/run.mjs [seed|fixed|groups|pivots|selection|selectGroups|layout|sizes|keys]: (FROM=n for other seeds) random page code against both grids, in several tabs at once. */
+/** node test/parity/run.mjs [seed|fixed|groups|pivots|selection|selectGroups|layout|sizes|keys|edits]: (FROM=n for other seeds) random page code against both grids, in several tabs at once. */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { launch, serve } from '../../scripts/chrome.mjs';
@@ -12,7 +12,7 @@ const server = await serve({ '/': ['text/html', () => page], '/page.js': ['text/
 const chrome = await launch();
 const one = process.argv[2];
 const STEPS = Number(process.env.STEPS ?? 40);
-const ALONE = ['fixed', 'groups', 'pivots', 'selection', 'selectGroups', 'layout', 'sizes', 'keys'].includes(one);
+const ALONE = ['fixed', 'groups', 'pivots', 'selection', 'selectGroups', 'layout', 'sizes', 'keys', 'edits'].includes(one);
 const TABS = one ? 1 : 4;
 const PER_TAB = one ? 1 : 6;
 let bad = 0;
@@ -23,9 +23,9 @@ try {
     if (one && one !== name) return;
     const tab = await chrome.open(`${server.origin}/`);
     await tab.ready(name);
-    if (name === 'keys') await tab.takeInput();
+    if (name === 'keys' || name === 'edits') await tab.takeInput();
     // one run, with everything that led up to it
-    if (process.env.ONLY) await tab.evaluate('STEPS = 99; TRACE = []');
+    if (process.env.ONLY) await tab.evaluate('STEPS = 99; WIDE = 6000; TRACE = []');
     const from = Number(process.env.ONLY ?? process.env.FROM ?? 1) + at;
     const results = await tab.evaluate(`${name}(${from}${process.env.ONLY ? ', 1' : ''})`);
     if (process.env.TRACE) console.log((await tab.evaluate('TRACE')).slice(-Number(process.env.TRACE)).join('\n'));
@@ -34,7 +34,7 @@ try {
     for (const r of failed) console.log(`${name}, ${r.name}: ${r.failed}`);
     const errors = tab.errors.filter((e) => !/AG Grid: |listener's own/.test(e));
     if (errors.length > 0) { bad++; console.log(`${name}, page errors:`, errors.slice(0, 3).join('\n').slice(0, 900)); }
-    console.log(`${name}: ${results.length - failed.length} of ${results.length} ok${results.some((r) => r.cut) ? `, ${results.filter((r) => r.cut).length} of them only up to where AG Grid itself crashed` : ''}`);
+    console.log(`${name}: ${results.length - failed.length} of ${results.length} ok${results.some((r) => r.cut) ? `, ${results.filter((r) => r.cut).length} of them only up to where AG Grid itself went wrong` : ''}`);
   };
   const random = ALONE ? [] : Array.from({ length: TABS }, async (_, t) => {
     const tab = await chrome.open(`${server.origin}/`);
@@ -48,7 +48,7 @@ try {
     const errors = tab.errors.filter((e) => !/AG Grid: (warning|error) #|No row|no row|gridstart: no row/i.test(e));
     if (errors.length > 0) { bad++; console.log('page errors:', [...new Set(errors)].slice(0, 5).map((e) => e.slice(0, 600)).join('\n')); }
   });
-  await Promise.all([suite('fixed'), suite('groups'), suite('pivots'), suite('selection'), suite('selectGroups'), suite('layout'), suite('sizes'), suite('keys'), ...(process.env.ONLY ? [] : [suite('layout', 9), suite('layout', 18), suite('keys', 8), suite('keys', 16)]), ...random]);
+  await Promise.all([suite('fixed'), suite('groups'), suite('pivots'), suite('selection'), suite('selectGroups'), suite('layout'), suite('sizes'), suite('keys'), suite('edits'), ...(process.env.ONLY ? [] : [suite('layout', 9), suite('layout', 18), suite('keys', 8), suite('keys', 16), suite('edits', 8), suite('edits', 16)]), ...random]);
   if (!ALONE) console.log(`parity: ${bad === 0 ? 'all ok' : `${bad} failed`}, ${steps} steps`, JSON.stringify(kinds));
 } finally {
   await chrome.close();

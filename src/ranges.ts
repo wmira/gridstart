@@ -157,6 +157,16 @@ export class Ranges<T = any> {
     return this.list.map(({ start, end, columns, from }) => ({ startRow: start && { ...start }, endRow: end && { ...end }, columns: columns.slice(), startColumn: from }));
   }
 
+  /** Puts back what was published once. */
+  restore(list: CellRange<T>[]): void {
+    this.origin = null;
+    this.set(list.filter((r) => r.columns.length > 0).map((r) => {
+      const columns = r.columns.slice() as Column<T>[];
+      const from = (r.startColumn ?? columns[0]) as Column<T>;
+      return { start: r.startRow && row(r.startRow), end: r.endRow && row(r.endRow), columns, from, to: from === columns[0] ? columns[columns.length - 1] : columns[0] };
+    }), false, true);
+  }
+
   add(p: CellRangeParams<T>): void {
     if (!this.on) return;
     const { columns } = this.view;
@@ -230,11 +240,19 @@ export class Ranges<T = any> {
     } else focus.set(at, false, e);
     const others = stretch ? this.list.slice(0, -1) : add ? this.list : [];
     const cut = add && others.some((r) => this.holds(r, this.numberOf(at), at.column));
-    // in the lowest row of the range, where it ends sideways, there is nothing to do but to go on from there
-    const there = stretch && at.column === stretch.to && this.numberOf(at) === Math.max(this.numberOf(stretch.start!), this.numberOf(stretch.end!));
+    const there = stretch && this.ends(stretch, at);
     const head = stretch?.head;
     if (!there) this.set(this.upTo(at, anchor, others, cut, head), true, true);
     if (e.button === 0) this.pull(e, at, anchor, others, cut, head);
+  }
+
+  /** In the lowest row of a range, where it ends sideways, there is nothing to do but to go on from there. */
+  private ends(r: Range<T>, at: CellPosition<T>): boolean { return at.column === r.to && this.numberOf(at) === Math.max(this.numberOf(r.start!), this.numberOf(r.end!)); }
+
+  /** The last range goes as far as this cell. */
+  reach(to: CellPosition<T>): void {
+    const last = this.list[this.list.length - 1];
+    if (last?.start && !this.ends(last, to)) this.set(this.upTo(to, { ...last.start, column: last.from }, this.list.slice(0, -1), false, last.head), true, true);
   }
 
   /** The ranges with the one from the anchor to a cell, or without what is in it. */

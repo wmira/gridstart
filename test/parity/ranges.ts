@@ -28,6 +28,7 @@ async function press(key: string, h: Held = {}): Promise<void> {
 }
 
 let clip = '';
+export const setClip = (text: string) => { clip = text; };
 Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => clip, writeText: async (t: string) => { clip = t; } } });
 
 // ── one grid ─────────────────────────────────────────────────────────────────────────────────────

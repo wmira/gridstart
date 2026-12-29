@@ -7,6 +7,7 @@ import type { CellPosition, HeaderPosition } from './types';
 import { div, type Head, type View } from './view';
 import { sizing, takesNext } from './widths';
 
+const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
 const ARROWS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 /** How often holding Page Up or Page Down turns the page. */
 const PAGE_EVERY = 100;
@@ -32,7 +33,9 @@ export class Focus<T = any> {
   private told: object | undefined;
   /** The header row that sideways moves go along, also when a tall header of a lower one is on the way. */
   private along = -1;
-  private quiet = false;
+  /** The focus is being moved for the grid's own reasons, which is not to be taken for a user's doing. */
+  quiet = false;
+  hush(run: () => void): void { this.quiet = true; try { run(); } finally { this.quiet = false; } }
   private paged = { up: 0, down: 0 };
   /** How much the next key press resizes by, and the timer that ends it. */
   private step = 1;
@@ -64,14 +67,14 @@ export class Focus<T = any> {
 
   /** Called before anything is drawn again, which may take the element with the focus away. */
   note(): boolean {
-    if (this.cell !== null && !this.had) this.had = this.inRows(this.active);
+    if (this.cell !== null && !this.had) this.had = this.active !== null && this.marked[0]?.contains(this.active) === true;
     return this.had;
   }
 
   private inRows(el: Element | null): boolean { return el !== null && !this.view.header.contains(el) && this.view.root.contains(el) && el.closest('.ag-row') !== null; }
 
   /** A row is about to show another node, which the focus on it was not for. */
-  drop(row: HTMLElement): void { if ((this.had || this.cell === null) && row.contains(this.active)) (this.active as HTMLElement).blur(); }
+  drop(row: HTMLElement): void { if (row.contains(this.active)) (this.active as HTMLElement).blur(); }
 
   /** Rows went away, and with them maybe the one with the focus: then the nearest one above has it, or the header. */
   settle(displayed: number): void {
@@ -102,7 +105,9 @@ export class Focus<T = any> {
     const { active } = this;
     // someone else has it by now, or something in a cell does
     if (!this.taking && active !== null && active !== active.ownerDocument.body && !(this.inRows(active) && active.matches('.ag-cell,.ag-row'))) return;
-    const el = this.element();
+    let el = this.element();
+    // into the editor that is there
+    if (this.taking && el?.matches('.ag-cell-inline-editing')) el = [...el.querySelectorAll<HTMLElement>('input,select,textarea,button,[tabindex]')].find((x) => x.tabIndex >= 0) ?? el;
     if (el !== null && el !== active) el.focus({ preventScroll: true });
   }
 
@@ -147,7 +152,9 @@ export class Focus<T = any> {
   tell(forceBrowserFocus: boolean, sourceEvent?: Event, preventScrollOnBrowserFocus = false): void {
     const told = { ...this.cell!, isFullWidthCell: false };
     this.grid.emit('cellFocused', { ...told, ...(this.told ? { previousParams: this.told } : {}), forceBrowserFocus, preventScrollOnBrowserFocus, sourceEvent });
+    const from = this.told as CellPosition<T> | undefined;
     this.told = told;
+    this.view.editing.moved(from ?? null, told, sourceEvent ?? null);
   }
   /** The focus comes here from wherever it is. */
   private taking = false;
@@ -180,6 +187,7 @@ export class Focus<T = any> {
     this.had = false;
     this.mark();
     this.grid.emit('cellFocusCleared', { rowIndex, rowPinned, column, isFullWidthCell: false });
+    this.view.editing.moved(null, null, null);
   }
 
   nodeAt({ rowIndex, rowPinned }: CellPosition<T>): RowNode<T> | undefined {
@@ -250,8 +258,21 @@ export class Focus<T = any> {
     const cell = r?.cells.find((c) => c.el.contains(e.target as Node));
     if (!r?.node || !cell) return;
     const at = { rowIndex: r.pos, rowPinned: r.node.rowPinned, column: cell.col };
-    if (this.view.ranges.on) this.view.ranges.down(e, at);
-    else this.set(at, false, e);
+    const { ranges, editing } = this.view;
+    const stretch = e.shiftKey && ranges.on && ranges.list.length > 0;
+    const other = !this.there || this.cell!.column !== at.column || this.cell!.rowIndex !== at.rowIndex || this.cell!.rowPinned !== at.rowPinned;
+    // marking text in an editor is no selecting of cells
+    if (cell.edit && !(stretch && other)) {
+      if (stretch) { ranges.reach(at); return; }
+      this.set(at, false, e);
+      if (ranges.on) ranges.only(at);
+      return;
+    }
+    if (ranges.on) {
+      // a range is about to grow
+      if (stretch && this.there && editing.anyOpen) editing.stop();
+      ranges.down(e, at);
+    } else this.set(at, false, e);
   }
 
   private onCellKey(e: KeyboardEvent): void {
@@ -268,23 +289,49 @@ export class Focus<T = any> {
     }
     const { node } = r;
     const at: CellPosition<T> = { rowIndex: r.pos, rowPinned: node.rowPinned, column: col };
-    const left = col.colDef.suppressKeyboardEvent?.({ ...col.params(node), event: e, editing: false } as any) === true;
+    const { editing } = this.view;
+    const open = editing.isOpen(node, col);
+    const left = this.leaves(e, node, col, open);
     this.view.clipboard.mute = left;
+    const box = e.key === ' ' && !open ? target.querySelector<HTMLInputElement>(':scope > .ag-checkbox-input') : null;
+    if (box && !box.disabled && target.matches('.ag-cell')) {
+      e.preventDefault();
+      editing.toggle(node, col, !box.checked);
+      return;
+    }
     if (!left) {
-      const took = this.cellKey(e, at, node);
+      const took = this.cellKey(e, at, node, open);
       if (took) e.preventDefault();
-      else if (took === false) this.view.pressed(e);
+      else if (took === false && !open) this.view.pressed(e);
+      if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !open && target.matches('.ag-cell')) editing.typed(e, node, col);
     }
     grid.emit('cellKeyDown', { node, data: node.data, rowIndex: at.rowIndex, rowPinned: at.rowPinned, column: col, colDef: col.colDef, value: col.value(node), event: e });
   }
 
+  /** Whether the page keeps a key press from the grid. */
+  leaves(event: KeyboardEvent, node: RowNode<T>, col: Column<T>, editing: boolean): boolean {
+    const { suppressKeyboardEvent: ask } = col.colDef;
+    if (ask) return ask({ ...col.params(node), event, editing } as any) === true;
+    // Space is for the checkbox
+    return col.dataType === 'boolean' && event.key === ' ' && col.isCellEditable(node);
+  }
+  /** A key pressed in an editor that is not inside its cell, or that the editor hands on. */
+  fromEditor(e: KeyboardEvent, node: RowNode<T>, column: Column<T>): void {
+    if (this.cellKey(e, { rowIndex: node.rowIndex!, rowPinned: node.rowPinned, column }, node, this.view.editing.isOpen(node, column))) e.preventDefault();
+  }
+
   /** True when the key was one of the grid's own, null when it was but the page still gets to use it. */
-  private cellKey(e: KeyboardEvent, at: CellPosition<T>, node: RowNode<T>): boolean | null {
-    const { grid, view } = this;
+  private cellKey(e: KeyboardEvent, at: CellPosition<T>, node: RowNode<T>, open: boolean): boolean | null {
+    const { grid, view, view: { editing } } = this;
     const { key } = e;
     const held = e.ctrlKey || e.metaKey;
     const plain = !held && !e.altKey;
     if (key === 'Tab') return this.tabbed(e, at);
+    if (key === 'Escape') { editing.escape(e, node, at.column); return null; }
+    if (key === 'F2') { editing.f2(e, node, at.column); return null; }
+    if (key === 'Backspace' && !open && (grid.options.enableCellEditingOnBackspace || !MAC)) { view.undo.key(() => editing.start(node, at.column, { event: e })); return null; }
+    // the others move within what is typed
+    if (open && key !== 'Enter') return null;
     if (ARROWS.has(key)) {
       if (e.shiftKey && !e.altKey && view.ranges.on) { view.ranges.stretch(key, held); return true; }
       if (held && !e.altKey) this.jump(key, at);
@@ -300,11 +347,15 @@ export class Focus<T = any> {
     }
     if (plain && (key === 'PageUp' || key === 'PageDown')) { this.page(key === 'PageUp', at); return true; }
     if (key === 'Enter') {
+      if (!open && node.isExpandable() && at.column.colId === AUTO_COLUMN && !grid.options.enterNavigatesVertically) { node.setExpanded(!node.expanded); return true; }
+      if (editing.enter(e, node, at.column)) return null;
       if (grid.options.enterNavigatesVertically) { const to = this.next(e.shiftKey ? 'ArrowUp' : 'ArrowDown', at); if (to) this.go(to); return null; }
-      if (node.isExpandable() && at.column.colId === AUTO_COLUMN) { node.setExpanded(!node.expanded); return true; }
     }
     return false;
   }
+
+  /** On to the next cell as an arrow key would, once an edit has ended. */
+  goOn(key: 'ArrowUp' | 'ArrowDown', at: CellPosition<T>): void { this.arrow(key, at, null); }
 
   /** Without an event it is not the key itself that goes there, and so not on to the header either. */
   private arrow(key: string, at: CellPosition<T>, event: KeyboardEvent | null): void {
@@ -351,9 +402,21 @@ export class Focus<T = any> {
   get there(): boolean { return this.cell !== null && this.cell.column.index >= 0 && this.nodeAt(this.cell) !== undefined; }
 
   /** True when it went to a cell, null when the page says to leave it to the browser. */
-  tab(backwards: boolean, _event?: KeyboardEvent, from = this.cell): boolean | null {
+  tab(backwards: boolean, event?: KeyboardEvent, from = this.cell): boolean | null {
     if (from === null) return false;
-    const { tabToNextCell, context } = this.grid.options;
+    const { editing } = this.view;
+    if (editing.has()) {
+      const went = editing.tab(from, backwards, event, event ? 'ui' : 'api');
+      if (went !== false || editing.has()) return went;
+    }
+    const to = this.seek(from, backwards, false);
+    if (to === null || to === false) return to === null ? false : null;
+    return to === true ? true : this.go(to, true);
+  }
+
+  /** The cell Tab goes to from another one: null when there is none, false when the page leaves it to the browser, true when it went to a header. While editing, on to one that can be edited. */
+  seek(from: CellPosition<T>, backwards: boolean, editing: boolean): CellPosition<T> | boolean | null {
+    const { tabToNextCell, context, editType } = this.grid.options;
     const { view } = this;
     let at = from;
     for (;;) {
@@ -365,18 +428,18 @@ export class Focus<T = any> {
         to = row && { ...row, column: view.columns[backwards ? view.columns.length - 1 : 0] };
       }
       if (tabToNextCell) {
-        const said = tabToNextCell({ backwards, editing: false, previousCellPosition: at, nextCellPosition: to, api: this.grid.api, context });
-        if (said === false) return null;
+        const said = tabToNextCell({ backwards, editing, previousCellPosition: at, nextCellPosition: to, api: this.grid.api, context });
+        if (said === false) return false;
         to = said === true ? at : { rowIndex: said.rowIndex, rowPinned: said.rowPinned ?? null, column: said.column };
       }
-      if (to === null) return false;
+      if (to === null) return null;
       if (to.rowIndex < 0) return this.go(to);
       this.reveal(to);
       // told to stay on a cell that cannot have it
-      if (!this.open(to) && to === at) return false;
+      const fits = (editing && editType !== 'fullRow' ? to.column.isCellEditable(this.nodeAt(to)!) : true) && this.open(to);
+      if (!fits && to === at) return null;
       at = to;
-      if (!this.open(at)) continue;
-      return this.go(at, true);
+      if (fits) return at;
     }
   }
 

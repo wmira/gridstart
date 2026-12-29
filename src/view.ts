@@ -4,11 +4,13 @@ import { Drag } from './drag';
 import { Focus } from './focus';
 import { AUTO_COLUMN, sameValue } from './columns';
 import { CSS } from './css';
+import { Editing, type Open } from './editing';
 import type { Grid } from './grid';
 import type { HeaderGroup } from './groups';
 import type { RowNode } from './node';
 import { Ranges } from './ranges';
 import { StatusBar } from './statusbar';
+import { Undo } from './undo';
 import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
 import { warnOnce } from './warn';
 import { flexColumns } from './widths';
@@ -41,6 +43,9 @@ export interface Cell<T = any> {
   fresh: boolean;
   /** What it was last marked with for the ranges it is in. */
   shade: number;
+  /** The editor that is on it, and whether its value waits for a batch to end. */
+  edit: Open<T> | null;
+  waits: boolean;
 }
 export interface Row<T = any> {
   el: HTMLElement;
@@ -65,6 +70,8 @@ export interface Row<T = any> {
   shade: number;
   shadedAt: number;
   shaded: boolean;
+  /** Whether it was last marked as being edited. */
+  edited: boolean;
 }
 
 /** A header on display. */
@@ -117,6 +124,8 @@ export class View<T = any> {
   readonly drag: Drag<T>;
   readonly ranges: Ranges<T>;
   readonly clipboard: Clipboard<T>;
+  readonly editing: Editing<T>;
+  readonly undo: Undo<T>;
   readonly status: StatusBar<T>;
   /** The state of the ranges that the headers were last marked for. */
   private headsAt = -1;
@@ -157,6 +166,8 @@ export class View<T = any> {
     this.drag = new Drag(grid, this);
     this.ranges = new Ranges(grid, this);
     this.clipboard = new Clipboard(grid, this);
+    this.editing = new Editing(grid, this);
+    this.undo = new Undo(grid);
     this.status = new StatusBar(grid, this);
     root.setAttribute('grid-id', grid.id);
     if (grid.options.styleNonce) style.nonce = grid.options.styleNonce;
@@ -197,6 +208,7 @@ export class View<T = any> {
     this.observer.disconnect();
     this.drag.stop();
     this.ranges.destroy();
+    this.editing.destroy();
     this.status.destroy();
     for (const r of this.everyRow()) this.empty(r);
     this.root.remove();
@@ -269,6 +281,7 @@ export class View<T = any> {
     this.dirty = false;
     const same = columns.length === this.columns.length && columns.every((c, i) => c === this.columns[i]);
     Object.assign(this, { columns, left, centre, right });
+    if (!same) this.editing.hidden();
     this.groupRows = rows;
     this.sizeHeader();
     this.layout(resized ?? []);
@@ -342,7 +355,7 @@ export class View<T = any> {
     });
     const leaf = this.headerRow('ag-header-row-column', this.leafRowHeight, rows.length);
     for (const c of this.drawn) leaf.put(this.columnHeader(c, rows.length - (c.group === null ? 0 : c.group.level + 1), sorted, rows.length), c.pinned);
-    header.replaceChildren(...rows, leaf.el);
+    this.focus.hush(() => header.replaceChildren(...rows, leaf.el));
     this.markHeader();
     this.ranges.markHeads();
     // the headers are other elements now
@@ -576,17 +589,21 @@ export class View<T = any> {
     // rows that stay keep their element; the rest are handed to the rows coming in
     const stay = new Set<Row<T>>();
     const at = lines.map((_, i) => first + i);
-    // the row with the focus stays, however far away it gets
-    const own = held && focus.cell!.rowPinned === null ? focus.cell!.rowIndex : -1;
-    if (own >= 0 && own < e.displayed && (own < first || own >= first + lines.length)) {
-      lines.push(e.window(own, 1)[0]);
-      at.push(own);
+    // the row with the focus stays, however far away it gets, and so do those with editors
+    const far = new Set<number>();
+    if (held && focus.cell!.rowPinned === null) far.add(focus.cell!.rowIndex);
+    if (this.editing.busy) for (const n of this.editing.kept().keys()) if (n.rowPinned === null && !n.destroyed) far.add(e.positionOf(n.line));
+    const seen = lines.length;
+    for (const i of far) if (i >= 0 && i < e.displayed && (i < first || i >= first + seen)) {
+      lines.push(e.window(i, 1)[0]);
+      at.push(i);
     }
     const nodes = lines.map((line) => grid.nodeAt(line));
     for (const n of nodes) { const r = this.byNode.get(n); if (r) stay.add(r); }
     for (const r of this.rows) {
       if (!r || stay.has(r) || r.node === null) continue;
       this.byNode.delete(r.node);
+      for (const c of r.cells) if (c.edit) this.editing.detach(c);
       focus.drop(r.el);
       r.node = null;
       this.spare.push(r);
@@ -612,6 +629,7 @@ export class View<T = any> {
     // out of the page, so nobody finds a row that is not there
     for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); }
     this.keepFocused();
+    this.editing.follow();
     focus.follow();
     this.ranges.handle.place();
     if (this.headsAt !== this.ranges.version) { this.headsAt = this.ranges.version; this.ranges.markHeads(); }
@@ -620,9 +638,9 @@ export class View<T = any> {
     this.root.setAttribute('aria-rowcount', String(e.displayed + this.groupRows.length + 1 + grid.pinnedRows.top.length + grid.pinnedRows.bottom.length));
     this.root.setAttribute('aria-colcount', String(this.columns.length));
     this.showOverlay(e.displayed);
-    const seen = `${first} ${this.count}`;
-    if (seen !== this.seen) {
-      this.seen = seen;
+    const range = `${first} ${this.count}`;
+    if (range !== this.seen) {
+      this.seen = range;
       grid.emit('viewportChanged', { firstRow: first, lastRow: first + this.count - 1 });
     }
     if (!this.painted && lines.length > 0) {
@@ -654,6 +672,7 @@ export class View<T = any> {
     r.version = version;
     r.fresh = false;
     if (changed) this.styleRow(r, n);
+    if (r.edited || this.editing.busy || fresh) this.editing.dress(r);
     for (const c of r.cells) {
       if (changed || c.fresh) this.drawCell(c, n, r.pos, full || c.fresh, true);
       c.fresh = false;
@@ -707,7 +726,7 @@ export class View<T = any> {
   private newRow(): Row<T> {
     const el = div('ag-row', 'row');
     el.tabIndex = -1;
-    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false };
+    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, aria: 0, height: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false };
     this.fitCells(r);
     return r;
   }
@@ -724,8 +743,9 @@ export class View<T = any> {
       if (pen.parentNode === null) r.el.insertBefore(pen, side === 'left' ? r.el.firstChild : null);
     }
     const cols = this.drawn.slice();
-    const column = r === this.stretched ? this.focus.cell?.column : undefined;
-    if (column && column.index >= 0 && !cols.includes(column)) {
+    const stay = r === this.stretched ? [this.focus.cell?.column] : [];
+    for (const c of r.cells) if (c.edit && this.columns[c.col.index] === c.col) stay.push(c.col);
+    for (const column of stay) if (column && column.index >= 0 && !cols.includes(column)) {
       const i = cols.findIndex((c) => c.index > column.index);
       cols.splice(i < 0 ? cols.length : i, 0, column);
     }
@@ -734,12 +754,12 @@ export class View<T = any> {
       const boxed = selection.boxIn(col);
       if (c && c.boxed === boxed) old.delete(col);
       else {
-        const el = div('ag-cell ag-cell-value', 'gridcell');
+        const el = div('ag-cell ag-cell-value ag-cell-not-inline-editing', 'gridcell');
         el.setAttribute('col-id', col.colId);
         // a click on a cell leaves the focus there, for the keys that follow
         if (!this.grid.options.suppressCellFocus) el.tabIndex = -1;
         const box = boxed ? checkbox('ag-selection-checkbox') : null;
-        c = { el, into: box ? document.createElement('span') : el, box, boxed, col, value: undefined, text: null, comp: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0 };
+        c = { el, into: box ? document.createElement('span') : el, box, boxed, col, value: undefined, text: null, comp: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
         r.fresh = true;
       }
       c.el.setAttribute('aria-colindex', String(col.ariaIndex));
@@ -748,6 +768,7 @@ export class View<T = any> {
       return c;
     });
     for (const c of old.values()) {
+      if (c.edit) this.editing.detach(c);
       this.dropComp(c);
       c.el.remove();
     }
@@ -764,7 +785,7 @@ export class View<T = any> {
     fill(r.el, r.cells.slice(l, n), r.left ? r.left.nextSibling : r.el.firstChild);
   }
 
-  private empty(r: Row<T>): void { for (const c of r.cells) this.dropComp(c); }
+  private empty(r: Row<T>): void { for (const c of r.cells) { if (c.edit && !this.grid.destroyed) this.editing.detach(c); this.dropComp(c); } }
 
   private placeCell(c: Cell<T>): void {
     c.el.style.left = `${this.offset(c.col)}px`;
@@ -805,10 +826,14 @@ export class View<T = any> {
   /** `force` draws even an unchanged value; `remake` then also replaces a component instead of asking it to refresh. */
   private drawCell(c: Cell<T>, node: RowNode<T>, pos: number, force: boolean, remake: boolean): void {
     const { col, el } = c;
+    // what is typed in it is not to be drawn over
+    if (c.edit !== null && !c.edit.popup) return;
     const d = col.colDef;
     const auto = col.colId === AUTO_COLUMN && node.group;
     // a group row says where it is in the group column and shows totals elsewhere
-    const value = auto ? node.groupValue : col.value(node);
+    const { editing } = this;
+    const value = auto ? node.groupValue : editing.batch ? editing.shown(node, col) : col.value(node);
+    this.markWaiting(c, node);
     const changed = force || auto || !(d.equals && c.value != null && value != null ? d.equals(c.value, value) : sameValue(c.value, value));
     c.value = value;
     if (!auto && c.box !== null && c.into.parentElement?.parentElement !== el) this.makeRoom(c, node, c.box);
@@ -844,7 +869,7 @@ export class View<T = any> {
       renderer = found;
     }
     if (renderer) { this.render(c, node, value, renderer, remake); return; }
-    if (col.dataType === 'boolean' && !col.formatter && !node.group) { this.drawCheckbox(c, value); return; }
+    if (col.dataType === 'boolean' && !col.formatter && !node.group) { this.drawCheckbox(c, node, value); return; }
     this.setText(c, col.format(value, node));
   }
 
@@ -857,16 +882,23 @@ export class View<T = any> {
     if (c.text.data !== text) c.text.data = text;
   }
 
-  private drawCheckbox(c: Cell<T>, value: any): void {
+  private drawCheckbox(c: Cell<T>, node: RowNode<T>, value: any): void {
     this.dropComp(c);
     c.text = null;
     const box = document.createElement('input');
     box.type = 'checkbox';
-    box.disabled = true;
+    box.disabled = !c.col.isCellEditable(node);
     box.checked = value === true;
     box.indeterminate = value == null;
     box.className = 'ag-checkbox-input';
-    box.setAttribute('aria-label', c.col.title());
+    box.tabIndex = -1;
+    const state = value == null ? 'indeterminate' : value === true ? 'checked' : 'unchecked';
+    box.setAttribute('aria-label', box.disabled ? c.col.title() : `Press SPACE to toggle cell value (${state})`);
+    if (!box.disabled) {
+      // these are about the box alone
+      for (const type of ['click', 'dblclick']) box.addEventListener(type, (e) => e.stopPropagation());
+      box.addEventListener('change', () => this.editing.toggle(node, c.col, box.checked));
+    }
     c.into.replaceChildren(box);
   }
 
@@ -898,6 +930,27 @@ export class View<T = any> {
   private dropComp(c: Cell<T>): void {
     c.comp?.destroy?.();
     c.comp = null;
+  }
+
+  markWaiting(c: Cell<T>, node: RowNode<T>): void {
+    const { editing } = this;
+    if (!editing.batch && !c.waits) return;
+    c.waits = editing.waits(node, c.col);
+    for (const name of ['ag-cell-editing', 'ag-cell-batch-edit']) c.el.classList.toggle(name, c.waits);
+  }
+  /** Has an editor in place of the value, until it is given back. */
+  lend(c: Cell<T>, gui: HTMLElement): void {
+    this.dropComp(c);
+    c.text = null;
+    c.group = '';
+    c.into.replaceChildren(gui);
+    this.ranges.handle.place();
+  }
+  giveBack(c: Cell<T>, node: RowNode<T>): void {
+    const r = this.rowFor(node);
+    if (!r || !r.cells.includes(c)) return;
+    this.drawCell(c, node, r.pos, true, true);
+    this.ranges.handle.place();
   }
 
   private drawGroup(c: Cell<T>, node: RowNode<T>): void {
@@ -971,6 +1024,7 @@ export class View<T = any> {
       grid.emit(`cell${what}`, extra);
       const own = what === 'Clicked' ? col.colDef.onCellClicked : col.colDef.onCellDoubleClicked;
       if (own) setTimeout(() => own(grid.event(`cell${what}`, extra)), 0);
+      this.editing.clicked(node, col, e, what === 'DoubleClicked');
     }
     grid.emit(`row${what}`, common);
     if (what === 'Clicked' && !onToggle) grid.selection.act(node, e, 'rowClicked');
@@ -986,6 +1040,8 @@ export class View<T = any> {
   rowAt(pos: number, rowPinned: 'top' | 'bottom' | null): Row<T> | undefined {
     return rowPinned !== null ? this.fixed[rowPinned][pos] : this.rows.find((r) => r?.pos === pos);
   }
+  rowFor(node: RowNode<T>): Row<T> | undefined { return node.rowPinned === null ? this.byNode.get(node) : this.fixed[node.rowPinned].find((r) => r.node === node); }
+  cellAt(node: RowNode<T>, col: Column<T>): Cell<T> | undefined { return this.rowFor(node)?.cells.find((c) => c.col === col); }
   /** The elements that show a column now. */
   cellsOf(col: Column<T>): HTMLElement[] {
     const out: HTMLElement[] = [];

@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 72 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 85 KB gzipped.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -51,6 +51,12 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
   `suppressClearOnFillReduction`.
 - **Clipboard**: copy, cut, paste, Ctrl+D and Delete, with or without headers, over several ranges, with all the
   `processCell…` and `process…Header` callbacks, `sendToClipboard`, `valueParser` and `readOnlyEdit`.
+- **Editing**: text, large text, number, date, date text, checkbox and select editors, and your own; `editable`, popups,
+  `editType: 'fullRow'`, `singleClickEdit`, Enter, F2, Tab, Escape and typing to start, `enterNavigatesVertically`,
+  `stopEditingWhenCellsLoseFocus`, `readOnlyEdit`, and `getValidationErrors` with `invalidEditValueMode`.
+- **Batch and bulk edits**: `startBatchEdit`, `commitBatchEdit` and `cancelBatchEdit`, also for paste, fill and Delete,
+  and Ctrl+Enter to put one value in every selected cell.
+- **Undo and redo**: `undoRedoCellEditing`, by Ctrl+Z, Ctrl+Y and API, over edits, pastes, fills and batches.
 - **Status bar**: row counts and totals of the selected cells, and panels of your own.
 - **Column groups**: nested `children` in the column definitions, `columnGroupShow`, `openByDefault`, group state.
 - **Wide grids**: only columns in view have cells, unless `suppressColumnVirtualisation` is set.
@@ -60,7 +66,7 @@ Unsupported options and column properties log one warning each, so a page says w
 
 ## Not there yet
 
-Set filters, filter UI, editing in cells, undo, `autoSizeStrategy` with `continuous`,
+Set filters, filter UI, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 the tool panel and drag zones for pivoting, `setPivotResultColumns`, `groupAggFiltering`,
 per-row heights, row animation, pagination, tree data, master/detail, other row models, other group
 display types, string expressions, framework wrappers, a published build.
@@ -84,6 +90,11 @@ their rows stay in memory until the grouping changes, and so do pivot keys until
 - Ctrl with a sideways arrow in a pinned row asks that row which cells can have the focus, not the row of the same number.
 - Pinned columns that get too wide by auto-size are let go of at once. AG Grid may do so at the next change.
 - `sizeColumnsToFit` to another width than the grid's, and `setColumnWidths` after it, go by the grid's real width for `flex`.
+- An editor keeps the focus, and what is being typed, when its row moves or ticks. AG Grid takes the focus out of it.
+- Tab gets into a large text editor, and stays with the row when a whole row is edited.
+- The option that a select already shows can be picked in place of an invalid value.
+- Hiding a column whose editor is open keeps what was typed.
+- Numbers typed with an `e` are validated too.
 
 Compared with Enterprise:
 
@@ -100,6 +111,10 @@ Compared with Enterprise:
 - A range grows while the grid scrolls at an edge, not only when the mouse moves.
 - Filling a column of no type from a number gives numbers. AG Grid makes texts of them.
 - After a paste gives a range another size, and after a pull at a handle, Shift goes on from the range as it is now.
+- Ctrl+Enter puts a date into other cells as that date, and in a batch puts in what the cell shows where it has no edit
+  of its own. AG Grid empties the cells in both cases.
+- Undo selects the cells that were selected then. In AG Grid that may have changed with what was selected since.
+- When an invalid value keeps the focus in its cell, Tab leaves the selected cells alone too.
 - `accumulatedRowIndex` counts rows. AG Grid gives the number of the column.
 - `filter: true` means a text, number or date filter. In Enterprise it means the set filter, which is not there yet.
 
@@ -123,13 +138,14 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/pivot.ts`, `src/groups.ts` | The columns a pivot makes, and column groups |
 | `src/view.ts`, `src/css.ts` | Draws the rows in view, touching only cells that changed |
 | `src/ranges.ts`, `src/fill.ts`, `src/clipboard.ts`, `src/statusbar.ts` | Selecting cells, the handles, copy and paste, and totals of what is selected |
+| `src/editing.ts`, `src/editors.ts`, `src/popup.ts`, `src/undo.ts` | Edits and batches, the editors, what floats over the grid, and undo |
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
 | `test/engine.ts` | Random edits against a naive model |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
-`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes` or `keys` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entSelection` or `entRanges`, and `ONLY=17` for one run.
+`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys` or `edits` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entSelection`, `entRanges` or `entEdits`, and `ONLY=17` for one run.
 
 ## Benchmark
 

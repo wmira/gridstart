@@ -13,7 +13,7 @@ const WIDTH = 620, HEIGHT = 330;
 let asked = 0;
 const waiting = new Map<number, () => void>();
 Object.assign(globalThis, { inputDone: (id: number) => { waiting.get(id)?.(); waiting.delete(id); } });
-const input = (method: string, params: object) => new Promise<void>((ok) => { waiting.set(++asked, ok); (globalThis as any).askInput(JSON.stringify({ id: asked, method, params })); });
+export const input = (method: string, params: object) => new Promise<void>((ok) => { waiting.set(++asked, ok); (globalThis as any).askInput(JSON.stringify({ id: asked, method, params })); });
 const CODES: Record<string, number> = { Tab: 9, Enter: 13, Escape: 27, ' ': 32, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 interface Held { shift?: boolean; ctrl?: boolean; alt?: boolean }
 async function press(key: string, { shift, ctrl, alt }: Held = {}): Promise<void> {

@@ -48,13 +48,39 @@ export const CSS = `
 .gridstart.gridstart .ag-status-bar .ag-hidden{display:none}
 .gridstart.gridstart .ag-overlay{display:grid;position:absolute;inset:0;place-items:center;pointer-events:none}
 .gridstart.gridstart .ag-overlay[hidden]{display:none}
+.gridstart.gridstart .ag-cell>:is(.ag-cell-edit-wrapper,.ag-cell-editor){display:flex;width:100%;height:100%;line-height:normal}
+.gridstart.gridstart .ag-cell-edit-wrapper :is(.ag-cell-editor,.ag-wrapper){display:flex;flex:1;align-items:center;min-width:0;width:auto;height:100%}
+.gridstart.gridstart .ag-cell-edit-wrapper .ag-input-field-input{flex:1;min-width:0;width:100%;height:100%;margin:0}
+.gridstart.gridstart .ag-cell-edit-wrapper input[type=number]:not(.ag-number-field-input-stepper){appearance:textfield}
+.gridstart.gridstart .ag-cell-edit-wrapper input[type=number]:not(.ag-number-field-input-stepper)::-webkit-inner-spin-button{appearance:none;margin:0}
+.gridstart.gridstart .ag-checkbox-edit{align-items:center}
+.gridstart.gridstart .ag-checkbox-edit .ag-input-field-input{flex:none;width:13px;height:13px;margin:3px 3px 3px 4px;opacity:1;appearance:auto;accent-color:var(--ag-accent-color,#2196f3)}
+.gridstart.gridstart .ag-picker-field-display{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gridstart-popup.gridstart-popup{display:contents}
+.gridstart-popup .ag-popup-child{z-index:100;box-sizing:border-box}
+.gridstart-popup .ag-select-list{overflow:hidden auto}
+:where(.gridstart-popup .ag-list-item){display:flex;align-items:center;min-height:28px}
+.gridstart-popup textarea{display:block;resize:none;box-sizing:border-box}
 
+:where(.gridstart .ag-cell-inline-editing){padding:0;background:var(--gs-bg);box-shadow:inset 0 0 0 1px var(--ag-accent-color,#2196f3)}
+:where(.gridstart .ag-cell-edit-wrapper :is(.ag-input-field-input,.ag-picker-field-wrapper)){padding:0 calc(var(--ag-cell-horizontal-padding,16px) - 1px);border:1px solid transparent;border-radius:0;outline:0;background:transparent;color:inherit;font:inherit}
+:where(.gridstart .ag-right-aligned-cell .ag-input-field-input){text-align:right}
+:where(.gridstart .ag-checkbox-edit){padding:0 var(--ag-cell-horizontal-padding,16px)}
+:where(.gridstart .ag-picker-field-wrapper){cursor:default}
+:where(.gridstart .ag-cell-editing-error){box-shadow:inset 0 0 0 1px var(--ag-invalid-color,#e02525);color:var(--ag-invalid-color,#e02525)}
+:where(.gridstart .ag-cell-batch-edit){background:var(--ag-cell-batch-edit-background-color,color-mix(in srgb,var(--gs-bg),#dfb317 18%))}
+:where(.gridstart .ag-row-editing-invalid){background:color-mix(in srgb,var(--gs-bg),var(--ag-invalid-color,#e02525) 8%)}
+:where(.gridstart .ag-checkbox-input:not(:disabled)){cursor:pointer}
+:where(.gridstart-popup .ag-popup-child){background:var(--ag-background-color,#fff);color:var(--ag-foreground-color,#181d1f);font-family:var(--ag-font-family,system-ui,sans-serif);font-size:var(--ag-font-size,14px);border:1px solid var(--ag-border-color,#dcdfe2);border-radius:4px;box-shadow:0 4px 16px #0003}
+:where(.gridstart-popup .ag-list-item){padding:0 12px;cursor:default;user-select:none}
+:where(.gridstart-popup .ag-active-item){background:var(--ag-row-hover-color,color-mix(in srgb,var(--ag-background-color,#fff),#2196f3 14%))}
+:where(.gridstart-popup .ag-cell-edit-wrapper input,.gridstart-popup textarea){padding:8px;border:0;outline:0;background:transparent;color:inherit;font:inherit}
 :where(.gridstart){--gs-bg:var(--ag-background-color,#fff);--gs-fg:var(--ag-foreground-color,#181d1f);--gs-line:var(--ag-border-color,#dcdfe2);
   border:1px solid var(--gs-line);border-radius:var(--ag-wrapper-border-radius,8px);
   user-select:none;background:var(--gs-bg);color:var(--gs-fg);font-family:var(--ag-font-family,system-ui,sans-serif);font-size:var(--ag-font-size,14px)}
 :where(.gridstart .ag-header){background:var(--ag-header-background-color,#fafafb);color:var(--ag-header-foreground-color,var(--gs-fg));
   border-bottom:1px solid var(--gs-line);font-weight:var(--ag-header-font-weight,500)}
-:where(.gridstart .ag-header-cell,.gridstart .ag-header-group-cell,.gridstart .ag-cell){padding:0 var(--ag-cell-horizontal-padding,16px)}
+:where(.gridstart .ag-header-cell,.gridstart .ag-header-group-cell,.gridstart .ag-cell:not(.ag-cell-inline-editing)){padding:0 var(--ag-cell-horizontal-padding,16px)}
 :where(.gridstart .ag-header-cell-label,.gridstart .ag-header-group-cell-label){gap:6px}
 :where(.gridstart .ag-header-row-column-group .ag-header-group-cell){border-bottom:1px solid var(--gs-line);border-right:1px solid var(--gs-line)}
 :where(.gridstart .ag-header-cell-sortable){cursor:pointer;user-select:none}

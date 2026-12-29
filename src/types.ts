@@ -45,6 +45,55 @@ export interface ICellRendererComp<T = any> {
   refresh(params: ICellRendererParams<T>): boolean;
   destroy?(): void;
 }
+export interface CellEditorSelectorResult { component?: any; params?: any; popup?: boolean; popupPosition?: 'over' | 'under' }
+export interface ICellEditorParams<T = any, V = any> extends GridCommon<T> {
+  /** What the cell holds. */
+  value: V | null | undefined;
+  /** The key that started the edit, if one did. */
+  eventKey: string | null;
+  column: Column<T>;
+  colDef: ColDef<T>;
+  rowIndex: number;
+  node: RowNode<T>;
+  data: T | undefined;
+  /** Of a row being edited only the cell it was started in is to take the focus. */
+  cellStartedEdit: boolean;
+  /** Hands a key press on to the grid, from an editor that keeps them from it. */
+  onKeyDown(event: KeyboardEvent): void;
+  stopEditing(suppressNavigateAfterEdit?: boolean, event?: Event): void;
+  eGridCell: HTMLElement;
+  parseValue(value: any): V | null | undefined;
+  formatValue(value: V | null | undefined): any;
+  /** Asks the editors again what is wrong. */
+  validate(): void;
+  [extra: string]: any;
+}
+/** An editor of the page's own. Its name goes by AG Grid's. */
+export interface ICellEditorComp<T = any, V = any> {
+  init?(params: ICellEditorParams<T, V>): void;
+  getGui(): HTMLElement;
+  getValue(): V | null | undefined;
+  /** It is in the page now, and may take the focus. */
+  afterGuiAttached?(): void;
+  destroy?(): void;
+  /** True to have it neither shown nor started. */
+  isCancelBeforeStart?(): boolean;
+  /** True to have its value dropped. */
+  isCancelAfterEnd?(): boolean;
+  /** The focus came to its cell, or left it, while the whole row is being edited. */
+  focusIn?(): void;
+  focusOut?(): void;
+  isPopup?(): boolean;
+  getPopupPosition?(): 'over' | 'under' | undefined;
+  /** The cell's value was changed from outside. */
+  refresh?(params: ICellEditorParams<T, V>): void;
+  /** What is wrong with the value, if anything, and the element to mark for it. */
+  getValidationErrors?(): string[] | null;
+  getValidationElement?(tooltip: boolean): HTMLElement;
+}
+export interface ICellEditorValidationError<T = any> { column: Column<T>; rowIndex: number; rowPinned: 'top' | 'bottom' | null; messages: string[] | null }
+export interface EditingCellPosition<T = any> extends RowPosition { column: Column<T>; colId: string; colKey: string | Column<T>; newValue: any; oldValue: any; state: 'editing' | 'changed' }
+export interface GetFullRowEditValidationErrorsParams<T = any> extends GridCommon<T> { editorsState: { column: Column<T>; colId: string; rowIndex: number | null; rowPinned: 'top' | 'bottom' | null; oldValue: any; newValue: any }[] }
 export type ICellRendererFunc<T = any> = (params: ICellRendererParams<T>) => HTMLElement | string | number | null | undefined;
 export type CellRenderer<T = any> = string | ICellRendererFunc<T> | (new () => ICellRendererComp<T>);
 export type CellStyle = Record<string, string | number>;
@@ -83,6 +132,14 @@ export interface ColDef<T = any, V = any> {
   /** Makes a value of what was pasted, filled in or typed. Without one it goes by the data type. */
   valueParser?: (params: ValueParserParams<T, V>) => any;
   editable?: boolean | EditableCallback<T>;
+  /** What values are typed in: one of the grid's own by its name, one of `components`, or a class. By default it goes by the data type. */
+  cellEditor?: any;
+  cellEditorParams?: any;
+  cellEditorSelector?: (params: ICellEditorParams<T, V>) => CellEditorSelectorResult | undefined;
+  /** Shows it over the cell, or below it, rather than in it. */
+  cellEditorPopup?: boolean;
+  cellEditorPopupPosition?: 'over' | 'under';
+  singleClickEdit?: boolean;
   suppressPaste?: boolean | EditableCallback<T>;
   /** No fill handle on its cells. */
   suppressFillHandle?: boolean;
@@ -359,6 +416,8 @@ export const EVENTS = [
   'cellClicked', 'cellDoubleClicked', 'cellValueChanged', 'cellEditRequest', 'rowClicked', 'rowDoubleClicked',
   'cellSelectionChanged', 'rangeSelectionChanged', 'cellSelectionDeleteStart', 'cellSelectionDeleteEnd', 'rangeDeleteStart', 'rangeDeleteEnd',
   'fillStart', 'fillEnd', 'cutStart', 'cutEnd', 'pasteStart', 'pasteEnd',
+  'cellEditingStarted', 'cellEditingStopped', 'rowEditingStarted', 'rowEditingStopped', 'rowValueChanged',
+  'batchEditingStarted', 'batchEditingStopped', 'bulkEditingStarted', 'bulkEditingStopped', 'undoStarted', 'undoEnded', 'redoStarted', 'redoEnded',
 ] as const;
 export type EventName = (typeof EVENTS)[number];
 type Handlers<T> = { [E in EventName as `on${Capitalize<E>}`]?: GridListener<T> };
@@ -445,6 +504,22 @@ export interface GridOptions<T = any> extends Handlers<T> {
   sendToClipboard?: (params: GridCommon<T> & { data: string }) => void;
   /** Edits raise `cellEditRequest` and leave the data as it is. */
   readOnlyEdit?: boolean;
+  /** Edits all cells of a row together. */
+  editType?: 'fullRow';
+  singleClickEdit?: boolean;
+  suppressClickEdit?: boolean;
+  /** Tab ends an edit without beginning the next one. */
+  suppressStartEditOnTab?: boolean;
+  stopEditingWhenCellsLoseFocus?: boolean;
+  enterNavigatesVerticallyAfterEdit?: boolean;
+  /** On a Mac, where Backspace clears the cell otherwise. */
+  enableCellEditingOnBackspace?: boolean;
+  /** What becomes of an invalid value: the cell goes back to the old one, or its editor stays until it is put right. */
+  invalidEditValueMode?: 'revert' | 'block';
+  getFullRowEditValidationErrors?: (params: GetFullRowEditValidationErrorsParams<T>) => string[] | null;
+  /** Ctrl+Z and Ctrl+Y, for as many edits as the limit says. */
+  undoRedoCellEditing?: boolean;
+  undoRedoCellEditingLimit?: number;
   statusBar?: { statusPanels: StatusPanelDef<T>[] };
 
   suppressMovableColumns?: boolean;

@@ -64,7 +64,9 @@ export class Handle<T = any> {
     if ([r.start, r.end].some((p) => p.rowPinned === null && p.rowIndex >= body)) return null;
     const { rowIndex, rowPinned } = ranges.placeOf(ranges.span(r)[1]);
     this.el.className = handle.mode === 'fill' ? 'ag-fill-handle' : 'ag-range-handle';
-    return this.view.rowAt(rowIndex, rowPinned)?.cells.find((c) => c.col === last)?.el ?? null;
+    const cell = this.view.rowAt(rowIndex, rowPinned)?.cells.find((c) => c.col === last);
+    // there is an editor where it would be
+    return cell && !cell.edit ? cell.el : null;
   }
 
   private get from(): Block | null {
@@ -156,7 +158,11 @@ export class Handle<T = any> {
     const cols = view.columns.slice(cells.left, cells.right + 1);
     const rows = ranges.rows(cells.top, cells.bottom);
     if (plan.clear) {
-      if (!handle.suppressClearOnFillReduction) for (const node of rows) for (const c of cols) if (c.isCellEditable(node)) grid.editCell(node, c, c.emptied(node), 'rangeSvc');
+      if (!handle.suppressClearOnFillReduction) for (const node of rows) for (const c of cols) {
+        // out of a batch go the values that were filled in
+        if (view.editing.batch) view.editing.forget(node, c);
+        else if (c.isCellEditable(node)) grid.editCell(node, c, c.emptied(node), 'rangeSvc');
+      }
     } else {
       const sources = ranges.rows(initial.top, initial.bottom);
       const from = view.columns.slice(initial.left, initial.right + 1);
@@ -175,7 +181,7 @@ export class Handle<T = any> {
     const { grid } = this;
     const { api, options: { context, fillOperation } } = grid;
     const plain = (v: any) => (typeof v === 'object' && v !== null && typeof v.toNumber === 'function' ? v.toNumber() : v);
-    const initialValues = from.map(({ node, c }) => c.value(node));
+    const initialValues = from.map(({ node, c }) => this.view.editing.shown(node, c));
     const initialNonAggregatedValues = from.map(({ node, c }) => (node.group ? undefined : c.dataValue(node)));
     const initialFormattedValues = from.map(({ node, c }, i) => (c.formats && c.colDef.useValueFormatterForExport !== false && typeof plain(initialValues[i]) !== 'number' ? c.format(initialValues[i], node) : null));
     // what there is to go on from: the cells of the range, and then those that were filled in

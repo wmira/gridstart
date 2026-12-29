@@ -23,6 +23,8 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   copyHeadersToClipboard copyGroupHeadersToClipboard clipboardDelimiter suppressCopyRowsToClipboard suppressCutToClipboard suppressClipboardPaste
   suppressClipboardApi suppressLastEmptyLineOnPaste processCellForClipboard processHeaderForClipboard processGroupHeaderForClipboard
   processCellFromClipboard processDataFromClipboard sendToClipboard readOnlyEdit statusBar
+  editType singleClickEdit suppressClickEdit suppressStartEditOnTab stopEditingWhenCellsLoseFocus enterNavigatesVerticallyAfterEdit enableCellEditingOnBackspace
+  invalidEditValueMode getFullRowEditValidationErrors undoRedoCellEditing undoRedoCellEditingLimit
   pinnedTopRowData pinnedBottomRowData suppressMovableColumns suppressMoveWhenColumnDragging suppressDragLeaveHidesColumns
   colResizeDefault suppressAutoSize autoSizePadding skipHeaderOnAutoSize autoSizeStrategy processUnpinnedColumns
   navigateToNextCell tabToNextCell navigateToNextHeader tabToNextHeader suppressHeaderFocus suppressCellFocus enterNavigatesVertically
@@ -36,7 +38,7 @@ const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug 
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
   'groupSelectsChildren', 'groupSelectsFiltered', 'isRowSelectable'] as const;
 const HANDLERS = new Set(EVENTS.map((e) => `on${e[0].toUpperCase()}${e.slice(1)}`));
-const INITIAL = new Set(['getRowId', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups']);
+const INITIAL = new Set(['getRowId', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit']);
 /** Options that say how pivot result columns are made. */
 const PIVOT = ['pivotDefaultExpanded', 'pivotMaxGeneratedColumns', 'pivotRowTotals', 'pivotColumnGroupTotals', 'enableStrictPivotColumnOrder',
   'removePivotHeaderRowWhenSingleValueColumn', 'processPivotResultColDef', 'processPivotResultColGroupDef'] as const;
@@ -205,6 +207,7 @@ export class Grid<T = any> {
     if (any('groupDefaultExpanded')) { this.staged = true; this.engine.invalidate(true); this.modelUpdated(); }
     if (any('isExternalFilterPresent', 'doesExternalFilterPass')) { this.settleEdits(); this.staged = true; }
     if (any('statusBar')) this.view.status.configure();
+    if (any('editType')) this.view.editing.stop(undefined, { cancel: true, source: 'api' });
     this.view.optionsChanged();
   }
 
@@ -238,6 +241,8 @@ export class Grid<T = any> {
       if (type !== 'columnGroupOpened') this.view?.ranges.clear();
     }
     this.events.push(this.delivery(type, extra));
+    this.view?.undo.hear(type, extra);
+    if (type === 'sortChanged' || type === 'filterChanged') this.view?.editing.settle();
     if (this.eventTimer === 0) this.eventTimer = setTimeout(() => this.deliver(), 0) as unknown as number;
   }
 
@@ -420,6 +425,7 @@ export class Grid<T = any> {
     if (this.byId.get(node.id) === node) this.byId.delete(node.id);
     this.byData?.delete(node.data as T);
     node.destroyed = true;
+    this.view?.editing.leave();
   }
 
   private replace(node: RowNode<T>, data: T): void {
@@ -444,6 +450,7 @@ export class Grid<T = any> {
     }
     for (const n of before.values()) if (next.get(n.id) !== n) n.destroyed = true;
     this.pinnedRows[where] = [...next.values()];
+    this.view?.editing.leave();
     this.view?.schedule();
   }
 
@@ -641,11 +648,15 @@ export class Grid<T = any> {
   editCell(node: RowNode<T>, key: ColKey<T>, newValue: any, source?: string): boolean {
     const column = this.column(key);
     if (!column || node.group || node.destroyed) return false;
+    const { editing } = this.view;
+    const taken = editing.committing || this.options.readOnlyEdit ? undefined : editing.take(node, column, newValue, source);
+    if (taken !== undefined) return taken;
+    if (!editing.committing && !this.options.readOnlyEdit && editing.has({ node, col: column })) source ??= 'edit';
     const oldValue = column.dataValue(node);
     // whoever keeps the data hears of every edit, also of those that change nothing
     if (!this.options.readOnlyEdit && !column.takes(node, newValue)) return false;
-    const about = { node, data: node.data, rowIndex: node.rowIndex, rowPinned: node.rowPinned, column, colDef: column.colDef, oldValue, newValue, source };
-    if (this.options.readOnlyEdit) { this.emit('cellEditRequest', { ...about, value: newValue }); return true; }
+    const about = { node, data: node.data, rowIndex: editing.indexOf(node), rowPinned: node.rowPinned, column, colDef: column.colDef, oldValue, newValue, source };
+    if (this.options.readOnlyEdit) { this.emit('cellEditRequest', { ...about, value: newValue }); return false; }
     if (!column.write(node, newValue)) return false;
     this.editInPlace(node);
     const extra = { ...about, value: column.dataValue(node) };
@@ -792,6 +803,7 @@ export class Grid<T = any> {
     this.followValues();
     this.redefine = this.staged = true;
     if (!update) return;
+    this.view.editing.leave();
     this.settleEdits();
     this.relayout();
     if (kept.length < filters.length) this.emit('filterChanged', { columns: [], source: 'columnFilter' });
