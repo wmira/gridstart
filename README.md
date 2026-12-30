@@ -109,8 +109,10 @@ Unsupported options and column properties log one warning each, so a page says w
 `enableFilterHandlers` and with it the new filters panel, pictures in the headers and footers of Excel sheets, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
-animation, row dragging, the infinite and viewport row models, string expressions, framework wrappers, a
-published build.
+animation, flashing cells, row dragging, the infinite and viewport row models, string expressions, tooltips on
+cells, header components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, row heights
+from the theme, framework wrappers, a published build. How well it
+works with a screen reader has not been checked.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
 their rows stay in memory until the grouping changes, and so do pivot keys until the pivot columns change.
@@ -264,15 +266,16 @@ ticks a second, median of three runs:
 
 | | fps | main thread busy | tick to screen, median |
 |---|---|---|---|
-| AG Grid Community, defaults | 34 | 72% | 139 ms |
-| AG Grid Community, tuned | 48 | 56% | 85 ms |
-| gridstart | 60 | 28% | 11 ms |
-| gridstart, two group levels with 17 totals | 60 | 33% | 12 ms |
-| gridstart, 25 groups pivoted into 32 columns | 60 | 30% | 12 ms |
+| AG Grid Community, defaults | 33 | 71% | 129 ms |
+| AG Grid Community, tuned | 46 | 56% | 85 ms |
+| gridstart | 56 | 29% | 12 ms |
+| gridstart, two group levels with 17 totals | 56 | 31% | 12 ms |
+| gridstart, 25 groups pivoted into 32 columns | 56 | 35% | 12 ms |
 
-Part of the difference in tick to screen is AG Grid's 50 ms batch window. The feed itself takes about 10%.
+Part of the difference in tick to screen is AG Grid's 50 ms batch window. The feed itself takes about 9%, and
+without any grid the page runs at 56 fps as well.
 
-The same with every other row selected (`--only gridstart,gridstart+select` and so on), a separate run, median of three:
+The same with every other row selected (`--only gridstart,gridstart+select` and so on), an earlier run, median of three:
 
 | | fps | main thread busy | tick to screen, median |
 |---|---|---|---|
