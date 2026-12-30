@@ -5,11 +5,13 @@ import { Filters } from './filtering';
 import { GridApi } from './api';
 import { follow, planFor } from './groupedit';
 import { arrange, married, type ColumnGroup, type HeaderGroup } from './groups';
-import { buildPivot, type PivotResult } from './pivot';
+import { buildPivot, pivotFromFields, type PivotResult } from './pivot';
 import { PinnedNode, RowNode } from './node';
 import { Pages } from './pages';
 import { Places } from './places';
 import { Selection } from './selection';
+import { Server, ServerEngine, ServerNode } from './server';
+import { ServerSelection } from './serverselection';
 import { Menus } from './menu';
 import { View } from './view';
 import { EVENTS, type ApplyColumnStateParams, type ColDef, type ColKey, type ColumnState, type Comparator, type EventName, type FilterModel, type GridEvent, type GridListener, type GridOptions, type IAggFunc, type RowDataTransaction, type RowNodeTransaction, type SortDirection } from './types';
@@ -18,7 +20,8 @@ import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, MIN_CENTRE, total } from './widths';
 
 const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes autoGroupColumnDef maintainColumnOrder suppressFieldDotNotation components
-  context gridId rowData getRowId resetRowDataOnUpdate suppressMaintainUnsortedOrder asyncTransactionWaitMillis rowModelType
+  context gridId rowData getRowId resetRowDataOnUpdate suppressMaintainUnsortedOrder asyncTransactionWaitMillis rowModelType serverSideDatasource serverSideInitialRowCount suppressServerSideFullWidthLoadingRow cacheBlockSize maxBlocksInCache maxConcurrentDatasourceRequests blockLoadDebounceMillis
+  purgeClosedRowNodes serverSideSortAllLevels serverSideEnableClientSideSort serverSideOnlyRefreshFilteredGroups serverSidePivotResultFieldSeparator ssrmExpandAllAffectsAllRows isServerSideGroup getServerSideGroupKey getChildCount getServerSideGroupLevelParams isServerSideGroupOpenByDefault isApplyServerSideTransaction loadingCellRenderer loadingCellRendererParams
   accentedSort sortingOrder suppressMultiSort alwaysMultiSort multiSortKey isExternalFilterPresent doesExternalFilterPass
   quickFilterText quickFilterParser quickFilterMatcher cacheQuickFilter includeHiddenColumnsInQuickFilter applyQuickFilterBeforePivotOrAgg alwaysPassFilter
   floatingFiltersHeight suppressSetFilterByDefault localeText getLocaleText
@@ -55,7 +58,7 @@ const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug 
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
   'groupSelectsChildren', 'groupSelectsFiltered', 'isRowSelectable'] as const;
 const HANDLERS = new Set(EVENTS.map((e) => `on${e[0].toUpperCase()}${e.slice(1)}`));
-const INITIAL = new Set(['getDataPath', 'treeDataChildrenField', 'treeDataParentIdField', 'getRowId', 'paginateChildRows', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky', 'detailRowHeight', 'detailRowAutoHeight']);
+const INITIAL = new Set(['serverSideInitialRowCount', 'maxBlocksInCache', 'maxConcurrentDatasourceRequests', 'blockLoadDebounceMillis', 'getChildCount', 'getServerSideGroupLevelParams', 'getDataPath', 'treeDataChildrenField', 'treeDataParentIdField', 'getRowId', 'paginateChildRows', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky', 'detailRowHeight', 'detailRowAutoHeight']);
 /** Options that say how pivot result columns are made. */
 const PIVOT = ['pivotDefaultExpanded', 'pivotMaxGeneratedColumns', 'pivotRowTotals', 'pivotColumnGroupTotals', 'enableStrictPivotColumnOrder',
   'removePivotHeaderRowWhenSingleValueColumn', 'processPivotResultColDef', 'processPivotResultColGroupDef'] as const;
@@ -100,7 +103,9 @@ let grids = 0;
 export class Grid<T = any> {
   readonly api: GridApi<T>;
   readonly id: string;
-  readonly engine = new Engine();
+  readonly engine: Engine;
+  /** Where the rows are when a server has them. The engine then has none. */
+  readonly server: Server<T> | null = null;
   readonly selection: Selection<T>;
   readonly menus = new Menus<T>(this);
   readonly view: View<T>;
@@ -201,9 +206,13 @@ export class Grid<T = any> {
     this.pages = new Pages(this);
     this.id = options.gridId ?? String(++grids);
     this.api = new GridApi(this);
+    if (options.rowModelType === 'serverSide') {
+      const engine = (this.engine = new ServerEngine());
+      this.server = new Server<T>(this, engine);
+    } else this.engine = new Engine();
     this.plant();
     this.pivotMode = this.repivot = this.pivots(options.pivotMode === true);
-    this.selection = new Selection(this);
+    this.selection = this.server !== null ? new ServerSelection(this) : new Selection(this);
     this.filters = new Filters(this);
     this.engine.onGroup = (n) => this.meetGroup(n);
     this.engine.leafOpen = (row) => (this.details.on && this.kept === null ? this.details.was(this.rows[row]) : undefined);
@@ -213,7 +222,8 @@ export class Grid<T = any> {
     this.setPinnedRows('bottom');
     this.view = new View(this, host);
     this.view.paging.configure();
-    if (options.rowData) this.setRowData(options.rowData, true);
+    if (options.rowData && this.server === null) this.setRowData(options.rowData, true);
+    this.server?.begin();
     this.view.side.configure(true);
     this.view.columnsChanged();
     this.view.drops.refresh();
@@ -240,6 +250,12 @@ export class Grid<T = any> {
     const field = (name: string) => { const keys = this.options.suppressFieldDotNotation ? [name] : name.split('.'); return (d: any) => keys.reduce((v, k) => v?.[k], d); };
     const had = this.tree;
     this.tree = null;
+    if (this.server !== null) {
+      if (treeData && !(this.options.isServerSideGroup && this.options.getServerSideGroupKey)) warnOnce('treeData with rowModelType "serverSide" needs isServerSideGroup and getServerSideGroupKey');
+      // it only says that this is a tree: the rows are in their stores
+      if (treeData) this.tree = new Tree<T>(this.engine, 'paths', [], () => null, () => undefined);
+      return;
+    }
     if (treeData && !treeDataChildrenField && !treeDataParentIdField && !getDataPath) warnOnce('treeData needs getDataPath, treeDataChildrenField or treeDataParentIdField');
     else if (treeData && !treeDataChildrenField && treeDataParentIdField && !getRowId) warnOnce('treeDataParentIdField needs getRowId');
     else if (treeData) {
@@ -301,7 +317,7 @@ export class Grid<T = any> {
     const value = (this.options as any)[key];
     if (value === undefined || value === null || value === false) return;
     if (!OPTIONS.has(key) && !QUIET.has(key) && !HANDLERS.has(key)) warnOnce(`grid option "${key}" is not supported yet`);
-    else if (key === 'rowModelType' && value !== 'clientSide') warnOnce(`rowModelType "${value}" is not supported yet; using clientSide`);
+    else if (key === 'rowModelType' && value !== 'clientSide' && value !== 'serverSide') warnOnce(`rowModelType "${value}" is not supported yet; using clientSide`);
     else if (key === 'domLayout' && value === 'print') warnOnce('domLayout "print" is not supported yet; using normal');
   }
 
@@ -323,6 +339,7 @@ export class Grid<T = any> {
     const other = (...ks: readonly (keyof GridOptions<T>)[]) => ks.some((k) => k in changes && changes[k] !== before[k]);
     const any = (...ks: (keyof GridOptions<T>)[]) => ks.some((k) => k in changes);
     if (other('treeData')) this.replant();
+    if (other('serverSideDatasource')) { this.server?.setSource(this.options.serverSideDatasource); this.modelUpdated(); }
     if (any('columnDefs', 'defaultColDef', 'defaultColGroupDef', 'columnTypes', 'autoGroupColumnDef')) this.setColumns(true, any('columnDefs', 'defaultColDef', 'defaultColGroupDef', 'columnTypes'));
     if (other(...REGROUPING)) this.settleEdits();
     else if (other(...RETOTALLING)) this.settleEdits(this.totalStep);
@@ -366,6 +383,7 @@ export class Grid<T = any> {
     clearTimeout(this.eventTimer);
     clearTimeout(this.asyncTimer);
     cancelAnimationFrame(this.asyncFrame);
+    this.server?.destroy();
     this.filters.destroy();
     this.details.destroy();
     this.view.destroy();
@@ -400,7 +418,8 @@ export class Grid<T = any> {
     return (this.listeners.get(type)?.size ?? 0) > 0 || this.globals.size > 0 || typeof (this.options as any)[`on${type[0].toUpperCase()}${type.slice(1)}`] === 'function';
   }
 
-  private deliver(): void {
+  deliver(): void {
+    clearTimeout(this.eventTimer);
     this.eventTimer = 0;
     for (const e of this.events.splice(0)) this.dispatch(e);
   }
@@ -424,7 +443,8 @@ export class Grid<T = any> {
   listenAll(f: (type: string, e: GridEvent<T>) => void): void { this.globals.add(f); }
   unlistenAll(f: (type: string, e: GridEvent<T>) => void): void { this.globals.delete(f); }
 
-  private modelUpdated(newData = false): void {
+  modelUpdated(newData = false): void {
+    this.server?.check();
     // columns that come with new keys are told about first
     if (this.pivoting && (this.hears('displayedColumnsChanged') || this.hears('modelUpdated'))) this.synced();
     // and so are selected groups that went, or rows that changed what is selected of a group
@@ -439,8 +459,8 @@ export class Grid<T = any> {
 
   // ── nodes ────────────────────────────────────────────────────────────────────────────────────
 
-  node(id: string): RowNode<T> | undefined { return this.byId.get(id) ?? (String(id).startsWith('detail_') ? this.byId.get(id.slice('detail_'.length))?.detailNode : undefined); }
-  get rowCount(): number { return this.byId.size === 0 ? 0 : this.engine.rowCount; }
+  node(id: string): RowNode<T> | undefined { if (this.server !== null) return this.server.byId.get(id); return this.byId.get(id) ?? (String(id).startsWith('detail_') ? this.byId.get(id.slice('detail_'.length))?.detailNode : undefined); }
+  get rowCount(): number { return this.server !== null ? this.engine.rowCount : this.byId.size === 0 ? 0 : this.engine.rowCount; }
   /** The same without making one for a group nobody asked about yet. */
   made(line: number): RowNode<T> | undefined { return isDetail(line) ? this.rows[line - detailOf(0)]?.detailNode : line >= 0 ? this.rows[line] : isFoot(line) ? this.feet[nodeOf(line)] : this.groups[-1 - line]; }
   everyNode(): RowNode<T>[] { return [...this.sourceRows().flatMap((r) => { const n = this.rows[r]; return n.detailNode ? [n, n.detailNode] : [n]; }), ...this.groups, ...this.feet, ...this.pinnedRows.top, ...this.pinnedRows.bottom].filter(Boolean); }
@@ -453,6 +473,7 @@ export class Grid<T = any> {
   }
 
   groupNode(node: number): RowNode<T> {
+    if (this.server !== null && node > 0) return this.rows[node - 1];
     const known = this.groups[node];
     const place = this.tree !== null && node > 0 ? this.engine.placeAt(node) as Place | null : null;
     if (place !== null && place.filled && this.engine.isAlive(node) && this.engine.nodeAt(place) === node) {
@@ -482,7 +503,7 @@ export class Grid<T = any> {
   }
 
   private groupId(node: number): string {
-    if (node === 0) return 'ROOT_NODE_ID';
+    if (node === 0) return this.server !== null ? undefined as unknown as string : 'ROOT_NODE_ID';
     const path: string[] = [];
     if (this.tree !== null) {
       for (let at = node; at !== 0; at = this.engine.parentOf(at)) path.unshift(`${this.engine.levelOf(at)}-${this.engine.keyOfNode(at)}`);
@@ -546,6 +567,7 @@ export class Grid<T = any> {
 
   /** What is below a group whatever the filter hides, in the order it came. */
   membersOf(node: number): number[] {
+    if (this.server !== null) return node === 0 ? this.server.root.loaded().map((n) => n.line) : [];
     const e = this.synced();
     let groups = e.isLowest(node) ? [] : e.groupsIn(node).map((n) => -1 - n);
     if (!e.ahead) {
@@ -686,7 +708,7 @@ export class Grid<T = any> {
   private pinsGrand(where: 'top' | 'bottom'): boolean { return this.options.grandTotalRow === (where === 'top' ? 'pinnedTop' : 'pinnedBottom'); }
   /** The totals of all rows are only there with rows to go with them. */
   private followGrand(): void {
-    for (const where of ['top', 'bottom'] as const) if (this.pinnedRows[where].some((n) => n.group) !== (this.pinsGrand(where) && this.engine.hasGrand)) this.setPinnedRows(where);
+    for (const where of ['top', 'bottom'] as const) if (this.pinnedRows[where].some((n) => n.group) !== (this.pinsGrand(where) && this.engine.hasGrand) || (this.server !== null && this.pinnedRows[where].some((n) => n.group && n.data !== this.server!.total))) this.setPinnedRows(where);
   }
   private setPinnedRows(where: 'top' | 'bottom'): void {
     const { getRowId, context } = this.options;
@@ -702,7 +724,8 @@ export class Grid<T = any> {
     }
     if (this.pinsGrand(where) && this.engine.hasGrand) {
       const id = `${where[0]}-${where}-rowGroupFooter_ROOT_NODE_ID`;
-      const node = before.get(id) ?? new PinnedNode<T>(this, id, undefined, where, footOf(0));
+      const node = before.get(id) ?? new PinnedNode<T>(this, id, this.server?.total, where, footOf(0));
+      if (this.server !== null && node.data !== this.server.total) { node.data = this.server.total; node.version++; }
       node.at = next.size;
       next.set(id, node);
     }
@@ -1123,7 +1146,8 @@ export class Grid<T = any> {
   /** Whether there are totals of all rows. */
   get rooted(): boolean { return this.pivotMode || !!this.options.grandTotalRow || this.options.alwaysAggregateAtRootLevel === true; }
   /** Whether columns made from the data stand in for the defined ones. */
-  get pivoting(): boolean { return this.pivotMode && this.pivotColumns.length > 0; }
+  /** Until a server says what the pivot result has, there is none. */
+  get pivoting(): boolean { return this.pivotMode && this.pivotColumns.length > 0 && (this.server === null || this.server.fields !== null); }
   private get result(): PivotResult<T> | null { this.synced(); return this.pivotResult; }
   get madeColumns(): Column<T>[] | null { return this.pivoting ? this.result?.made ?? [] : null; }
   get resultColumns(): Column<T>[] { return this.result?.columns ?? []; }
@@ -1250,7 +1274,7 @@ export class Grid<T = any> {
    */
   shownIn(node: RowNode<T>, c: Column<T>): { node: RowNode<T>; whole: boolean } | null {
     if (!c.showsGroups) return null;
-    if (node.group && node.tree === 0) return node.footer && c === this.showing[0] ? { node, whole: true } : null;
+    if ((node.group || node.footer) && node.tree === 0) return node.footer && c === this.showing[0] ? { node, whole: true } : null;
     if (node.group && (this.tree !== null || c.shows(node.rowGroupColumn))) return { node, whole: true };
     const { groupHideOpenParents: hide, showOpenedGroup: repeat } = this.options;
     const again = repeat && this.tree === null;
@@ -1292,7 +1316,7 @@ export class Grid<T = any> {
 
   /** Whether a row is one renderer's to draw across all columns. */
   isFullWidth(node: RowNode<T>): boolean {
-    if (node.detail) return true;
+    if (node.detail || (node.stub && this.options.suppressServerSideFullWidthLoadingRow !== true)) return true;
     if (node.group && !node.footer && node.rowPinned === null && this.groupRows) return true;
     const { isFullWidthRow, context } = this.options;
     return isFullWidthRow !== undefined && isFullWidthRow({ rowNode: node, api: this.api, context }) === true;
@@ -1759,7 +1783,7 @@ export class Grid<T = any> {
   }
 
   /** The column that shows the groups of one. */
-  private showerOf(c: Column<T>): Column<T> | null { return this.groupColumns.includes(c) ? this.showing.find((x) => x.shows(c)) ?? null : null; }
+  showerOf(c: Column<T>): Column<T> | null { return this.groupColumns.includes(c) ? this.showing.find((x) => x.shows(c)) ?? null : null; }
 
   /** What a header says about its column's sort. The group column's goes by the columns it stands for. */
   shownSort(c: Column<T>): SortDirection | 'mixed' {
@@ -1828,6 +1852,7 @@ export class Grid<T = any> {
   expand(node: RowNode<T>, open: boolean, event?: Event): void {
     if (node.expanded === open) return;
     if (node.master && !node.group) { this.details.set(node, open); this.view.redraw([node]); }
+    else if (node instanceof ServerNode) this.server!.setOpen(node, open);
     else this.synced().setOpen(node.tree, open);
     this.lines.changed();
     this.unfolded();
@@ -1844,7 +1869,8 @@ export class Grid<T = any> {
 
   expandAll(open: boolean): void {
     // next to pivot columns the lowest groups stay as they were, for when the rows are back
-    this.synced().setAllOpen(() => open, !this.pivoting);
+    if (this.server !== null) this.server.setAll(open);
+    else this.synced().setAllOpen(() => open, !this.pivoting);
     if (this.details.on) { this.details.setAll(open); this.view.redraw(); this.lines.changed(); }
     this.unfolded();
     this.modelUpdated();
@@ -2018,10 +2044,25 @@ export class Grid<T = any> {
     return engine;
   }
 
+  private fieldsSeen: string[] | null = null;
+  /** The server came up with other pivot columns. */
+  fieldsChanged(): void { this.staged = true; this.synced(); }
+
   /** Makes the pivot result columns match the keys in the data. True if there are other ones now. */
   private followColumns(): boolean {
     const shown = this.pivotResult;
     const before = shown ?? this.shelved;
+    if (this.server !== null) {
+      const { fields } = this.server;
+      if (!this.pivoting || fields === null) { this.pivotResult = this.shelved = null; this.dropFilters(shown); return shown !== null; }
+      if (shown !== null && !this.redefine && fields === this.fieldsSeen) return false;
+      this.fieldsSeen = fields;
+      this.pivotResult = pivotFromFields(this, fields, before, this.redefine);
+      this.redefine = this.reorderPivot = false;
+      this.shelved = null;
+      this.dropFilters(before);
+      return true;
+    }
     if (!this.pivoting) {
       this.shelved = before;
       this.pivotResult = null;

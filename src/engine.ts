@@ -330,7 +330,8 @@ export type Settling = 'sort' | 'pivot' | 'filter' | 'group';
 
 export class Engine {
   /** Lines on display: rows in open groups, plus group rows. */
-  displayed = 0;
+  get displayed(): number { return this.onDisplay; }
+  private onDisplay = 0;
   /** Goes up whenever a row's data or a group's totals changed. */
   rowVersion = new Uint32Array(0);
   nodeVersion = new Uint32Array(0);
@@ -899,9 +900,9 @@ export class Engine {
   private get flat(): boolean { return this.groups.length === 0 && this.tree === null; }
   private countLines(): void {
     // without groups to show, pivot mode shows the grand total
-    this.displayed = this.rootOnly ? Number(this.showRoot) : this.inner[0];
+    this.onDisplay = this.rootOnly ? Number(this.showRoot) : this.inner[0];
     this.foot[0] = this.hasGrand ? this.layout.foot(0) : 0;
-    if (this.foot[0] !== 0) this.displayed++;
+    if (this.foot[0] !== 0) this.onDisplay++;
   }
 
   private reorder(): void {
@@ -2324,7 +2325,7 @@ export class Engine {
   }
 
   /** The lines from `first` on, at most `count`; valid until the next call. */
-  window(first: number, count: number): Int32Array {
+  window(first: number, count: number, _peek = false): Int32Array {
     if (this.rootOnly) return Int32Array.from(first === 0 && count > 0 && this.displayed > 0 ? [-1] : []);
     if (count > this.win.length) this.win = new Int32Array(count * 2);
     this.nWin = 0;

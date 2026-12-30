@@ -15,6 +15,11 @@ export class RowNode<T = any> {
   /** For a detail: the grid in it. */
   detailGridInfo: DetailGridInfo | null = null;
   destroyed = false;
+  /** Whether it only stands in for a row that a server has yet to send, and whether that went wrong. */
+  stub = false;
+  failedLoad = false;
+  /** Whether a server made it, groups with their totals too. */
+  get served(): boolean { return false; }
   /** Its own height, null for the usual one. */
   tall: number | null = null;
   /** Whether that is known, rather than taken to be so until it comes into view. */
@@ -177,6 +182,7 @@ export class PinnedNode<T = any> extends RowNode<T> {
 
   constructor(grid: Grid<T>, id: string, data: T | undefined, override readonly rowPinned: 'top' | 'bottom', line = NaN) { super(grid, id, data, line, line < 0); }
 
+  override get served(): boolean { return this.group && this.grid.server !== null; }
   override get rowIndex(): number | null { return this.destroyed ? null : this.at; }
   override get rowTop(): number | null { return this.destroyed ? null : this.grid.pinnedRows[this.rowPinned].slice(0, this.at).reduce((y, n) => y + n.rowHeight, 0); }
   override get displayed(): boolean { return false; }

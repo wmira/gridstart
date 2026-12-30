@@ -3,7 +3,7 @@ import { SELECTION_COLUMN } from './columns';
 import { isFoot } from './engine';
 import type { Grid } from './grid';
 import type { RowNode } from './node';
-import type { CheckboxCallback, SelectAllMode, SelectionSource } from './types';
+import type { CheckboxCallback, SelectAllMode, SelectionSource, ServerSideGroupSelectionState, ServerSideSelectionState } from './types';
 import { warnOnce } from './warn';
 
 /** What `rowSelection` and the older options that came before it ask for, in one shape. */
@@ -79,7 +79,7 @@ export class Selection<T = any> {
   private anchorId: string | null = null;
   private endId: string | null = null;
   /** The last thing done was selecting everything, so a range starts at the top. */
-  private swept = false;
+  protected swept = false;
 
   /** Rows whose data came or changed, for `isRowSelectable` to look at. */
   private news: RowNode<T>[] = [];
@@ -104,7 +104,7 @@ export class Selection<T = any> {
   /** Masters that stand for the rows in their detail and of which only some of those are selected, by their ids. */
   private partly = new Map<RowNode<T>, string[]>();
 
-  constructor(private grid: Grid<T>) { this.rules = read(grid); }
+  constructor(protected grid: Grid<T>) { this.rules = read(grid); }
 
   /** The options changed. */
   configure(): void {
@@ -127,10 +127,10 @@ export class Selection<T = any> {
 
   // ── reading it ───────────────────────────────────────────────────────────────────────────────
 
-  private get cascades(): boolean { return this.rules.groups !== 'self'; }
+  protected get cascades(): boolean { return this.rules.groups !== 'self'; }
 
   /** A total row is selected as its group is. */
-  private itself(node: RowNode<T>): RowNode<T> { return node.footer ? this.grid.groupNode(node.tree) : node; }
+  protected itself(node: RowNode<T>): RowNode<T> { return node.footer ? this.grid.groupNode(node.tree) : node; }
 
   isSelected(node: RowNode<T>): boolean | undefined {
     node = this.itself(node);
@@ -161,6 +161,8 @@ export class Selection<T = any> {
     return this.able.groups[node.tree] === 1;
   }
 
+  /** What is selected of rows that a server has, for events. */
+  get state(): ServerSideSelectionState | ServerSideGroupSelectionState | null { return null; }
   /** Whether a change of the groups may be news here. */
   get any(): boolean { return this.chosen.size > 0 || this.told.length > 0; }
 
@@ -216,7 +218,7 @@ export class Selection<T = any> {
 
   // ── changing it ──────────────────────────────────────────────────────────────────────────────
 
-  private touch(): void { this.version++; this.grid.view?.schedule(); }
+  protected touch(): void { this.version++; this.grid.view?.schedule(); }
 
   /** Selects or deselects one line. False if that changes nothing. */
   private put(node: RowNode<T>, on: boolean, source: SelectionSource, event: Event | null = null): boolean {
@@ -256,12 +258,12 @@ export class Selection<T = any> {
   /** What of a detail is to be selected when it is drawn. */
   inDetail(node: RowNode<T>): 'all' | string[] | null { return this.chosen.has(node) ? 'all' : this.partly.get(node) ?? null; }
 
-  private say(node: RowNode<T>, source: SelectionSource, event: Event | null): void {
+  protected say(node: RowNode<T>, source: SelectionSource, event: Event | null): void {
     if (this.grid.hears('rowSelected')) this.grid.emit('rowSelected', { node, data: node.data, rowIndex: node.rowIndex, rowPinned: null, event, source });
   }
 
   /** Everything `change` does to the selection is told of in one event. */
-  private asOne(change: () => void): void {
+  protected asOne(change: () => void): void {
     this.depth++;
     try { change(); }
     finally {
@@ -270,9 +272,9 @@ export class Selection<T = any> {
     }
   }
 
-  private changed(source: SelectionSource): void {
+  protected changed(source: SelectionSource): void {
     if (this.depth > 0) { this.waiting ??= source; return; }
-    if (this.grid.hears('selectionChanged')) this.grid.emit('selectionChanged', { source, selectedNodes: this.nodes(), serverSideState: null });
+    if (this.grid.hears('selectionChanged')) this.grid.emit('selectionChanged', { source, selectedNodes: this.nodes(), serverSideState: this.state });
   }
 
   /** Says of a group that stands for its rows what it is from here on. False if it was that already. */
@@ -373,7 +375,7 @@ export class Selection<T = any> {
     if (this.roll(source, event) || n > 0) this.changed(source);
   }
 
-  private wanted(which: SelectAllMode): RowNode<T>[] {
+  protected wanted(which: SelectAllMode): RowNode<T>[] {
     const { grid } = this;
     const { api } = grid;
     const out: RowNode<T>[] = [];
@@ -467,7 +469,7 @@ export class Selection<T = any> {
     this.finish(before + n, source, event);
   }
 
-  private anchorAt(node: RowNode<T>): void { this.anchorId = node.id; this.endId = null; }
+  protected anchorAt(node: RowNode<T>): void { this.anchorId = node.id; this.endId = null; }
   private byId(id: string | null): RowNode<T> | undefined { return id === null ? undefined : this.grid.node(id) ?? this.grid.groupById(id); }
 
   private range(): RowNode<T>[] {
@@ -522,7 +524,7 @@ export class Selection<T = any> {
   }
 
   /** The lines from one to the other, or null when one of them is out of sight. Among rows only, it goes on to the end then. */
-  private between(a: RowNode<T>, b: RowNode<T>): RowNode<T>[] | null {
+  protected between(a: RowNode<T>, b: RowNode<T>): RowNode<T>[] | null {
     const { grid } = this;
     const e = grid.synced();
     if (!this.cascades) {
@@ -563,6 +565,10 @@ export class Selection<T = any> {
 
   rowChanged(node: RowNode<T>): void { if (this.rules.selectable !== undefined && this.rules.mode !== null) this.news.push(node); }
 
+  /** Rows came from a server. */
+  loaded(_store: unknown): void {}
+  /** Rows that a server had are gone for good. */
+  removed(_nodes: RowNode<T>[]): void {}
   rowDropped(node: RowNode<T>): void {
     this.partly.delete(node);
     const m = this.marks[node.row];
@@ -620,7 +626,7 @@ export class Selection<T = any> {
     if (this.rules.selectable !== undefined && this.rules.mode !== null) this.finish(Number(this.recheck(node)), 'selectableChanged');
   }
 
-  private recheckAll(): void {
+  protected recheckAll(): void {
     this.asOne(() => {
       if (this.recheckThese(this.grid.sourceRows().map((row) => this.grid.nodeAt(row))) > 0) this.changed('selectableChanged');
       this.roll('selectableChanged');

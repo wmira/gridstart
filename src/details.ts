@@ -102,7 +102,7 @@ export class Details<T = any> {
     this.settle();
     const e = this.grid.synced();
     const out: number[] = [];
-    if (this.grid.tree !== null) {
+    if (this.grid.tree !== null && this.grid.server === null) {
       if (!this.on) return out;
       e.window(0, e.displayed).forEach((line, i) => {
         if (isFoot(line)) return;
@@ -116,7 +116,7 @@ export class Details<T = any> {
       return out;
     }
     if (this.open.size === 0) return out;
-    if (this.open.size * 8 > e.displayed) e.window(0, e.displayed).forEach((line, i) => { if (line >= 0 && this.open.has(this.grid.rows[line])) out.push(i); });
+    if (this.open.size * 8 > e.displayed && this.grid.server === null) e.window(0, e.displayed).forEach((line, i) => { if (line >= 0 && this.open.has(this.grid.rows[line])) out.push(i); });
     else {
       for (const n of this.open) { const at = e.positionOf(n.line); if (at >= 0) out.push(at); }
       out.sort((a, b) => a - b);

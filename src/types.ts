@@ -193,6 +193,10 @@ export interface ColDef<T = any, V = any> {
   cellRendererParams?: any;
   /** Picks a renderer cell by cell; without one the cell has the column's own. */
   cellRendererSelector?: (params: ICellRendererParams<T>) => CellRendererSelectorResult | undefined;
+  /** What a cell shows until its row has come from a server. */
+  loadingCellRenderer?: any;
+  loadingCellRendererParams?: any;
+  loadingCellRendererSelector?: (params: ICellRendererParams<T>) => CellRendererSelectorResult | undefined;
   cellClass?: string | string[] | ((params: CellClassParams<T, V>) => string | string[] | null | undefined);
   cellClassRules?: Record<string, (params: CellClassParams<T, V>) => boolean>;
   cellStyle?: CellStyle | ((params: CellClassParams<T, V>) => CellStyle | null | undefined);
@@ -832,9 +836,46 @@ export interface PageNumbersPanelParams { type: 'pageNumbers' }
 export type PaginationPanelParams = PageSizePanelParams | RowSummaryPanelParams | PageSummaryPanelParams | PageNumbersPanelParams;
 export type PaginationPanel = PaginationPanelParams['type'] | PaginationPanelParams;
 
+/** A column as a server is told of it. */
+export interface ColumnVO { id: string; displayName: string; field?: string; aggFunc?: string }
+export interface IServerSideGetRowsRequest {
+  startRow: number | undefined;
+  endRow: number | undefined;
+  rowGroupCols: ColumnVO[];
+  valueCols: ColumnVO[];
+  pivotCols: ColumnVO[];
+  pivotMode: boolean;
+  /** The keys on the way to the group whose rows are wanted. */
+  groupKeys: string[];
+  filterModel: FilterModel | null;
+  sortModel: { colId: string; sort: 'asc' | 'desc' }[];
+}
+export interface LoadSuccessParams<T = any> { rowData: T[]; rowCount?: number; groupLevelInfo?: any; pivotResultFields?: string[]; grandTotalData?: Partial<T> | null }
+export interface IServerSideGetRowsParams<T = any> extends GridCommon<T> {
+  request: IServerSideGetRowsRequest;
+  parentNode: RowNode<T>;
+  needsGrandTotal: boolean;
+  /** One of these is to be called, once. */
+  success(params: LoadSuccessParams<T>): void;
+  fail(): void;
+}
+export interface IServerSideDatasource<T = any> { getRows(params: IServerSideGetRowsParams<T>): void; destroy?(): void }
+export interface RefreshServerSideParams { route?: string[]; purge?: boolean }
+export interface ServerSideGroupLevelState { route: string[]; rowCount: number; lastRowIndexKnown?: boolean; info?: any; maxBlocksInCache?: number; cacheBlockSize?: number }
+export interface ServerSideTransaction<T = any> { route?: string[]; addIndex?: number; add?: T[]; remove?: T[]; update?: T[]; rowCount?: number }
+export interface ServerSideTransactionResult<T = any> {
+  status: 'Applied' | 'StoreNotFound' | 'StoreLoading' | 'StoreWaitingToLoad' | 'StoreLoadingFailed' | 'StoreWrongType' | 'Cancelled' | 'StoreNotStarted';
+  add?: RowNode<T>[];
+  remove?: RowNode<T>[];
+  update?: RowNode<T>[];
+}
+export interface ServerSideSelectionState { selectAll: boolean; toggledNodes: string[] }
+/** The same where groups stand for what is in them. */
+export interface ServerSideGroupSelectionState { nodeId?: string; selectAllChildren?: boolean; toggledNodes?: ServerSideGroupSelectionState[] }
+
 export const EVENTS = [
   'gridReady', 'firstDataRendered', 'gridPreDestroyed', 'gridSizeChanged', 'viewportChanged', 'bodyScroll',
-  'modelUpdated', 'paginationChanged', 'rowDataUpdated', 'pinnedRowDataChanged', 'virtualColumnsChanged', 'asyncTransactionsFlushed', 'sortChanged', 'filterChanged',
+  'modelUpdated', 'paginationChanged', 'storeRefreshed', 'rowDataUpdated', 'pinnedRowDataChanged', 'virtualColumnsChanged', 'asyncTransactionsFlushed', 'sortChanged', 'filterChanged',
   'filterModified', 'filterOpened', 'filterClosed', 'filterDestroyed', 'columnMenuVisibleChanged', 'contextMenuVisibleChanged',
   'rowSelected', 'selectionChanged', 'rowGroupOpened', 'expandOrCollapseAll', 'columnRowGroupChanged', 'columnValueChanged',
   'columnPivotChanged', 'columnPivotModeChanged', 'pivotMaxColumnsExceeded', 'columnGroupOpened', 'columnsReset', 'toolPanelVisibleChanged', 'toolPanelSizeChanged',
@@ -881,7 +922,38 @@ export interface GridOptions<T = any> extends Handlers<T> {
   suppressMaintainUnsortedOrder?: boolean;
   /** How long async transactions wait for company. Left out, they are applied once per frame. */
   asyncTransactionWaitMillis?: number;
-  rowModelType?: 'clientSide';
+  rowModelType?: 'clientSide' | 'serverSide';
+  /** Where rows come from with `rowModelType: 'serverSide'`. */
+  serverSideDatasource?: IServerSideDatasource<T>;
+  /** How many loading rows there are before anything is known. */
+  serverSideInitialRowCount?: number;
+  suppressServerSideFullWidthLoadingRow?: boolean;
+  /** How many rows a request asks for. */
+  cacheBlockSize?: number;
+  maxBlocksInCache?: number;
+  /** How many requests may be under way at once, -1 for any number. */
+  maxConcurrentDatasourceRequests?: number;
+  blockLoadDebounceMillis?: number;
+  /** Forgets what is in a group when it is closed. */
+  purgeClosedRowNodes?: boolean;
+  serverSideSortAllLevels?: boolean;
+  /** Sorts on the page what is there as a whole. */
+  serverSideEnableClientSideSort?: boolean;
+  /** Leaves groups as they are when a filter is on nothing that says something about them. */
+  serverSideOnlyRefreshFilteredGroups?: boolean;
+  /** What separates pivot keys and value column in the names of fields, "_" unless said otherwise. */
+  serverSidePivotResultFieldSeparator?: string;
+  /** Has `expandAll` and `collapseAll` go for groups that are not loaded yet too. */
+  ssrmExpandAllAffectsAllRows?: boolean;
+  /** Rows of a tree that have others in them, and what they are called in requests for these. */
+  isServerSideGroup?: (data: any) => boolean;
+  getServerSideGroupKey?: (data: any) => string;
+  getChildCount?: (data: any) => number | undefined;
+  getServerSideGroupLevelParams?: (params: GridCommon<T> & { level: number; parentRowNode?: RowNode<T>; rowGroupColumns: Column<T>[]; pivotColumns: Column<T>[]; pivotMode: boolean }) => { cacheBlockSize?: number; maxBlocksInCache?: number };
+  isServerSideGroupOpenByDefault?: (params: GridCommon<T> & { data: T; rowNode: RowNode<T> }) => boolean;
+  isApplyServerSideTransaction?: (params: GridCommon<T> & { transaction: ServerSideTransaction<T>; parentNode: RowNode<T>; groupLevelInfo: any }) => boolean;
+  loadingCellRenderer?: any;
+  loadingCellRendererParams?: any;
 
   accentedSort?: boolean;
   sortingOrder?: SortDirection[];

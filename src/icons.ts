@@ -6,6 +6,7 @@ const ICONS: Record<string, string> = {
   pin: 'M5.5 2.5h5M6.5 2.5v4L4.5 9h7l-2-2.5v-4M8 9v5',
   tick: 'M3 8.5l3.5 3.5L13 4.5',
   aggregation: 'M12 5V3H4l4.5 5L4 13h8v-2',
+  loading: 'M8 2v3M8 11v3M2 8h3M11 8h3M3.8 3.8l2 2M10.2 10.2l2 2M3.8 12.2l2-2M10.2 5.8l2-2',
   group: 'M3 3.5h6M6 8h7M6 12.5h7M3.5 3.5v9H6M3.5 8H6',
   pivot: 'M2.5 3h11v10h-11zM2.5 6.5h11M6.5 3v10',
   left: 'M13 8H3M7 4L3 8l4 4',

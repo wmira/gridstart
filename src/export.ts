@@ -118,6 +118,15 @@ function rowsOf(grid: Grid, params: BaseExportParams, visit: (node: RowNode) => 
     return;
   }
   const all = exportedRows === 'all';
+  if (grid.server !== null) {
+    // what was loaded, whatever is open
+    const chosen = params.onlySelected || onlySelectedAllPages ? new Set(grid.selection.nodes()) : null;
+    const { grandRow, grandAt } = grid.server;
+    if (chosen === null && grandRow !== null && grandAt === 1) visit(grandRow);
+    grid.server.each((n) => { if (chosen === null || chosen.has(n)) visit(n); }, false, chosen === null);
+    if (chosen === null && grandRow !== null && grandAt === 2) visit(grandRow);
+    return;
+  }
   if (pivotMode && grid.groupColumns.length === 0) { visit(grid.nodeAt(-1)); return; }
   if (!pivotMode && onlySelectedAllPages) {
     selected(grid, visit);

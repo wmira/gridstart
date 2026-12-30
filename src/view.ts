@@ -5,6 +5,7 @@ import { Column, sameValue } from './columns';
 import { CSS } from './css';
 import { Editing, type Open } from './editing';
 import { isDetail, nodeOf } from './engine';
+import { icon } from './inputs';
 import type { Grid } from './grid';
 import type { HeaderGroup } from './groups';
 import type { DetailNode, RowNode } from './node';
@@ -823,7 +824,7 @@ export class View<T = any> {
         if (r === undefined) this.rows.push((r = this.newRow()));
         r.node = n;
         this.byNode.set(n, r);
-        r.el.setAttribute('row-id', n.id);
+        if (n.id === undefined) r.el.removeAttribute('row-id'); else r.el.setAttribute('row-id', n.id);
         r.version = -1;
       }
       const place = stick.get(at[i]);
@@ -852,6 +853,7 @@ export class View<T = any> {
     this.main.setAttribute('aria-rowcount', String(places.count + this.groupRows.length + 1 + grid.pinnedRows.top.length + grid.pinnedRows.bottom.length));
     this.main.setAttribute('aria-colcount', String(this.columns.length));
     this.showOverlay(places.count);
+    grid.server?.look();
     const range = `${first} ${this.count}`;
     if (range !== this.seen) {
       this.seen = range;
@@ -878,11 +880,13 @@ export class View<T = any> {
   private get loose(): boolean { const { options: o } = this.grid; return this.auto || o.groupHideOpenParents === true || o.paginateChildRows === true; }
   /** How much of the view may be rows that stick. */
   private get most(): number { return this.viewHeight * Math.max(0, Math.min(this.grid.options.stickyRowsMaxViewportRatio ?? 0.5, 1)); }
+  /** Where the grand total sticks. With rows from a server it does so only at the bottom, as in AG Grid. */
+  private grandAt(e: { footAt(node: number): number }): number { const at = e.footAt(0); return at === 1 && this.grid.server ? 0 : at; }
   /** On pages without it the grand total sticks from one end to the other, and takes room of its own. */
   private makeWay(): void {
     const { lines: places, options: { suppressStickyTotalRow: off } } = this.grid;
     const e = this.grid.synced();
-    const grand = this.loose || off === true || off === 'grand' || e.displayed === 0 ? 0 : e.footAt(0);
+    const grand = this.loose || off === true || off === 'grand' || e.displayed === 0 ? 0 : this.grandAt(e);
     const line = grand === 1 ? 0 : places.count - 1;
     const h = grand === 0 || (line >= places.begin && line < places.end) || places.height(line) > this.most ? 0 : places.height(line);
     places.lead = grand === 1 ? h : 0;
@@ -904,7 +908,7 @@ export class View<T = any> {
     const heads = !options.suppressGroupRowsSticky;
     const { suppressStickyTotalRow: off } = options;
     const feet = off !== true && off !== 'group';
-    const grand = e.footAt(0);
+    const grand = this.grandAt(e);
     const { most } = this;
     const slots = { top: 0, bottom: 0 };
     // the outermost cover those inside them
@@ -915,7 +919,7 @@ export class View<T = any> {
       out.set(line, { where, y: where === 'top' ? y : y - view, z: String(100 - out.size) });
     };
     // what the engine is asked is in its own places, which leave out details
-    const inside = Number(grand === 1);
+    const inside = Number(e.footAt(0) === 1);
     // below the last there is none
     const under = (px: number) => places.inner(px >= places.foot ? places.end : places.at(px));
     const topOf = (at: number) => places.top(places.outer(at));
@@ -1050,6 +1054,7 @@ export class View<T = any> {
 
   private drawWide(r: Row<T>, c: Cell<T>, n: RowNode<T>, remake: boolean): void {
     const { grid } = this;
+    if (n.stub) { this.drawLoading(c, n, remake); return; }
     if (n.detail) { this.dropComp(c); grid.details.draw(n as DetailNode<T>, c.into, r.el); return; }
     const { api, options: o } = grid;
     const group = n.group && !n.footer && grid.groupRows;
@@ -1063,6 +1068,41 @@ export class View<T = any> {
     if (renderer) this.make(c, c.into, renderer, params, remake);
     else if (group) this.drawGroup(c, n, { node: n, whole: true }, params, remake);
     else warnOnce('isFullWidthRow needs a fullWidthCellRenderer');
+  }
+
+  /** The same for a single cell: what its column has for that, or a bar where the value will be. */
+  private drawWaiting(c: Cell<T>, n: RowNode<T>, remake: boolean): void {
+    const { colDef: { loadingCellRenderer, loadingCellRendererParams: extra, loadingCellRendererSelector: select } } = c.col;
+    const params = this.rendererParams(c, n, undefined);
+    Object.assign(params, typeof extra === 'function' ? extra(params) : extra);
+    const picked = select?.(params);
+    const renderer = this.rendererOf(picked?.component ?? loadingCellRenderer);
+    c.value = undefined;
+    c.text = null;
+    c.group = '';
+    c.fresh = true;
+    if (renderer) { this.make(c, c.into, renderer, Object.assign(params, picked?.params), remake); return; }
+    this.dropComp(c);
+    const bar = div('ag-skeleton-container');
+    bar.append(div('ag-skeleton-effect'));
+    c.into.replaceChildren(n.failedLoad ? document.createTextNode(this.grid.say('loadingError', 'ERR')) : bar);
+  }
+
+  /** What there is to see of a row until a server has sent it. */
+  private drawLoading(c: Cell<T>, n: RowNode<T>, remake: boolean): void {
+    const { api, options: { loadingCellRenderer, loadingCellRendererParams: extra, context } } = this.grid;
+    const params: any = { api, context, node: n, data: undefined, value: undefined, fullWidth: true };
+    Object.assign(params, typeof extra === 'function' ? extra(params) : extra);
+    const renderer = this.rendererOf(loadingCellRenderer);
+    if (renderer) { this.make(c, c.into, renderer, params, remake); return; }
+    this.dropComp(c);
+    const el = div('ag-loading');
+    const sign = div('ag-loading-icon');
+    sign.append(icon('loading'));
+    const text = div('ag-loading-text');
+    text.textContent = n.failedLoad ? this.grid.say('loadingError', 'ERR') : this.grid.say('loadingOoo', 'Loading...');
+    el.append(...(n.failedLoad ? [text] : [sign, text]));
+    c.into.replaceChildren(el);
   }
 
   /** Pinned rows and the line between them and the others. */
@@ -1105,8 +1145,8 @@ export class View<T = any> {
 
   private showOverlay(displayed: number): void {
     const { options } = this.grid;
-    const text = options.loading === true || (options.loading === undefined && options.rowData == null && displayed === 0 && this.grid.rowCount === 0) ? 'Loading...'
-      : displayed === 0 && this.grid.rowCount === 0 && !options.suppressNoRowsOverlay ? 'No Rows To Show' : '';
+    const text = options.loading === true || (options.loading === undefined && options.rowData == null && this.grid.server === null && displayed === 0 && this.grid.rowCount === 0) ? 'Loading...'
+      : displayed === 0 && this.grid.rowCount === 0 && !options.suppressNoRowsOverlay ? (this.grid.server !== null && this.grid.anyFilter() ? 'No Matching Rows' : 'No Rows To Show') : '';
     if (this.overlay.textContent !== text) this.overlay.textContent = text;
     this.overlay.hidden = text === '';
   }
@@ -1214,11 +1254,14 @@ export class View<T = any> {
     const { el } = r;
     const { level } = n;
     if (level !== r.level) {
-      el.classList.remove(`ag-row-level-${r.level}`);
-      el.classList.add(`ag-row-level-${level}`);
+      // only the grand total is above all levels, and with rows from a server it does not look it
+      const named = (l: number) => `ag-row-level-${this.grid.server ? Math.max(0, l) : l}`;
+      el.classList.remove(named(r.level));
+      el.classList.add(named(level));
       el.setAttribute('aria-level', String(level + 1));
       r.level = level;
     }
+    el.classList.toggle('ag-row-loading', n.stub);
     el.classList.toggle('ag-row-footer', n.footer);
     el.classList.toggle('ag-row-grand-total', n.footer && level === -1);
     el.classList.toggle('ag-row-group', n.isExpandable());
@@ -1241,6 +1284,7 @@ export class View<T = any> {
     // what is typed in it is not to be drawn over
     if (c.edit !== null && !c.edit.popup) return;
     const d = col.colDef;
+    if (node.stub) { this.drawWaiting(c, node, remake); return; }
     // a group row says where it is in its group column and shows totals elsewhere
     const shown = col.showsGroups ? this.grid.shownIn(node, col) : null;
     const { editing } = this;
@@ -1406,7 +1450,7 @@ export class View<T = any> {
     const master = shown === null && this.mastersIn(node, c.col);
     const open = (whole || master) && of.expanded;
     const expandable = master || (whole && of.isExpandable());
-    const count = whole && !params?.suppressCount && !(grid.tree !== null && (of.allChildrenCount === null || (shown !== null && c.col.treeValue(of) === undefined))) ? `(${of.allChildrenCount})` : '';
+    const count = whole && !params?.suppressCount && !(node.served && of.allChildrenCount === null) && !(grid.tree !== null && (of.allChildrenCount === null || (shown !== null && c.col.treeValue(of) === undefined))) ? `(${of.allChildrenCount})` : '';
     const level = params?.suppressPadding ? 0 : node.uiLevel;
     // what cannot be opened starts where the names of those that can do
     const leaf = !whole && !node.group && !master;

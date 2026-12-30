@@ -2,11 +2,13 @@ import type { Column } from './columns';
 import type { Grid } from './grid';
 import { ColumnGroup, inner } from './groups';
 import type { RowNode } from './node';
+import type { Server } from './server';
+import { ServerSelection } from './serverselection';
 import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, setWidths } from './widths';
 import { excel, manySheets, saveExcel, saveSheets, sheetData } from './excel';
 import { csv, saveCsv } from './export';
-import type { ColumnChooserParams, CsvExportParams, DetailGridInfo, ExcelExportMultipleSheetParams, ExcelExportParams, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
+import type { ServerSideGroupSelectionState, LoadSuccessParams, RefreshServerSideParams, ServerSideGroupLevelState, ServerSideSelectionState, ServerSideTransaction, ServerSideTransactionResult, ColumnChooserParams, CsvExportParams, DetailGridInfo, ExcelExportMultipleSheetParams, ExcelExportParams, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
 
 type Keys<T> = ColKey<T> | ColKey<T>[];
 
@@ -39,6 +41,30 @@ export class GridApi<T = any> {
   addGlobalListener(listener: (type: string, event: GridEvent<T>) => void): void { this.#grid.listenAll(listener); }
   removeGlobalListener(listener: (type: string, event: GridEvent<T>) => void): void { this.#grid.unlistenAll(listener); }
 
+  // rows that a server has
+  refreshServerSide(params?: RefreshServerSideParams): void { this.#server('refreshServerSide')?.refresh(params); }
+  retryServerSideLoads(): void { this.#server('retryServerSideLoads')?.retry(); }
+  getServerSideGroupLevelState(): ServerSideGroupLevelState[] { return this.#server('getServerSideGroupLevelState')?.levels() ?? []; }
+  getCacheBlockState(): any { return this.#server('getCacheBlockState')?.blocks(); }
+  isLastRowIndexKnown(): boolean | undefined { return this.#grid.server === null ? true : this.#grid.server.root.known; }
+  applyServerSideTransaction(tx: ServerSideTransaction<T>): ServerSideTransactionResult<T> | undefined { return this.#server('applyServerSideTransaction')?.transact(tx); }
+  applyServerSideTransactionAsync(tx: ServerSideTransaction<T>, callback?: (res: ServerSideTransactionResult<T>) => void): void { this.#server('applyServerSideTransactionAsync')?.transactAsync(tx, callback); }
+  flushServerSideAsyncTransactions(): void { this.#server('flushServerSideAsyncTransactions')?.flushAsync(); }
+  applyServerSideRowData({ successParams, route, startRow }: { successParams: LoadSuccessParams<T>; route?: string[]; startRow?: number }): void { this.#server('applyServerSideRowData')?.put(successParams, route, startRow); }
+  getServerSideSelectionState(): ServerSideSelectionState | ServerSideGroupSelectionState | null { return this.#grid.selection.state; }
+  setServerSideSelectionState(state: ServerSideSelectionState | ServerSideGroupSelectionState): void { const { selection } = this.#grid; if (selection instanceof ServerSelection) selection.setState(state); else this.#server('setServerSideSelectionState'); }
+  setRowCount(rowCount: number, lastRowIndexKnown?: boolean): void { this.#server('setRowCount')?.setCount(rowCount, lastRowIndexKnown); }
+  /** Whether rows are a server's, of which some things cannot be asked. */
+  #only(what: string): boolean {
+    if (this.#grid.server === null) return false;
+    warnOnce(`${what} does nothing with rowModelType "serverSide"; forEachNode goes over the rows that are loaded`);
+    return true;
+  }
+  #server(what: string): Server<T> | null {
+    if (this.#grid.server === null) warnOnce(`${what} needs rowModelType "serverSide"`);
+    return this.#grid.server;
+  }
+
   // rows
   applyTransaction(tx: RowDataTransaction<T>): RowNodeTransaction<T> { return this.#grid.transact(tx); }
   applyTransactionAsync(tx: RowDataTransaction<T>, callback?: (res: RowNodeTransaction<T>) => void): void { this.#grid.transactAsync(tx, callback); }
@@ -57,6 +83,7 @@ export class GridApi<T = any> {
   /** Every row in the order it was given; while grouping, groups come first, each before its rows. */
   forEachNode(callback: (node: RowNode<T>, index: number) => void): void {
     let i = 0;
+    if (this.#grid.server !== null) { this.#grid.server.each((n) => callback(n, i++)); return; }
     const visit = (node: number) => {
       for (const line of this.#grid.membersOf(node).slice()) {
         callback(this.#grid.nodeAt(line), i++);
@@ -66,9 +93,11 @@ export class GridApi<T = any> {
     visit(0);
   }
   forEachLeafNode(callback: (node: RowNode<T>, index: number) => void): void {
+    if (this.#only('forEachLeafNode')) return;
     this.#grid.sourceRows().slice().forEach((line, i) => callback(this.#grid.nodeAt(line), i));
   }
   forEachNodeAfterFilter(callback: (node: RowNode<T>, index: number) => void): void {
+    if (this.#only('forEachNodeAfterFilter')) return;
     const e = this.#grid.synced();
     let i = 0;
     const visit = (node: number) => {
@@ -81,6 +110,7 @@ export class GridApi<T = any> {
     else for (const line of e.rowsOf(0)) callback(this.#grid.nodeAt(line), i++);
   }
   forEachNodeAfterFilterAndSort(callback: (node: RowNode<T>, index: number) => void): void {
+    if (this.#only('forEachNodeAfterFilterAndSort')) return;
     let i = 0;
     this.#walk(0, (n) => callback(n, i++));
   }
@@ -329,8 +359,13 @@ export class GridApi<T = any> {
 
   // selection
   /** The nodes in the order they were selected. */
-  getSelectedNodes(): RowNode<T>[] { return this.#grid.selection.nodes(); }
-  getSelectedRows(): T[] { return this.#grid.selection.nodes().filter((n) => n.data != null).map((n) => n.data!); }
+  getSelectedNodes(): RowNode<T>[] { this.#listed(); return this.#grid.selection.nodes(); }
+  #listed(): void {
+    if (this.#grid.server === null) return;
+    const { state } = this.#grid.selection;
+    if (state !== null && 'selectAll' in state && state.selectAll) warnOnce('with all rows selected, getServerSideSelectionState says which; getSelectedNodes and getSelectedRows know only of single rows');
+  }
+  getSelectedRows(): T[] { this.#listed(); return this.#grid.selection.nodes().filter((n) => n.data != null).map((n) => n.data!); }
   setNodesSelected({ nodes, newValue, source }: { nodes: RowNode<T>[]; newValue: boolean; source?: SelectionSource }): void { this.#grid.selection.set(nodes.filter((n) => !!n), newValue, source); }
   selectAll(mode?: SelectAllMode, source?: SelectionSource): void { this.#grid.selection.selectAll(mode, source); }
   deselectAll(mode?: SelectAllMode, source?: SelectionSource): void { this.#grid.selection.deselectAll(mode, source); }

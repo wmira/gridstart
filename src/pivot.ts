@@ -181,6 +181,61 @@ export function buildPivot<T>(grid: Grid<T>, engine: Engine, before: PivotResult
   return { columns: stay.length > 0 ? join(stay, columns) : columns, made: columns, byId, groups, ids, owners, prefix, values, unplaced };
 }
 
+/** Columns for fields that a server made, named by the pivot keys and the value column with a separator in between. */
+export function pivotFromFields<T>(grid: Grid<T>, fields: string[], before: PivotResult<T> | null, redefine: boolean): PivotResult<T> {
+  const { options, valueColumns } = grid;
+  const by = options.serverSidePivotResultFieldSeparator ?? '_';
+  const open = options.pivotDefaultExpanded ?? 0;
+  const columns: Column<T>[] = [];
+  const byId = new Map<string, Column<T>>();
+  const groups = new Map<string, ColumnGroup<T>>();
+  for (const field of fields) {
+    // a value column may have the separator in its own name
+    const value = valueColumns.filter((v) => field === v.colId || field.endsWith(by + v.colId)).sort((a, b) => b.colId.length - a.colId.length)[0] ?? null;
+    const parts = (value === null ? field : field.slice(0, -(value.colId.length + by.length))).split(by);
+    const keys = value === null ? parts.slice(0, -1) : parts;
+    let parent: ColumnGroup<T> | null = null;
+    keys.forEach((key, i) => {
+      const id = `pivotGroup_${keys.slice(0, i + 1).join(by)}`;
+      let g = groups.get(id);
+      if (g === undefined) {
+        g = before?.groups.get(id);
+        if (g === undefined || redefine) {
+          const def: ColGroupDef<T> = { headerName: key, groupId: id, pivotKeys: keys.slice(0, i + 1), children: [] };
+          options.processPivotResultColGroupDef?.(def);
+          if (g) g.def = def; else { g = new ColumnGroup<T>(id, def, grid); g.expanded = def.openByDefault ?? (open < 0 || i < open); }
+        }
+        g.children = [];
+        g.parent = parent;
+        parent?.children.push(g);
+        groups.set(id, g);
+      }
+      parent = g;
+    });
+    let c = before?.byId.get(field);
+    if (c === undefined || redefine) {
+      const def: ColDef<T> = { ...value?.colDef };
+      for (const k of OWN) delete def[k];
+      Object.assign(def, { colId: field, headerName: value?.name ?? parts[parts.length - 1], pivotKeys: keys, field });
+      def.valueGetter = ({ data }) => (data as any)?.[field];
+      if (value) { def.pivotValueColumn = value; def.valueFormatter = value.formatter; }
+      options.processPivotResultColDef?.(def);
+      if (c) c.redefine(null, def); else c = new Column<T>(grid, field, null, def);
+      c.pivotKeys = keys;
+      c.valueColumn = value;
+      c.aggInTitle = true;
+      c.dataType = value?.dataType ?? null;
+    }
+    c.group = parent;
+    (parent as ColumnGroup<T> | null)?.children.push(c);
+    byId.set(field, c);
+    columns.push(c);
+  }
+  // those that were there stay where they are
+  const stay = before === null || options.enableStrictPivotColumnOrder ? [] : before.columns.filter((c) => byId.get(c.colId) === c);
+  return { columns: stay.length > 0 ? join(stay, columns) : columns, made: columns, byId, groups, ids: new Map(), owners: new Map(), prefix: '', values: valueColumns, unplaced: false };
+}
+
 /** Puts the pivot keys in their new order, and leaves the columns under one key in the order they had. */
 function sortKeys<T>(had: Column<T>[], all: Column<T>[]): Column<T>[] {
   const under = new Map<string, Column<T>[]>();

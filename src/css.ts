@@ -123,6 +123,14 @@ export const CSS = `
 .gridstart.gridstart :is(.ag-selection-checkbox,.ag-header-select-all) .ag-checkbox-input{position:relative;width:16px;height:16px;margin:0;opacity:1;appearance:auto;accent-color:var(--ag-accent-color,#2196f3);cursor:pointer}
 .gridstart.gridstart :is(.ag-selection-checkbox,.ag-header-select-all) .ag-checkbox-input:disabled{cursor:auto}
 .gridstart.gridstart .ag-full-width-anchor{display:block;position:sticky;left:0;flex:none;width:var(--gs-view,100%);height:100%;overflow:hidden}
+.gridstart.gridstart .ag-loading{display:flex;align-items:center;gap:8px;height:100%;padding-left:var(--ag-cell-horizontal-padding,16px)}
+.gridstart.gridstart .ag-loading-icon{display:inline-flex}
+.gridstart.gridstart .ag-loading-icon .ag-icon{animation:gridstart-turn 1s steps(8) infinite}
+.gridstart.gridstart .ag-skeleton-container{display:flex;align-items:center;width:100%;height:100%}
+.gridstart.gridstart .ag-skeleton-effect{width:100%;height:1em;border-radius:4px;background:currentColor;opacity:.12;animation:gridstart-breathe 1.5s ease-in-out infinite alternate}
+@keyframes gridstart-turn{to{transform:rotate(1turn)}}
+@keyframes gridstart-breathe{to{opacity:.05}}
+@media (prefers-reduced-motion:reduce){.gridstart.gridstart :is(.ag-loading-icon .ag-icon,.ag-skeleton-effect){animation:none}}
 .gridstart.gridstart .ag-details-row{width:100%;padding:30px}
 .gridstart.gridstart :is(.ag-details-row-fixed-height,.ag-details-grid-fixed-height){height:100%}
 .gridstart.gridstart .ag-details-grid{width:100%}

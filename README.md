@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 186 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 198 KB gzipped.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -67,6 +67,10 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
   percentage, by increment or as it is, with `precision`, or with a function of yours. Paste, fill and undo work on them.
 - **Tree data**: by `getDataPath`, `treeDataParentIdField` or `treeDataChildrenField`, with totals, filters,
   selection, details, exports and everything else groups have. Moving a row takes what is in it along.
+- **Server-side row model**: rows, groups, totals and pivots that a server makes, loaded in blocks as they come into
+  view (`cacheBlockSize`, `maxBlocksInCache`, `getServerSideGroupLevelParams`), with retries, `refreshServerSide`,
+  transactions also in batches, trees, details, group and grand totals, sorting on the page, and a selection that
+  holds for rows that were never loaded, as `getServerSideSelectionState` has it.
 - **Pivoting**: `pivotMode` with any number of `pivot` and value columns. Result columns appear and go as keys do,
   and their totals tick like any other. Sorting by a result column, `pivotComparator`, `pivotSort`, row totals and
   group totals, `pivotDefaultExpanded`, `pivotMaxGeneratedColumns`, `enableStrictPivotColumnOrder`,
@@ -105,7 +109,7 @@ Unsupported options and column properties log one warning each, so a page says w
 `enableFilterHandlers` and with it the new filters panel, pictures in the headers and footers of Excel sheets, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
-animation, row dragging, other row models, string expressions, framework wrappers, a
+animation, row dragging, the infinite and viewport row models, string expressions, framework wrappers, a
 published build.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
@@ -142,6 +146,15 @@ their rows stay in memory until the grouping changes, and so do pivot keys until
 
 Compared with Enterprise:
 
+- Rows from a server: after `setServerSideSelectionState`, `getSelectedNodes` has those of its rows that are loaded. In AG
+  Grid it is empty until somebody selects one.
+- Rows from a server: groups in a tree say `group: true`, and a total row always shows the last `grandTotalData`, pinned or not.
+- Rows from a server: with `serverSideEnableClientSideSort`, sorting by the group column sorts the groups. AG Grid leaves them.
+- Rows from a server: a sort that comes to the same order of columns asks for nothing, nor does a filter that was not accepted.
+- Rows from a server: a transaction for a row that is no group any more ends in `StoreNotFound`. AG Grid takes it and shows nothing.
+- Rows from a server: a transaction that moves rows into a block that failed to load has it asked for again. In AG Grid the
+  rest of it stays failed until `retryServerSideLoads`.
+- Rows from a server: a block that lost rows to another is asked for again when it comes into view.
 - `onlySelectedAllPages` exports rows of closed groups in the order they have in the grid, not in that they were selected in.
 - A pinned grand total and rows from `pinnedTopRowData` or `pinnedBottomRowData` show together. AG Grid drops those rows.
 - With `groupHideParentOfSingleChild`, a pivot without row groups keeps its one row of totals when there is one row of data.
@@ -232,6 +245,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/sidebar.ts`, `src/columnspanel.ts`, `src/columnlist.ts`, `src/filterspanel.ts`, `src/chooser.ts` | The side bar, its panels and the column chooser |
 | `src/dropzone.ts`, `src/droppanels.ts`, `src/plan.ts` | Where columns are dropped to group by them, and changes that wait for Apply |
 | `src/places.ts`, `src/pages.ts`, `src/details.ts` | Where rows are once heights, pages and details count, the pages, and the details of master rows |
+| `src/server.ts`, `src/serverselection.ts` | Rows that a server has: blocks, requests, transactions, and which of them are selected |
 | `src/groupedit.ts` | Shares a new total out among the rows it is made of |
 | `src/editing.ts`, `src/editors.ts`, `src/popup.ts`, `src/undo.ts` | Edits and batches, the editors, what floats over the grid, and undo |
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
@@ -240,7 +254,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
-`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys` or `edits` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entLayouts`, `entTotals`, `entCustomTotals`, `entSticky`, `entGroupEdits`, `entSelection`, `entRanges`, `entEdits`, `entFilters`, `entPanels` or `entMulti`, and `ONLY=17` for one run.
+`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys` or `edits` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entLayouts`, `entTotals`, `entCustomTotals`, `entSticky`, `entGroupEdits`, `entSelection`, `entRanges`, `entEdits`, `entFilters`, `entPanels`, `entMulti`, `entPages`, `entDetails`, `entExports`, `entExcel`, `entTrees` or `entServer`, and `ONLY=17` for one run.
 
 ## Benchmark
 

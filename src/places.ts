@@ -66,7 +66,7 @@ export class Places<T = any> {
     const { tops } = this;
     const usual = grid.rowHeight;
     const guess = this.asks ? GUESS : usual;
-    const lines = this.span(e, 0, n);
+    const lines = this.span(e, 0, n, true);
     let y = 0;
     for (let i = 0; i < n; i++) {
       tops[i] = y;
@@ -100,14 +100,14 @@ export class Places<T = any> {
     const k = this.before(at);
     return this.masters[k] === at ? at + k : -1;
   }
-  private span(e: Engine, first: number, count: number): Int32Array {
-    if (this.masters.length === 0) return e.window(first, count);
+  private span(e: Engine, first: number, count: number, peek = false): Int32Array {
+    if (this.masters.length === 0) return e.window(first, count, peek);
     const n = Math.max(0, Math.min(count, e.displayed + this.masters.length - first));
     const out = new Int32Array(n);
     if (n === 0) return out;
     let at = this.inner(first);
     const from = at;
-    const lines = e.window(at, n);
+    const lines = e.window(at, n, peek);
     const rowOf = (line: number) => (line < 0 ? e.ownerOf(nodeOf(line)) : line);
     let next = this.before(at);
     let i = 0;
@@ -129,7 +129,7 @@ export class Places<T = any> {
     const e = this.grid.synced();
     if (!isDetail(line)) { const at = e.positionOf(line); return at < 0 ? -1 : this.outer(at); }
     const row = line - detailOf(0);
-    const group = this.grid.tree === null ? 0 : e.headAt(row);
+    const group = this.grid.tree === null || this.grid.server !== null ? 0 : e.headAt(row);
     let at = e.positionOf(group > 0 ? -1 - group : row);
     if (at < 0) return -1;
     if (group > 0 && e.footAt(group) === 1) at++;

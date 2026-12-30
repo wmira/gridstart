@@ -10,7 +10,7 @@ export const SELECTION_COLUMN = 'ag-Grid-SelectionColumn';
 export type DataType = 'number' | 'text' | 'boolean' | 'date' | 'dateString' | 'object' | null;
 
 const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass headerTooltip context valueGetter valueFormatter
-  valueSetter keyCreator equals refData cellRenderer cellRendererParams cellRendererSelector cellClass cellClassRules cellStyle hide initialHide width
+  valueSetter keyCreator equals refData cellRenderer cellRendererParams cellRendererSelector loadingCellRenderer loadingCellRendererParams loadingCellRendererSelector cellClass cellClassRules cellStyle hide initialHide width
   initialWidth minWidth maxWidth flex initialFlex suppressSizeToFit sortable sort initialSort sortIndex initialSortIndex sortingOrder
   comparator filter filterParams filterValueGetter floatingFilter floatingFilterComponent floatingFilterComponentParams suppressFloatingFilterButton
   suppressHeaderFilterButton getQuickFilterText dateComponent dateComponentParams rowGroup initialRowGroup rowGroupIndex initialRowGroupIndex aggFunc initialAggFunc defaultAggFunc
@@ -161,7 +161,7 @@ export class Column<T = any> {
   /** The value a row holds in this column, whatever is on display. */
   dataValue(node: RowNode<T>): any {
     const { colDef, path } = this;
-    if (this.valueColumn !== null && node.rowPinned === null) return this.valueColumn.dataValue(node);
+    if (this.valueColumn !== null && node.rowPinned === null && !node.served) return this.valueColumn.dataValue(node);
     if (this.grid.tree !== null && this.showsGroups && node.rowPinned === null && !node.detail) return this.treeValue(node);
     if (node.data == null) return undefined;
     if (colDef.valueGetter)
@@ -187,7 +187,7 @@ export class Column<T = any> {
 
   /** What an edit starts from: a row's value, or the plain total of a group whether or not it shows. */
   held(node: RowNode<T>): any {
-    if (!node.group || (!node.bare && this.aggFunc === null)) return this.dataValue(node);
+    if (!node.group || node.served || (!node.bare && this.aggFunc === null)) return this.dataValue(node);
     const v = node.aggData?.[this.colId];
     return v instanceof AggResult ? v.value : v;
   }
@@ -202,6 +202,7 @@ export class Column<T = any> {
       return node.group ? undefined : this.dataValue(node);
     }
     if (!node.group) return this.dataValue(node);
+    if (node.served) return node.blank ? undefined : this.dataValue(node);
     // a row at the head of a group has values of its own
     if (this.grid.tree !== null && (node.blank || !(this.colId in (node.aggData ?? {})))) return this.dataValue(node);
     if (node.blank) return undefined;
