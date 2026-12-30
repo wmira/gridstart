@@ -1,13 +1,15 @@
 # gridstart
 
+**[Overview of both grids](https://wmira.github.io/gridstart/)**
+
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
 features AG Grid keeps for Enterprise. TypeScript, no dependencies, 225 KB gzipped.
 
-**[Try the demo](https://wmira.github.io/gridstart/)**: 100,000 live rows, the Binance exchange as it trades, a race against AG Grid Community, a million-row pivot, and a place to paste your own grid options and see whether they work.
+**[Try the demo](https://wmira.github.io/gridstart/gridstart.html)**: 100,000 live rows, the Binance exchange as it trades, a race against AG Grid Community, a million-row pivot, and a place to paste your own grid options and see whether they work.
 **[Test coverage](https://wmira.github.io/gridstart/coverage.html)**, file by file.
 
 For new pages that need no AG Grid API there is **[gridnext](gridnext/README.md)**, a second grid on the same engine. It keeps the rows in a
-worker and draws on a canvas, which leaves the page far more time. [Try it here](https://wmira.github.io/gridstart/next.html).
+worker and draws on a canvas, which leaves the page far more time. [Try it here](https://wmira.github.io/gridstart/gridnext.html).
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -296,7 +298,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `test/pinned.mjs` | Pinned cells stay in place in every frame while scrolling, without a layer for each row |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
 | `gridnext/` | The second grid, with [its own description](gridnext/README.md) |
-| `demo/` | The demo pages. Each file in `demo/examples` is a tab of gridstart's, and in `demo/next` of gridnext's |
+| `demo/` | The pages of the site: `index.html` with both grids, and a demo of each. Each file in `demo/examples` is a tab of gridstart's, and in `demo/next` of gridnext's |
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 

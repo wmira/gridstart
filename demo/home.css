@@ -1,0 +1,84 @@
+/* The start of a race seen from above: asphalt, two painted start boxes, and the kerb where the page begins. */
+:root {
+  --asphalt: #434a51; --asphalt-deep: #353b41; --paint: #f7f8f8; --worn: #c3c9ce; --kerb: #d3262c; --ink: #1e2429; --soft: #505a63; --line: #d5dade; --blue: #1d5fbf;
+  --sign: Bahnschrift, 'DIN Alternate', 'Roboto Condensed', 'Arial Narrow', system-ui, sans-serif;
+  --edge: max(24px, calc((100vw - 1180px) / 2));
+  color-scheme: light;
+}
+* { box-sizing: border-box }
+body { margin: 0; background: #fff; color: var(--ink); font: 17px/1.55 system-ui, sans-serif }
+h1, h2, p, figure, ul { margin: 0 }
+p, li, td { text-wrap: pretty }
+a { color: var(--blue); text-underline-offset: 3px }
+button { font: inherit; color: inherit }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px }
+
+header { padding: 20px var(--edge) 72px; background: var(--asphalt); color: var(--paint) }
+header a { color: inherit }
+header :focus-visible { outline-color: #fff }
+nav { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 15px }
+h1 { max-width: 20ch; margin-top: 44px; font: 600 clamp(42px, 7.4vw, 92px)/.98 var(--sign); letter-spacing: -.02em; text-wrap: balance }
+.lead { max-width: 68ch; margin-top: 20px; font-size: 19px }
+
+/* a start box is a line to stand behind and two short sides; the second one is a step back */
+.start { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; margin-top: 44px }
+.start section { position: relative; padding: 26px 28px 0 }
+.start section::before { content: ''; position: absolute; inset: 0 0 auto; height: 116px; border: 7px solid var(--paint); border-bottom: 0; pointer-events: none }
+.start section + section { margin-top: 64px }
+.start h2 { font: 600 46px/1 var(--sign); letter-spacing: -.01em }
+.start p { max-width: 44ch; margin-top: 14px }
+.go { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px }
+.start .go { margin-top: 20px }
+.go .main { padding: 10px 18px; border-radius: 3px; background: var(--kerb); color: #fff; font-weight: 600; text-decoration: none }
+.go .main:hover { background: #b81d23 }
+
+main { border-top: 14px solid; border-image: repeating-linear-gradient(90deg, var(--kerb) 0 44px, #fff 44px 88px) 14 }
+main > section { padding: 76px var(--edge) 0 }
+main h2 { font: 600 clamp(28px, 3.4vw, 38px)/1.1 var(--sign); letter-spacing: -.01em }
+main p { max-width: 68ch; margin-top: 12px }
+.hold { display: flex; align-items: center; gap: 16px; font-variant-numeric: tabular-nums }
+.hold button { min-width: 140px; height: 38px; padding: 0 14px; border: 1px solid #9aa3ab; border-radius: 3px; background: #fff; cursor: pointer }
+.hold button:hover { border-color: var(--ink) }
+#said { color: var(--soft) }
+#grid { height: 440px; margin-top: 22px; border: 1px solid var(--line); font-variant-numeric: tabular-nums }
+
+.wide { margin-top: 24px; overflow-x: auto }
+table { width: 100%; border-collapse: collapse }
+th, td { padding: 13px 28px 13px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400 }
+thead th { padding-top: 0; border: 0; font: 600 22px/1.2 var(--sign) }
+thead td { border: 0 }
+tbody th { width: 34%; color: var(--soft) }
+.time tbody td { font: 600 26px/1.15 var(--sign); font-variant-numeric: tabular-nums }
+.wide + p { margin-top: 20px }
+code { font: .88em/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 24px }
+.two figure { min-width: 0 }
+figcaption { font: 600 22px/1.2 var(--sign) }
+pre { height: calc(100% - 38px); margin: 10px 0 0; padding: 18px 20px; overflow: auto; background: var(--asphalt-deep); color: var(--paint); tab-size: 2 }
+pre:focus-visible { outline-offset: 3px }
+
+.before ul { max-width: 68ch; margin-top: 16px; padding-left: 20px }
+.before li { margin-top: 8px }
+footer { margin-top: 88px; padding: 28px var(--edge) 36px; background: var(--asphalt); color: var(--paint); font-size: 15px }
+
+@media (max-width: 800px) {
+  h1 { margin-top: 44px }
+  header { padding-bottom: 48px }
+  .start { grid-template-columns: 1fr; gap: 40px; margin-top: 44px }
+  .start section { padding: 22px 20px 0 }
+  .start section + section { margin: 0 0 0 28px }
+  .start h2 { font-size: 38px }
+  main > section { padding-top: 56px }
+  .two { grid-template-columns: 1fr }
+  pre { height: auto }
+  .pick tr { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line) }
+  .pick thead tr { border: 0 }
+  .pick thead td { display: none }
+  .pick tbody th { grid-column: 1 / -1; width: auto; padding-bottom: 0 }
+  .pick tbody :is(th, td) { border: 0 }
+  .pick tbody td { padding-top: 4px }
+  th, td { padding-right: 18px }
+  .time tbody td { font-size: 21px }
+  #grid { height: 400px }
+}

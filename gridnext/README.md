@@ -5,7 +5,7 @@ sorts, filters, groups and adds them up, and sends the page only what is on scre
 the page has its time for itself, however much the data moves. TypeScript, no dependencies, 70 KB gzipped for the page
 and 24 KB for the worker.
 
-**[Try the demo](https://wmira.github.io/gridstart/next.html)**, with both grids next to each other on your own computer.
+**[Try the demo](https://wmira.github.io/gridstart/gridnext.html)**, with both grids next to each other on your own computer.
 
 ```ts
 import { createGrid } from 'gridnext';
@@ -119,6 +119,10 @@ createGrid(host, { worker: rows, … });
 `query` has `first`, `count`, `sort`, `filter`, `search`, and for groups `by` and `path`. The answer has `rows`, and if they are known `total`, `sizes`,
 `grand` and `pivots`. Only blocks in view are loaded. `rows.refresh()` loads them again, with those that failed.
 
+## Security policies
+
+It runs under `default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'`: it adds no style elements and makes no code from text.
+
 ## What it does not do
 
 - Rows all have the same height. Only details are higher.
@@ -139,18 +143,18 @@ createGrid(host, { worker: rows, … });
 
 | | gridstart | gridnext |
 |---|---|---|
-| Page busy, standing still | 43% | 7% |
-| Page busy, scrolling down | 71% | 13% |
-| Page busy, scrolling sideways | 87%, at 56 fps | 14%, at 60 fps |
-| Sorted: on screen after | 82 ms | 33 ms |
-| Sorted: page stood still for | 67 ms | 6 ms |
-| Grouped: on screen after | 194 ms | 72 ms |
-| Grouped: page stood still for | 189 ms | 14 ms |
-| Made and first shown after | 517 ms | 675 ms |
+| Page busy, standing still | 43% | 8% |
+| Page busy, scrolling down | 68% | 13% |
+| Page busy, scrolling sideways | 78% | 16% |
+| Sorted: on screen after | 58 ms | 34 ms |
+| Sorted: page stood still for | 47 ms | 7 ms |
+| Grouped: on screen after | 171 ms | 70 ms |
+| Grouped: page stood still for | 166 ms | 18 ms |
+| Made and first shown after | 505 ms | 518 ms |
 
-The rest are at 60 fps. gridnext's worker is busy 4% on top. On a 4K window, gridnext's page is busy 48% scrolling down and 66% sideways, still at 60 fps.
+Both hold 60 fps. gridnext's worker is busy 4% on top. On a 4K window, gridnext's page is busy 48% scrolling down and 66% sideways, still at 60 fps.
 
-It is not quicker at everything. Rows have to be copied to the worker, so loading takes longer, and with ten columns a sort or a new
+It is not quicker at everything. Rows have to be copied to the worker, so with ten columns loading, a sort or a new
 grouping can take gridnext longer to show than gridstart. The page goes on meanwhile. The demo shows both.
 
 Memory with one column sorted, after a full garbage collection, one run of `node gridnext/bench/memory.mjs`:

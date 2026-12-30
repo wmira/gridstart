@@ -2,34 +2,119 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>gridstart demo: a data grid for data that never stops</title>
-<meta name="description" content="Try gridstart, an open-source data grid with AG Grid's API: live prices, pivots, trees, editing, rows from a server and Excel export.">
+<title>gridstart and gridnext: data grids for data that never stops</title>
+<meta name="description" content="Two open-source data grids in plain TypeScript. gridstart takes the options you wrote for AG Grid, and gridnext has an API of its own and leaves your page its time.">
+<meta property="og:title" content="Data grids for data that never stops">
+<meta property="og:description" content="Two open-source data grids in plain TypeScript: gridstart, a drop-in for AG Grid, and gridnext, which leaves your page its time.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://wmira.github.io/gridstart/">
+<meta property="og:image" content="https://wmira.github.io/gridstart/preview.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23434a51'/%3E%3Cpath d='M4 13V4h8v9' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="demo.css">
+<link rel="stylesheet" href="home.css">
+<!-- the demo used to be here, with a hash for each of its tabs -->
+<script>if (location.hash.length > 1) location.replace('gridstart.html' + location.hash)</script>
 <header>
-  <div class="top">
-    <div class="names"><h1>gridstart</h1> <a href="next.html">gridnext</a></div>
-    <p>An open-source data grid with AG Grid’s API, built for data that never stops.</p>
-    <nav><a href="coverage.html">Test coverage</a> <a href="https://github.com/wmira/gridstart">Source on GitHub</a></nav>
+  <nav aria-label="Main"><a href="gridstart.html">gridstart demo</a> <a href="gridnext.html">gridnext demo</a> <a href="coverage.html">Test coverage</a> <a href="https://github.com/wmira/gridstart">Source on GitHub</a></nav>
+  <h1>Data grids for data that never stops</h1>
+  <p class="lead">Two open-source grids that sort, group, pivot and edit while the rows keep changing. Plain TypeScript, no framework and no dependencies, under the MIT licence.</p>
+  <div class="start">
+    <section>
+      <h2>gridstart</h2>
+      <p>Takes the options you wrote for AG Grid, and warns about any it does not know. Row groups, pivots, trees and Excel export are built in.</p>
+      <p class="go"><a class="main" href="gridstart.html">Open the gridstart demo</a> <a href="gridstart.html#options">Try your own options</a></p>
+    </section>
+    <section>
+      <h2>gridnext</h2>
+      <p>Has a smaller API of its own. A worker keeps the rows and a canvas draws them, so your page has its time for itself.</p>
+      <p class="go"><a class="main" href="gridnext.html">Open the gridnext demo</a> <a href="gridnext.html#side">Compare the two</a></p>
+    </section>
   </div>
-  <div class="tabs" role="tablist" aria-label="Examples"></div>
 </header>
-<section id="feed" aria-label="Live data">
-  <label for="throttle" id="pace"></label>
-  <input id="throttle" type="range" min="0" max="7" step="1">
-  <output for="throttle" id="rate"></output>
-  <canvas id="frames" role="img" aria-label="How long each of the last frames took"></canvas>
-  <p id="stats"></p>
-</section>
-<main id="panel" role="tabpanel" tabindex="-1">
-  <div class="tools"><p id="hint"></p><div id="controls"></div></div>
-  <div id="head"></div>
-  <div id="grid"></div>
-  <p id="note" role="status"></p>
+<main>
+  <section class="live">
+    <div class="say">
+      <h2>100,000 rows, changing now</h2>
+      <p>This is gridnext on your own computer, with 10,000 price changes a second and the highest profit on top. Scroll it, or click a title to sort.</p>
+      <p class="hold"><button type="button" id="hold">Stop the prices</button> <span id="said"></span></p>
+    </div>
+    <div id="grid"></div>
+  </section>
+
+  <section class="pick">
+    <h2>Which one to take</h2>
+    <div class="wide"><table>
+      <thead><tr><td></td><th scope="col">gridstart</th><th scope="col">gridnext</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Take it when</th><td>your page already uses AG Grid’s API</td><td>you start something new, or the page has little time to spare</td></tr>
+        <tr><th scope="row">Cells</th><td>HTML, with your components and CSS</td><td>drawn, and HTML in the columns that ask for it</td></tr>
+        <tr><th scope="row">Rows</th><td>your own objects, on the page</td><td>in a worker, by column</td></tr>
+        <tr><th scope="row">What it lacks</th><td>formulas and the rich select editor, among others</td><td>rows of different heights, Excel styles and set filters with trees, among others</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="time">
+    <h2>How much of the page’s time they take</h2>
+    <p>100,000 rows of 100 columns with 50,000 changes a second, both at 60 frames a second. Measured once, in Chrome on one computer. <a href="gridnext.html#side">Compare them on yours</a>.</p>
+    <div class="wide"><table>
+      <thead><tr><td></td><th scope="col">gridstart</th><th scope="col">gridnext</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Page busy while scrolling down</th><td>68%</td><td>13%</td></tr>
+        <tr><th scope="row">Page busy while scrolling sideways</th><td>78%</td><td>16%</td></tr>
+        <tr><th scope="row">Page stands still for a sort</th><td>47 ms</td><td>7 ms</td></tr>
+        <tr><th scope="row">Page stands still for a new grouping</th><td>166 ms</td><td>18 ms</td></tr>
+        <tr><th scope="row">First rows on screen after</th><td>505 ms</td><td>518 ms</td></tr>
+      </tbody>
+    </table></div>
+    <p>There is also a <a href="gridstart.html#race">race between gridstart and AG Grid Community</a>, which runs on your computer too.</p>
+  </section>
+
+  <section class="code">
+    <h2>What it looks like in code</h2>
+    <div class="two">
+      <figure><figcaption>gridstart</figcaption><pre tabindex="0"><code>import { createGrid } from 'gridstart';
+
+const api = createGrid(element, {
+  columnDefs: [
+    { field: 'sector', rowGroup: true, hide: true },
+    { field: 'symbol' },
+    { field: 'price', aggFunc: 'avg', sort: 'desc' },
+  ],
+  rowData,
+  getRowId: (p) =&gt; p.data.symbol,
+});
+
+feed.onBatch((rows) =&gt;
+  api.applyTransactionAsync({ update: rows }));</code></pre></figure>
+      <figure><figcaption>gridnext</figcaption><pre tabindex="0"><code>import { createGrid } from 'gridnext';
+
+const grid = createGrid(element, {
+  key: 'symbol',
+  columns: {
+    symbol: 'text',
+    sector: 'text',
+    price: { type: 'number', total: 'avg' },
+  },
+  data: rows,
+  group: ['sector'],
+  sort: '-price',
+});
+
+feed.onBatch((rows) =&gt; grid.update(rows));</code></pre></figure>
+    </div>
+  </section>
+
+  <section class="before">
+    <h2>Before you build on them</h2>
+    <ul>
+      <li>There is no package on npm yet. You build them from the source.</li>
+      <li>They have only been tested in Chrome so far, and with no real screen reader.</li>
+      <li>There are no wrappers for React, Angular or Vue, and none are planned.</li>
+      <li>What each one cannot do is written down, for <a href="https://github.com/wmira/gridstart#not-there-yet">gridstart</a> and for <a href="https://github.com/wmira/gridstart/blob/main/gridnext/README.md#what-it-does-not-do">gridnext</a>.</li>
+    </ul>
+  </section>
 </main>
-<dialog id="code" aria-labelledby="code-title">
-  <div class="code-top"><h2 id="code-title"></h2><button type="button" id="copy">Copy</button><button type="button" id="close">Close</button></div>
-  <pre tabindex="0"><code></code></pre>
-</dialog>
-<script type="module" src="demo.js"></script>
+<footer><p>MIT licence. AG Grid is a trademark of AG Grid Ltd, which has no part in this project.</p></footer>
+<script type="module" src="home.js"></script>
 </html>
