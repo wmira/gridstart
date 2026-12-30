@@ -36,7 +36,7 @@ export function applyTheme(el: HTMLElement, theme: Theme): void {
   for (const [name, value] of Object.entries(theme)) el.style.setProperty(`--gn-${name}`, typeof value === 'number' ? `${value}px` : value);
 }
 
-export const CSS = `
+const CSS = `
 .gridnext{position:relative;display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden;box-sizing:border-box;font:var(--gn-font);color:var(--gn-text);background:var(--gn-back)}
 .gridnext,.gn-popup{color-scheme:var(--gn-scheme)}
 .gn-main>canvas.gn-lower{box-shadow:0 -1px var(--gn-line)}
@@ -116,3 +116,17 @@ textarea.gn-edit{padding-top:5px;resize:both;min-width:220px;min-height:90px;box
 .gn-tip{position:fixed;z-index:10001;max-width:420px;padding:5px 9px;font:var(--gn-font);color:var(--gn-text);background:var(--gn-back);border:1px solid var(--gn-line);border-radius:4px;box-shadow:var(--gn-shadow);pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere}
 .gn-said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 `;
+
+const sheets = new WeakMap<Document, CSSStyleSheet>();
+/**
+ * Gives the page the styles, and the shadow root that the grid is in, if any. Not as an element: a page's security
+ * policy may forbid those.
+ */
+export function addStyles(el: HTMLElement): void {
+  const doc = el.ownerDocument;
+  let sheet = sheets.get(doc);
+  if (!sheet) { sheets.set(doc, sheet = new (doc.defaultView ?? window as Window & typeof globalThis).CSSStyleSheet()); sheet.replaceSync(CSS); }
+  for (const root of new Set([doc, el.getRootNode()])) {
+    if ('adoptedStyleSheets' in root && !(root as Document).adoptedStyleSheets.includes(sheet)) (root as Document).adoptedStyleSheets.push(sheet);
+  }
+}

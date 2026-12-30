@@ -12,7 +12,7 @@ import { Painter, valueOf, type LineLook } from './paint';
 import { Foot, GroupBar, SideBar, type Board, type Panel } from './panel';
 import { csv, download, excel, type CsvOptions, type ExcelOptions, type FileData } from './save';
 import type { Answer, Ask, Source } from './serve';
-import { applyTheme, CSS, followsSystem, onSystem, themeOf, type Theme, type ThemeChoice } from './theme';
+import { addStyles, applyTheme, followsSystem, onSystem, themeOf, type Theme, type ThemeChoice } from './theme';
 
 export { COMPACT, DARK, LIGHT } from './theme';
 export { remote, type Page, type Query, type RemoteOptions } from './remote';
@@ -242,10 +242,9 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
 
   // ── what is on the page ──
 
-  const root = make('gridnext'), middle = make('gn-middle'), main = make('gn-main'), style = document.createElement('style'), scroller = make('gn-scroll'), space = make(''), said = make('gn-said'), note = make('gn-note');
+  const root = make('gridnext'), middle = make('gn-middle'), main = make('gn-main'), scroller = make('gn-scroll'), space = make(''), said = make('gn-said'), note = make('gn-note');
   const canvases = [0, 1, 2, 3].map(() => document.createElement('canvas')), [body, stuck, upper, lower] = canvases;
   lower.className = 'gn-lower';
-  style.textContent = CSS;
   root.setAttribute('role', 'grid');
   root.setAttribute('aria-multiselectable', 'true');
   said.setAttribute('aria-live', 'polite');
@@ -971,7 +970,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   if (followsSystem(themed)) endTheme = onSystem(() => dress(themed));
   main.append(body, scroller, stuck, upper, lower, head.el, note);
   middle.append(main, ...(side ? [side.el] : []));
-  root.append(style, ...(bar ? [bar.el] : []), middle, ...(foot ? [foot.el] : []), said);
+  root.append(...(bar ? [bar.el] : []), middle, ...(foot ? [foot.el] : []), said);
   arrange();
   const first = grid.save();
   const specs: ColumnSpec[] = names.map((name, i) => ({ name, kind: kinds[i], compute: given[i].compute, compare: given[i].compare }));
@@ -980,8 +979,9 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   if (options.state) grid.restore(options.state);
   redrawPanels();
   host.append(root);
+  addStyles(root);
   // drawn at once, as a canvas is empty after its size changed
-  const sized = new ResizeObserver(() => { stale = true; cancelAnimationFrame(planned); draw(); });
+  const sized = new ResizeObserver(() => { addStyles(root); stale = true; cancelAnimationFrame(planned); draw(); });
   sized.observe(main);
   // not kept here: the worker has it now
   if (start) put(start);
