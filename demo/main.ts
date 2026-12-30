@@ -1,3 +1,4 @@
+import * as binance from './examples/binance';
 import * as book from './examples/book';
 import * as budget from './examples/budget';
 import * as data from './examples/data';
@@ -18,6 +19,7 @@ declare const SOURCES: Record<string, string>;
 interface Example { id: string; name: string; hint: string; start(host: HTMLElement, page: Page): { destroy(): void } }
 const EXAMPLES: Example[] = [
   { id: 'live', name: 'Live prices', hint: 'These are 100,000 option contracts, sorted by profit as it changes. Turn up the slider, then scroll, sort, group or filter while they move.', ...live },
+  { id: 'binance', name: 'Binance', hint: 'Every pair on the Binance exchange, as it trades right now. Prices flash when they change: sort, group or filter while they do.', ...binance },
   { id: 'race', name: 'Race', hint: 'The same page code on gridstart and on AG Grid Community, one after the other, on your own computer. Pick a speed with the slider and start the race.', ...race },
   { id: 'pivot', name: 'Pivot', hint: 'The same live contracts, summed up by desk. Click a header to sort by it, or pick other columns to sum up by.', ...pivot },
   { id: 'million', name: 'Million rows', hint: 'A pivot over a million sales. Change what is in the rows and columns: every change goes over all of them, and the time it took is below.', ...million },

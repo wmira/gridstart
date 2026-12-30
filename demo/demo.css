@@ -49,6 +49,10 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 1
   --ag-font-size: 13px; --ag-cell-horizontal-padding: 10px; --ag-accent-color: var(--blue); --ag-foreground-color: var(--ink); --ag-border-color: var(--line); --ag-row-border-color: #e9ecee; --ag-header-background-color: #f1f3f4; --ag-header-font-weight: 600; --ag-wrapper-border-radius: 0; font-variant-numeric: tabular-nums }
 #grid .up { color: var(--flag) }
 #grid .down { color: #bb1f25 }
+/* what a cell flashes in goes by where its value went, if that is known */
+#grid { --ag-value-change-value-highlight-background-color: #d9e3f1 }
+#grid .up { --ag-value-change-value-highlight-background-color: #bfe3cf }
+#grid .down { --ag-value-change-value-highlight-background-color: #f8cdca }
 #head { flex: none }
 #head:not(:empty) { margin-bottom: 12px }
 /* a lane for each grid in the race */
