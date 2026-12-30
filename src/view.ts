@@ -19,6 +19,7 @@ import { StatusBar } from './statusbar';
 import { Look } from './theme';
 import { Undo } from './undo';
 import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, CellRendererSelectorResult, FlashCellsParams, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
+import { RowDrag } from './rowdrag';
 import { Tooltips } from './tooltip';
 import { warnOnce } from './warn';
 import { flexColumns } from './widths';
@@ -37,6 +38,13 @@ export interface Cell<T = any> {
   /** Where the value goes: the cell itself, or next to its checkbox. */
   into: HTMLElement;
   box: Box | null;
+  /** What all of that is in: the cell itself, or beside the handles to drag the row by. */
+  hold: HTMLElement;
+  grip: HTMLElement | null;
+  source: HTMLElement | null;
+  /** What a renderer has the row dragged by. */
+  own: { el: HTMLElement; always: boolean } | null;
+  wide: boolean;
   /** What the column said about checkboxes when the cell was made. */
   boxed: boolean | CheckboxCallback<T>;
   /** Whether the row is to be as high as what is in it. Then that is in a wrapper, which is watched and measured. */
@@ -177,6 +185,7 @@ export class View<T = any> {
   private stuck = { top: 0, bottom: 0 };
   readonly focus: Focus<T>;
   readonly drag: Drag<T>;
+  readonly rowDrag: RowDrag<T>;
   readonly ranges: Ranges<T>;
   readonly clipboard: Clipboard<T>;
   readonly editing: Editing<T>;
@@ -237,6 +246,7 @@ export class View<T = any> {
     this.clipboard = new Clipboard(grid, this);
     this.editing = new Editing(grid, this);
     this.undo = new Undo(grid);
+    this.rowDrag = new RowDrag(grid, this);
     this.tips = this.popups.tips = new Tooltips(grid, this);
     this.status = new StatusBar(grid, this);
     this.paging = new PagingPanel(grid, grid.pages);
@@ -290,6 +300,7 @@ export class View<T = any> {
     this.observer.disconnect();
     this.growing.disconnect();
     this.drag.stop();
+    this.rowDrag.destroy();
     this.ranges.destroy();
     this.flash.destroy();
     this.tips.destroy();
@@ -303,7 +314,7 @@ export class View<T = any> {
   }
 
   /** The header with its bottom border, which comes on top of the height asked for. */
-  private get headerHeight(): number { const h = this.leafRowHeight + this.groupRowsHeight() + (this.floats ? this.floatRowHeight : 0); return h > 0 ? h + this.grid.look.sizes.headerRowBorder : 0; }
+  get headerHeight(): number { const h = this.leafRowHeight + this.groupRowsHeight() + (this.floats ? this.floatRowHeight : 0); return h > 0 ? h + this.grid.look.sizes.headerRowBorder : 0; }
   private get leafRowHeight(): number {
     const { headerHeight = this.grid.look.sizes.headerHeight, pivotHeaderHeight } = this.grid.options;
     return this.columns.reduce((h, c) => (c.colDef.autoHeaderHeight ? Math.max(h, this.needs.get(c) ?? 0) : h), this.grid.pivotMode ? pivotHeaderHeight ?? headerHeight : headerHeight);
@@ -896,6 +907,7 @@ export class View<T = any> {
     // out of the page, so nobody finds a row that is not there
     for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); this.tips.left(r.el); if (this.flash.any) for (const c of r.cells) this.flash.drop(c); }
     this.keepFocused();
+    this.rowDrag.paint();
     this.editing.follow();
     focus.follow();
     this.ranges.handle.place();
@@ -1099,7 +1111,7 @@ export class View<T = any> {
     if (wide) {
       const el = div('ag-full-width-anchor', 'presentation');
       const col = (this.wideColumn ??= new Column<T>(this.grid, 'gridstart-full-width', null, {}));
-      r.wide = { el, into: el, box: null, boxed: false, auto: false, watched: null, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
+      r.wide = { el, into: el, hold: el, grip: null, source: null, own: null, wide: true, box: null, boxed: false, auto: false, watched: null, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
     } else {
       this.dropComp(r.wide!);
       r.wide!.el.remove();
@@ -1120,12 +1132,39 @@ export class View<T = any> {
     const params: any = {
       api, context: o.context, fullWidth: true, data: n.data, node: n, value: group ? n.groupValue ?? null : n.key, valueFormatted: group ? grid.titleOf(n) : n.key,
       eGridCell: r.el, eParentOfValue: r.el, pinned: null, setTooltip: (tip: any, shows?: () => boolean) => this.tip(c, tip, shows),
+      registerRowDragger: (el: HTMLElement, pixels?: number, value = '', always?: boolean) => this.registerWide(n, el, pixels, value, always),
     };
     Object.assign(params, typeof extra === 'function' ? extra(params) : extra);
     const renderer = this.rendererOf(group ? o.groupRowRenderer : o.fullWidthCellRenderer);
     if (renderer) this.make(c, c.into, renderer, params, remake);
-    else if (group) this.drawGroup(c, n, { node: n, whole: true }, params, remake);
+    else if (group) {
+      if ((c.grip !== null) !== (params.rowDrag === true)) { this.dropComp(c); this.handle(c, params.rowDrag === true, false); }
+      c.value = params.value;
+      if (c.grip) this.rowDrag.dress(c, n);
+      this.drawGroup(c, n, { node: n, whole: true }, params, remake);
+    }
     else warnOnce('isFullWidthRow needs a fullWidthCellRenderer');
+  }
+
+  registerWide(node: RowNode<T>, el: HTMLElement, pixels: number | undefined, value: string, always: boolean | undefined): void {
+    const c = this.rowFor(node)?.wide;
+    if (c) this.rowDrag.register(c, { node, col: null, value: () => value }, el, pixels, always);
+  }
+  /** Puts handles in front of all that a cell shows, or takes them away. */
+  private handle(c: Cell<T>, grip: boolean, source: boolean): void {
+    c.el.replaceChildren();
+    c.group = '';
+    c.text = null;
+    c.grip = grip ? this.rowDrag.grip(c) : null;
+    c.source = source ? this.rowDrag.source(c) : null;
+    c.hold = c.el;
+    if (grip || source) {
+      const wrap = div('ag-cell-wrapper gridstart-held', 'presentation');
+      c.hold = div('ag-cell-value gridstart-hold', 'presentation');
+      wrap.append(...[c.grip, c.source].filter((x) => x !== null), c.hold);
+      c.el.append(wrap);
+    }
+    if (c.box === null && !c.auto) c.into = c.hold;
   }
 
   /** The same for a single cell: what its column has for that, or a bar where the value will be. */
@@ -1240,14 +1279,16 @@ export class View<T = any> {
       let c = old.get(col);
       const boxed = selection.boxIn(col);
       const auto = col.colDef.autoHeight === true;
-      if (c && c.boxed === boxed && c.auto === auto) old.delete(col);
+      const [grip, source] = this.rowDrag.wanted(col);
+      if (c && c.boxed === boxed && c.auto === auto && (c.grip !== null) === grip && (c.source !== null) === source) old.delete(col);
       else {
-        const el = div(`ag-cell ${auto ? 'ag-cell-auto-height' : 'ag-cell-value ag-cell-normal-height'} ag-cell-not-inline-editing`, 'gridcell');
+        const el = div(`ag-cell ${auto ? 'ag-cell-auto-height' : grip || source ? 'ag-cell-normal-height' : 'ag-cell-value ag-cell-normal-height'} ag-cell-not-inline-editing`, 'gridcell');
         el.setAttribute('col-id', col.colId);
         // a click on a cell leaves the focus there, for the keys that follow
         if (!this.grid.options.suppressCellFocus) el.tabIndex = -1;
         const box = boxed ? checkbox('ag-selection-checkbox') : null;
-        c = { el, into: box || auto ? document.createElement('span') : el, box, boxed, auto, watched: null, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
+        c = { el, into: box || auto ? document.createElement('span') : el, hold: el, grip: null, source: null, own: null, wide: false, box, boxed, auto, watched: null, col, value: undefined, text: null, comp: null, by: null, group: '', classes: [], rules: new Set(), styles: [], fresh: true, shade: 0, edit: null, waits: false };
+        if (grip || source) this.handle(c, grip, source);
         r.fresh = true;
       }
       c.el.setAttribute('aria-colindex', String(col.ariaIndex));
@@ -1343,6 +1384,7 @@ export class View<T = any> {
     // what is typed in it is not to be drawn over
     if (c.edit !== null && !c.edit.popup) return;
     const d = col.colDef;
+    if (c.grip || c.own || c.source) this.rowDrag.dress(c, node);
     if (node.stub) { this.drawWaiting(c, node, remake); return; }
     // a group row says where it is in its group column and shows totals elsewhere
     const shown = col.showsGroups ? this.grid.shownIn(node, col) : null;
@@ -1358,7 +1400,7 @@ export class View<T = any> {
     const changed = force || auto || differs;
     if (d.enableCellChangeFlash && (flash === 'always' || (flash === 'changed' && differs))) this.flash.light(c, 'data-changed');
     c.value = value;
-    if (!auto && (c.box !== null || c.auto) && c.into.parentElement?.parentElement !== el) this.makeRoom(c, node);
+    if (!auto && (c.box !== null || c.auto) && c.into.parentElement?.parentElement !== c.hold) this.makeRoom(c, node);
     if (changed) {
       if (auto) this.drawGroup(c, node, shown, this.groupParams(c, node, value, picked), force && remake);
       else this.drawValue(c, node, value, force && remake, picked);
@@ -1382,7 +1424,7 @@ export class View<T = any> {
     c.group = '';
     if (c.box) wrap.append(c.box.el);
     wrap.append(c.into);
-    c.el.replaceChildren(wrap);
+    c.hold.replaceChildren(wrap);
   }
 
   private drawValue(c: Cell<T>, node: RowNode<T>, value: any, remake: boolean, picked?: CellRendererSelectorResult): void {
@@ -1472,6 +1514,7 @@ export class View<T = any> {
       ...col.params(node), node, value, valueFormatted: this.saidOf(node, col, value), eGridCell: el, eParentOfValue: into, pinned: col.pinned,
       getValue: () => col.value(node), setValue: (v) => { grid.editCell(node, col, v); }, formatValue: (v) => col.format(v, node),
       refreshCell: () => this.refreshCells([node], [col], true), setTooltip: (tip, shows) => this.tip(c, tip, shows),
+      registerRowDragger: (own, pixels, _value, always) => this.rowDrag.register(c, { node, col, value: () => col.value(node) }, own, pixels, always),
     };
     return Object.assign(params, typeof extra === 'function' ? extra(params) : extra);
   }
@@ -1499,6 +1542,7 @@ export class View<T = any> {
     c.comp?.destroy?.();
     c.comp = null;
     if (c.tip) this.tip(c, null);
+    c.own = null;
   }
 
   markWaiting(c: Cell<T>, node: RowNode<T>): void {
@@ -1555,10 +1599,10 @@ export class View<T = any> {
       const given = by.colDef.cellRendererParams;
       own = { ...(typeof given === 'function' ? given(params) : given), ...its?.params };
     }
-    const there = c.el.firstElementChild?.classList.contains('ag-cell-wrapper') === true && c.el.querySelector(':scope > .ag-cell-wrapper > .ag-group-toggle') !== null;
+    const there = c.hold.firstElementChild?.classList.contains('ag-cell-wrapper') === true && c.hold.querySelector(':scope > .ag-cell-wrapper > .ag-group-toggle') !== null;
     if (there && looks === c.group && (!inner || !remake)) return;
     c.group = looks;
-    let wrap = c.el.firstElementChild as HTMLElement;
+    let wrap = c.hold.firstElementChild as HTMLElement;
     if (!there) {
       this.dropComp(c);
       wrap = document.createElement('span');
@@ -1571,7 +1615,7 @@ export class View<T = any> {
       const counter = document.createElement('span');
       counter.className = 'ag-group-child-count';
       wrap.append(toggle, ...(c.box ? [c.box.el] : []), value, counter);
-      c.el.replaceChildren(wrap);
+      c.hold.replaceChildren(wrap);
     }
     c.text = null;
     const toggle = wrap.firstElementChild as HTMLButtonElement;

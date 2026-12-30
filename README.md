@@ -118,12 +118,18 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
 
 Unsupported options and column properties log one warning each, so a page says what it is missing.
 
+- **Dragging rows**: `rowDrag` on columns, group rows and in renderers (`registerRowDragger`), `rowDragManaged`,
+  `suppressMoveWhenRowDragging`, `rowDragEntireRow`, `rowDragMultiRow`, `rowDragText`, `isRowValidDropPosition`, the
+  `rowDrag` events, drop zones on the page and between grids (`addRowDropZone`, `getRowDropZoneParams`), and
+  `dndSource`. With `refreshAfterGroupEdit`, rows can be dragged to other groups, and in trees into other rows; closed
+  ones open after `rowDragInsertDelay`.
+
 ## Not there yet
 
 `enableFilterHandlers` and with it the new filters panel, pictures in the headers and footers of Excel sheets, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
-animation, row dragging, the infinite and viewport row models, string expressions, header
+animation, the infinite and viewport row models, string expressions, header
 components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, a published build. How well it
 works with a screen reader has not been checked.
 
@@ -236,6 +242,10 @@ Compared with Enterprise:
 - The info of a kept detail goes when its row is removed. AG Grid keeps listing it.
 - Space on a grand total selects nothing. AG Grid then says that the root of all rows was selected.
 - Without Enterprise modules, `showColumnMenu` opens the column menu. AG Grid Community opens the filter, if there is one.
+- Rows dragged in from another grid are added with `rowDragManaged` in every setup. AG Grid Enterprise adds none.
+- A row dragged into another one in a tree takes everything in it along, also when it goes back. AG Grid may leave a
+  stand-in with its children behind.
+- `setFocusedCell` brings a cell that is half behind the header into view. AG Grid leaves it there.
 
 ## Working on it
 
@@ -269,13 +279,14 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/editing.ts`, `src/editors.ts`, `src/popup.ts`, `src/undo.ts` | Edits and batches, the editors, what floats over the grid, and undo |
 | `src/tooltip.ts`, `src/flash.ts` | Tooltips, and cells that light up |
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
+| `src/rowdrag.ts` | Dragging rows, within a grid, to another one and to the page |
 | `test/engine.ts` | Random edits against a naive model |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
 | `demo/` | The demo page. Each file in `demo/examples` is one of its tabs |
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
-`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys`, `edits`, `flashes` or `tooltips` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entLayouts`, `entTotals`, `entCustomTotals`, `entSticky`, `entGroupEdits`, `entSelection`, `entRanges`, `entEdits`, `entFilters`, `entPanels`, `entMulti`, `entPages`, `entDetails`, `entExports`, `entExcel`, `entTrees`, `entFlashes`, `entTooltips` or `entServer`, and `ONLY=17` for one run.
+`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys`, `edits`, `flashes`, `tooltips` or `rowDrags` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entLayouts`, `entTotals`, `entCustomTotals`, `entSticky`, `entGroupEdits`, `entSelection`, `entRanges`, `entEdits`, `entFilters`, `entPanels`, `entMulti`, `entPages`, `entDetails`, `entExports`, `entExcel`, `entTrees`, `entFlashes`, `entTooltips`, `entRowDrags` or `entServer`, and `ONLY=17` for one run.
 
 ## Benchmark
 

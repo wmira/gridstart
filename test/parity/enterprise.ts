@@ -15,6 +15,7 @@ import { groupEdits } from './groupedit';
 import { multiFilters, panels } from './panels';
 import { flashes } from './flashes';
 import { sticky } from './sticky';
+import { rowDrags } from './rowdrags';
 import { tipsAround, tooltips } from './tooltips';
 import { pages } from './pages';
 import { details } from './details';
@@ -299,6 +300,7 @@ Object.assign(globalThis, {
   entDetails: (from: number) => details(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 30),
   entPages: (from: number) => pages(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 40, true),
   entTooltips: async (from: number) => [...(from % 12 === 1 && !(globalThis as any).ONLY ? await tipsAround(LIBS) : []), ...await tooltips(LIBS, from, (globalThis as any).ONLY ? 1 : 4, 14, true)],
+  entRowDrags: (from: number) => rowDrags(LIBS, from, (globalThis as any).ONLY ? 1 : 6, 7, true),
   entFlashes: (from: number) => flashes(LIBS, from, (globalThis as any).ONLY ? 1 : 16, 16, true),
   entSticky: (from: number) => sticky(LIBS, from, (globalThis as any).ONLY ? 1 : 12, 40),
   // before any grid, and never written into the bundle

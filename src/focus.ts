@@ -157,6 +157,18 @@ export class Focus<T = any> {
     this.taking = false;
     if (!still) this.bring(this.cell);
   }
+  /** A row was moved: the focus goes along with it, or away if it was not in view. */
+  ride(node: RowNode<T> | null, quiet = false): void {
+    const { cell } = this;
+    if (cell === null) return;
+    const rowIndex = node?.rowIndex ?? null;
+    if (node === null || rowIndex === null) { this.clear(); return; }
+    this.cell = { ...cell, rowIndex };
+    this.tell(!quiet, undefined, !quiet);
+    this.had = this.taking = true;
+    this.view.paint();
+    this.taking = false;
+  }
   tell(forceBrowserFocus: boolean, sourceEvent?: Event, preventScrollOnBrowserFocus = false): void {
     const told = { ...this.cell!, isFullWidthCell: this.wideAt(this.cell!) };
     this.grid.emit('cellFocused', { ...told, ...(this.told ? { previousParams: this.told } : {}), forceBrowserFocus, preventScrollOnBrowserFocus, sourceEvent });
@@ -292,7 +304,8 @@ export class Focus<T = any> {
       if (ranges.on) ranges.only(at);
       return;
     }
-    if (ranges.on) {
+    if (ranges.on && (e.target as Element).closest('.ag-drag-handle')) { if (!stretch) this.set(at, false, e); }
+    else if (ranges.on) {
       // a range is about to grow
       if (stretch && this.there && editing.anyOpen) editing.stop();
       ranges.down(e, at);

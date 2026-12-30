@@ -21,7 +21,7 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
   headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes pinned initialPinned lockPinned lockPosition lockVisible resizable
   suppressMovable suppressAutoSize suppressNavigable suppressKeyboardEvent suppressHeaderKeyboardEvent
-  autoHeight wrapText autoHeaderHeight wrapHeaderText enableCellChangeFlash
+  rowDrag rowDragText dndSource dndSourceOnRowDrag autoHeight wrapText autoHeaderHeight wrapHeaderText enableCellChangeFlash
   headerTooltipValueGetter tooltip tooltipField tooltipValueGetter tooltipComponent tooltipComponentParams tooltipComponentSelector`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
 const COL_QUIET = new Set(`chartDataType unSortIcon pivotTotalColumnIds`.split(/\s+/));

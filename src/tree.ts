@@ -18,8 +18,10 @@ export class Place implements TreePlace {
   spare: number[] | null = null;
   /** Its place in source order, as last asked for; NaN is not known. */
   known = NaN;
+  /** What its parent has it by, which is its key unless something else there has the same. */
+  slot: string;
 
-  constructor(private readonly tree: Tree<any>, public key: string, public parent: Place | null) {}
+  constructor(private readonly tree: Tree<any>, public key: string, public parent: Place | null) { this.slot = key; }
 
   get filled(): boolean { return this.kids !== null && this.kids.size > 0; }
   /** A stand-in goes where the first row in it is. */
@@ -119,6 +121,21 @@ export class Tree<T = any> implements TreeSpec {
     for (const place of this.empty.splice(0)) this.prune(place);
   }
 
+  /** Puts a row, with all that is in it, somewhere else than it says. It stays there until the row changes. */
+  carry(place: Place, to: Place | null): boolean {
+    const from = place.parent;
+    const up = to ?? this.root;
+    if (from === up || from === null) return false;
+    from.kids!.delete(place.slot);
+    place.parent = up;
+    this.add(up, place, (place.slot = up.kids?.has(place.key) ? `${place.key}\0${place.name}` : place.key));
+    this.bereft(from);
+    this.lookIn(place, new Set());
+    this.carried.add(place);
+    return true;
+  }
+  private carried = new Set<Place>();
+
   // ── paths ────────────────────────────────────────────────────────────────────────────────────
 
   private follow(row: number): void {
@@ -130,9 +147,12 @@ export class Tree<T = any> implements TreeSpec {
       return;
     }
     let place = this.root;
-    for (const k of path) {
+    // one that was carried away comes back with all that is in it
+    const back = was !== undefined && this.carried.delete(was) && was.row === row;
+    for (const [i, k] of path.entries()) {
       const key = String(k);
       let kid = place.kids?.get(key);
+      if (kid === undefined && back && i === path.length - 1) { this.carry(was, place); this.carried.delete(was); return; }
       if (kid === undefined) { kid = new Place(this, key, place); this.add(place, kid, key); }
       place = kid;
     }
@@ -287,7 +307,11 @@ export class Tree<T = any> implements TreeSpec {
   private detach(place: Place): void {
     const up = place.parent;
     if (up === null) return;
-    up.kids!.delete(place.key);
+    up.kids!.delete(place.slot);
+    this.bereft(up);
+  }
+  /** Something went out of it. */
+  private bereft(up: Place): void {
     if (up !== this.root && !up.filled) {
       // it is a row like any other again
       if (up.row >= 0) this.look(up.row);

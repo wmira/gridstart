@@ -148,6 +148,18 @@ export class Places<T = any> {
   /** How far down it is among those of all pages. */
   depth(i: number): number { this.look(); return this.tops === null ? i * this.grid.rowHeight : this.tops[i]; }
   height(i: number): number { this.look(); return this.tops === null ? this.grid.rowHeight : this.tops[i + 1] - this.tops[i]; }
+  /** How high all is that comes on earlier pages. */
+  get skipped(): number { this.look(); return this.tops === null ? this.grid.pages.begin * this.grid.rowHeight : this.above; }
+  /** The line on any page that is so far down, or the nearest; -1 when there are none. */
+  atDepth(y: number): number {
+    const n = this.count;
+    if (n === 0) return -1;
+    if (this.tops === null) return Math.max(0, Math.min(Math.floor(y / this.grid.rowHeight), n - 1));
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (this.tops[mid] <= y) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
   /** Where the last line of the page ends, and how high the page is. */
   get foot(): number { return this.top(this.end); }
   get whole(): number { return this.foot + this.tail; }

@@ -52,7 +52,7 @@ const all = (width?: number): string => Object.entries(ICONS).map(([n, d]) => `$
 /** An icon as an image in CSS, and the rules for all of them with strokes of some width. */
 export const drawn = Object.assign((n: string) => (n === 'minus' ? draw(n, 'M4.5 8h7', 2) : draw(n, ICONS[n], 2)), { all });
 export const ICON_CSS = `
-:where(.gridstart,.gridstart-popup) :where(.ag-icon){display:inline-block;flex:none;width:var(--ag-icon-size);height:var(--ag-icon-size);line-height:var(--ag-icon-size);color:var(--ag-icon-color);text-align:center;vertical-align:middle}
-:where(.gridstart,.gridstart-popup) :where(${Object.keys(ICONS).map(name).join()})::before{content:'';display:block;width:100%;height:100%;background:currentColor;-webkit-mask:var(--gs-icon) center/contain no-repeat;mask:var(--gs-icon) center/contain no-repeat}
-${Object.entries(ICONS).map(([n, d]) => `:where(.gridstart,.gridstart-popup) :where(${name(n)}){--gs-icon:${draw(n, d)}}`).join('\n')}
+:where(.gridstart,.gridstart-popup,.gridstart-ghost) :where(.ag-icon){display:inline-block;flex:none;width:var(--ag-icon-size);height:var(--ag-icon-size);line-height:var(--ag-icon-size);color:var(--ag-icon-color);text-align:center;vertical-align:middle}
+:where(.gridstart,.gridstart-popup,.gridstart-ghost) :where(${Object.keys(ICONS).map(name).join()})::before{content:'';display:block;width:100%;height:100%;background:currentColor;-webkit-mask:var(--gs-icon) center/contain no-repeat;mask:var(--gs-icon) center/contain no-repeat}
+${Object.entries(ICONS).map(([n, d]) => `:where(.gridstart,.gridstart-popup,.gridstart-ghost) :where(${name(n)}){--gs-icon:${draw(n, d)}}`).join('\n')}
 `;

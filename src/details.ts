@@ -151,7 +151,7 @@ export class Details<T = any> {
     const { api, options: { context, detailCellRendererParams: extra } } = this.grid;
     const base = {
       api, context, data: node.data, node, value: null, valueFormatted: null, pinned: null, fullWidth: true, eGridCell: row, eParentOfValue: row,
-      addRenderedRowListener: (type: string, f: () => void) => row.addEventListener(type, f), registerRowDragger: () => {}, setTooltip: (value: any, shows?: () => boolean) => this.tips.get(node)?.(value, shows),
+      addRenderedRowListener: (type: string, f: () => void) => row.addEventListener(type, f), registerRowDragger: (el: HTMLElement, pixels?: number, value = '', always?: boolean) => this.grid.view.registerWide(node, el, pixels, value, always), setTooltip: (value: any, shows?: () => boolean) => this.tips.get(node)?.(value, shows),
     };
     return Object.assign(base, typeof extra === 'function' ? extra(base) : extra);
   }

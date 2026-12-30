@@ -8,7 +8,7 @@ import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, setWidths } from './widths';
 import { excel, manySheets, saveExcel, saveSheets, sheetData } from './excel';
 import { csv, saveCsv } from './export';
-import type { FlashCellsParams, ServerSideGroupSelectionState, LoadSuccessParams, RefreshServerSideParams, ServerSideGroupLevelState, ServerSideSelectionState, ServerSideTransaction, ServerSideTransactionResult, ColumnChooserParams, CsvExportParams, DetailGridInfo, ExcelExportMultipleSheetParams, ExcelExportParams, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
+import type { FlashCellsParams, ServerSideGroupSelectionState, LoadSuccessParams, RefreshServerSideParams, ServerSideGroupLevelState, ServerSideSelectionState, ServerSideTransaction, ServerSideTransactionResult, ColumnChooserParams, CsvExportParams, DetailGridInfo, ExcelExportMultipleSheetParams, ExcelExportParams, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams, RowDropPosition, RowDropZoneEvents, RowDropZoneParams } from './types';
 
 type Keys<T> = ColKey<T> | ColKey<T>[];
 
@@ -242,6 +242,14 @@ export class GridApi<T = any> {
   refreshCells(params: { rowNodes?: RowNode<T>[]; columns?: ColKey<T>[]; force?: boolean; suppressFlash?: boolean } = {}): void {
     this.#grid.view.refreshCells(params.rowNodes, params.columns && this.#cols(params.columns), params.force === true, params.suppressFlash === true);
   }
+  /** Lets rows be dropped on an element outside the grid. */
+  addRowDropZone(params: RowDropZoneParams<T>): void { this.#grid.view.rowDrag.addZone(params); }
+  removeRowDropZone(params: RowDropZoneParams<T>): void { this.#grid.view.rowDrag.removeZone(params); }
+  /** What another grid's `addRowDropZone` needs for its rows to be dropped on this one. */
+  getRowDropZoneParams(events?: RowDropZoneEvents<T>): RowDropZoneParams<T> { return this.#grid.view.rowDrag.zone(events); }
+  /** The row that shows where dragged rows would go. */
+  getRowDropPositionIndicator(): { row: RowNode<T> | null; dropIndicatorPosition: RowDropPosition } { return this.#grid.view.rowDrag.spot; }
+  setRowDropPositionIndicator(at: { row: RowNode<T> | null; dropIndicatorPosition?: RowDropPosition } | null | undefined): void { this.#grid.view.rowDrag.mark(at?.row, at?.dropIndicatorPosition); }
   flashCells(params: FlashCellsParams<T> = {}): void { this.#grid.view.flashCells(params); }
   redrawRows(params: { rowNodes?: RowNode<T>[] } = {}): void { this.#grid.details.remake(params.rowNodes); this.#grid.view.redraw(params.rowNodes); }
   onRowHeightChanged(): void { this.#grid.heightsChanged(); }

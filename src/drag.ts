@@ -100,7 +100,7 @@ export class Drag<T = any> {
   }
 
   /** Calls back as the pointer moves until it is let go. */
-  private track(e: PointerEvent, threshold: number, on: { start: () => void; move: (e: PointerEvent) => void; end: (e: PointerEvent) => void; cancel: () => void }): void {
+  track(e: PointerEvent, threshold: number, on: { start: () => void; move: (e: PointerEvent) => void; end: (e: PointerEvent) => void; cancel: () => void }, target = e.target): void {
     if (e.button !== 0) return;
     this.stop();
     const doc = this.view.root.ownerDocument;
@@ -114,7 +114,7 @@ export class Drag<T = any> {
       win.removeEventListener('keydown', key, true);
       doc.removeEventListener('selectstart', no, true);
     };
-    const told = (type: 'dragStarted' | 'dragStopped' | 'dragCancelled') => this.grid.emit(type, { target: e.target });
+    const told = (type: 'dragStarted' | 'dragStopped' | 'dragCancelled') => this.grid.emit(type, { target });
     const begin = () => {
       started = true;
       told('dragStarted');
@@ -195,6 +195,18 @@ export class Drag<T = any> {
     return (d.enableRowGroup === true && !!rows && rows !== 'never') || (d.enablePivot === true && !!pivots && pivots !== 'never');
   }
 
+  /** What goes along with the mouse, with room for a sign and a name. */
+  ghost(): HTMLElement {
+    const { grid, view } = this;
+    const ghost = div('ag-dnd-ghost gridstart-ghost');
+    const sign = document.createElement('span');
+    sign.className = 'ag-dnd-ghost-icon';
+    ghost.append(sign, div('ag-dnd-ghost-label'));
+    const at = view.root.getRootNode();
+    (at instanceof ShadowRoot ? at : view.root.ownerDocument.body).append(grid.look.dress(ghost));
+    return ghost;
+  }
+
   /** Has columns come along with the pointer once that moves. */
   carry(e: PointerEvent, load: Load<T>): void {
     const { grid, view } = this;
@@ -209,14 +221,8 @@ export class Drag<T = any> {
     };
     this.track(e, THRESHOLD, {
       start: () => {
-        const ghost = div('ag-dnd-ghost gridstart-ghost');
-        const sign = document.createElement('span');
-        sign.className = 'ag-dnd-ghost-icon';
-        const label = div('ag-dnd-ghost-label');
-        label.textContent = load.name;
-        ghost.append(sign, label);
-        const at = view.root.getRootNode();
-        (at instanceof ShadowRoot ? at : view.root.ownerDocument.body).append(grid.look.dress(ghost));
+        const ghost = this.ghost();
+        ghost.lastElementChild!.textContent = load.name;
         this.moving = { ...load, zone: null, within: true, shown: new Set(cols.filter((c) => c.isVisible())), lane: part[0].pinned, inside: false, last: null, mark: null, event: e, way: 0, near: null, timer: 0, ticks: 0, tries: 0, ghost };
       },
       move: (m) => this.moveTo(m),

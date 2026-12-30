@@ -94,6 +94,8 @@ export interface ICellRendererParams<T = any, V = any> extends GridCommon<T> {
   refreshCell(): void;
   /** Gives the cell a tooltip that goes before the one of its column, and may say when it shows. */
   setTooltip(value: any, shouldDisplayTooltip?: () => boolean): void;
+  /** Has the row be dragged by an element as well, once the mouse went `dragStartPixels` with it. `value` is what it says meanwhile, for full width rows. */
+  registerRowDragger(rowDraggerElement: HTMLElement, dragStartPixels?: number, value?: string, suppressVisibilityChange?: boolean): void;
   [extra: string]: any;
 }
 export interface ICellRendererComp<T = any> {
@@ -214,6 +216,13 @@ export interface ColDef<T = any, V = any> {
   suppressPaste?: boolean | EditableCallback<T>;
   /** Lights up cells for a moment when their value changes. */
   enableCellChangeFlash?: boolean;
+  /** Rows can be dragged by a handle in this column. */
+  rowDrag?: boolean | CheckboxCallback<T>;
+  /** What it says beside the mouse while rows are dragged. */
+  rowDragText?: RowDragTextFunc<T>;
+  /** A handle for the browser's own drag and drop, which takes the row's data as JSON to other pages, or what `dndSourceOnRowDrag` says. */
+  dndSource?: boolean | CheckboxCallback<T>;
+  dndSourceOnRowDrag?: (params: GridCommon<T> & { rowNode: RowNode<T>; dragEvent: DragEvent }) => void;
   /** No fill handle on its cells. */
   suppressFillHandle?: boolean;
   /** False copies the values as they are. */
@@ -472,6 +481,79 @@ export type GridListener<T = any> = (event: GridEvent<T>) => void;
 export interface RowClassParams<T = any> extends GridCommon<T> { data: T | undefined; node: RowNode<T>; rowIndex: number }
 
 /** A cell by its place: whatever row gets there has it from then on. */
+export type RowDropPosition = 'above' | 'inside' | 'below' | 'none';
+export interface RowDragItem<T = any> { rowNode?: RowNode<T>; rowNodes?: RowNode<T>[]; columns?: Column<T>[]; defaultTextValue: any }
+export type RowDragTextFunc<T = any> = (params: RowDragItem<T>, dragItemCount: number) => string;
+/** Rows over a place where they could go. */
+export interface RowDraggingEvent<T = any> extends GridCommon<T> {
+  event: MouseEvent;
+  /** Where the mouse is in `dropZoneTarget`. */
+  x: number;
+  y: number;
+  vDirection: 'up' | 'down' | null;
+  hDirection: 'left' | 'right' | null;
+  initialSourcePointerOffsetX: number;
+  initialSourcePointerOffsetY: number;
+  dragSource: { type: number; eElement: HTMLElement; dragSourceDomDataKey: string; dragStartPixels: number; getDragItem: () => RowDragItem; dragItemName: () => string };
+  dragItem: RowDragItem<T>;
+  /** The mouse stayed where it is, but the rows under it did not. */
+  fromNudge: boolean;
+  dropZoneTarget: HTMLElement;
+  dropTarget: RowsDrop<T> | null;
+  changed: boolean;
+}
+export interface IsRowValidDropPositionParams<T = any> extends GridCommon<T> {
+  draggingEvent: RowDraggingEvent<T> | null;
+  rowDragManaged: boolean;
+  suppressMoveWhenRowDragging: boolean;
+  sameGrid: boolean;
+  withinGrid: boolean;
+  rootNode: RowNode<T>;
+  /** How far down among the rows the mouse is. */
+  y: number;
+  moved: boolean;
+  overNode: RowNode<T> | undefined;
+  overIndex: number;
+  /** Which part of the row the mouse is on. */
+  pointerPos: RowDropPosition;
+  /** Where the rows would go, next to `target`. */
+  position: RowDropPosition;
+  source: RowNode<T>;
+  target: RowNode<T> | null;
+  newParent: RowNode<T> | null;
+  rows: RowNode<T>[];
+  allowed: boolean;
+}
+export interface RowsDrop<T = any> extends IsRowValidDropPositionParams<T> { treeData: boolean; highlight: boolean; yDelta: number; inside: boolean; droppedManaged: boolean }
+export interface IsRowValidDropPositionResult<T = any> {
+  rows?: RowNode<T>[] | null;
+  position?: RowDropPosition;
+  newParent?: RowNode<T> | null;
+  target?: RowNode<T> | null;
+  allowed?: boolean;
+  /** The row at `target` shows where the others would go. */
+  highlight?: boolean;
+  /** What it says beside the mouse has to be looked at again. */
+  changed?: boolean;
+}
+export interface RowDragEvent<T = any> extends GridEvent<T> {
+  event: MouseEvent;
+  node: RowNode<T>;
+  nodes: RowNode<T>[];
+  overIndex: number;
+  overNode: RowNode<T> | undefined;
+  y: number;
+  vDirection: 'up' | 'down' | null;
+  rowsDrop: RowsDrop<T> | null;
+}
+export interface RowDropZoneEvents<T = any> {
+  onDragEnter?: (params: RowDragEvent<T>) => void;
+  onDragLeave?: (params: RowDragEvent<T>) => void;
+  onDragging?: (params: RowDragEvent<T>) => void;
+  onDragStop?: (params: RowDragEvent<T>) => void;
+  onDragCancel?: (params: RowDragEvent<T>) => void;
+}
+export interface RowDropZoneParams<T = any> extends RowDropZoneEvents<T> { getContainer: () => HTMLElement }
 export interface CellPosition<T = any> { rowIndex: number; rowPinned: 'top' | 'bottom' | null; column: Column<T> }
 /** A header by its row, counted from the top. */
 export interface HeaderPosition<T = any> { headerRowIndex: number; column: Column<T> | ColumnGroup<T> }
@@ -919,7 +1001,7 @@ export const EVENTS = [
   'rowSelected', 'selectionChanged', 'rowGroupOpened', 'expandOrCollapseAll', 'columnRowGroupChanged', 'columnValueChanged',
   'columnPivotChanged', 'columnPivotModeChanged', 'pivotMaxColumnsExceeded', 'columnGroupOpened', 'columnsReset', 'toolPanelVisibleChanged', 'toolPanelSizeChanged',
   'newColumnsLoaded', 'displayedColumnsChanged', 'columnMoved', 'columnVisible', 'columnPinned', 'columnResized', 'columnHeaderClicked', 'columnHeaderContextMenu',
-  'dragStarted', 'dragStopped', 'dragCancelled', 'cellFocused', 'cellFocusCleared', 'headerFocused', 'cellKeyDown',
+  'dragStarted', 'dragStopped', 'dragCancelled', 'rowDragEnter', 'rowDragMove', 'rowDragLeave', 'rowDragEnd', 'rowDragCancel', 'cellFocused', 'cellFocusCleared', 'headerFocused', 'cellKeyDown',
   'cellClicked', 'cellDoubleClicked', 'cellContextMenu', 'cellValueChanged', 'cellEditRequest', 'rowClicked', 'rowDoubleClicked',
   'tooltipShow', 'tooltipHide', 'cellSelectionChanged', 'rangeSelectionChanged', 'cellSelectionDeleteStart', 'cellSelectionDeleteEnd', 'rangeDeleteStart', 'rangeDeleteEnd',
   'fillStart', 'fillEnd', 'cutStart', 'cutEnd', 'pasteStart', 'pasteEnd',
@@ -962,6 +1044,22 @@ export interface GridOptions<T = any> extends Handlers<T> {
   tooltipShowMode?: 'standard' | 'whenTruncated';
   /** Keeps one open while the mouse or the focus is in it. */
   tooltipInteraction?: boolean;
+  /** How long rows have to be held over a closed group until it opens, or in a tree over a row until they can go into it. 500 ms by default. */
+  rowDragInsertDelay?: number;
+  /** A row goes to another group as soon as its value in a grouped column was edited, and dragging one to another group edits that. */
+  refreshAfterGroupEdit?: boolean;
+  /** The grid moves rows by itself as they are dragged, as long as nothing sorts, filters or groups them. */
+  rowDragManaged?: boolean;
+  suppressRowDrag?: boolean;
+  /** Rows move when they are dropped, not while they are dragged, and a line shows where to. */
+  suppressMoveWhenRowDragging?: boolean;
+  /** Rows can be dragged by any of their cells. */
+  rowDragEntireRow?: boolean;
+  /** All selected rows come along with one that is dragged. */
+  rowDragMultiRow?: boolean;
+  rowDragText?: RowDragTextFunc<T>;
+  /** Whether rows may go somewhere, or where they are to go instead. */
+  isRowValidDropPosition?: (params: IsRowValidDropPositionParams<T>) => IsRowValidDropPositionResult<T> | boolean | null;
   suppressTouch?: boolean;
 
   rowData?: T[] | null;

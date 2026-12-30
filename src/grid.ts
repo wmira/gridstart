@@ -48,6 +48,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   colResizeDefault suppressAutoSize autoSizePadding skipHeaderOnAutoSize autoSizeStrategy processUnpinnedColumns
   navigateToNextCell tabToNextCell navigateToNextHeader tabToNextHeader suppressHeaderFocus suppressCellFocus enterNavigatesVertically
   suppressNoRowsOverlay suppressContextMenu allowContextMenuWithControlKey preventDefaultOnContextMenu getContextMenuItems getMainMenuItems getColumnMenuItems getColumnDropZoneMenuItems postProcessPopup
+  refreshAfterGroupEdit rowDragInsertDelay rowDragManaged suppressRowDrag suppressMoveWhenRowDragging rowDragEntireRow rowDragMultiRow rowDragText isRowValidDropPosition
   enableBrowserTooltips tooltipTrigger tooltipShowDelay tooltipSwitchShowDelay tooltipHideDelay tooltipMouseTrack tooltipShowMode tooltipInteraction
   sideBar rowGroupPanelShow pivotPanelShow rowGroupPanelSuppressSort pivotPanelSuppressSort allowDragFromColumnsToolPanel functionsReadOnly columnMenu suppressMenuHide
   treeData getDataPath treeDataChildrenField treeDataParentIdField treeDataDisplayType excludeChildrenWhenTreeDataFiltering isGroupOpenByDefault
@@ -893,6 +894,44 @@ export class Grid<T = any> {
     this.source = null;
   }
 
+  /** Puts rows right above or below another one in the data, or at its end. `also` is what else is to change along with that, and says whether it did. */
+  moveRows(nodes: RowNode<T>[], target: RowNode<T> | null, above: boolean, also?: () => boolean): void {
+    const { engine } = this;
+    const rows = this.sourceRows();
+    const own = new Set(nodes.map((n) => n.row));
+    if (own.size === 0) return;
+    const found = target === null ? -1 : rows.indexOf(target.row);
+    const at = found < 0 ? rows.length : found + Number(!above);
+    let from = at;
+    while (from > 0 && own.has(rows[from - 1])) from--;
+    let to = at;
+    while (to < rows.length && own.has(rows[to])) to++;
+    const stay = to - from === own.size && [...own].every((r, i) => rows[from + i] === r);
+    if (stay && !also) return;
+    const { focus } = this.view;
+    const { cell } = focus;
+    const held = cell !== null && cell.rowPinned === null ? this.api.getDisplayedRowAtIndex(cell.rowIndex) ?? null : null;
+    const drawn = held !== null && this.view.cellAt(held, cell!.column) !== undefined ? held : null;
+    if (!(also?.() ?? false) && stay) return;
+    if (stay) { this.modelUpdated(); focus.ride(drawn, this.groupColumns.length > 0); return; }
+    const next = [...rows.slice(0, from).filter((r) => !own.has(r)), ...own, ...rows.slice(to).filter((r) => !own.has(r))];
+    const lo = from === 0 ? null : engine.orderOf(rows[from - 1]);
+    const hi = to === rows.length ? null : engine.orderOf(rows[to]);
+    const step = lo === null ? 1 : hi === null ? 1 : (hi - lo) / (own.size + 1);
+    const first = lo ?? (hi ?? 0) - own.size - 1;
+    if (step > Math.max(1, Math.abs(first), Math.abs(hi ?? 0)) * 1e-12) {
+      [...own].forEach((r, i) => engine.setOrder(r, first + step * (i + 1)));
+      if (hi === null) this.nextOrder = Math.max(this.nextOrder, first + own.size + 1);
+    } else {
+      next.forEach((r, i) => engine.setOrder(r, i));
+      this.nextOrder = next.length;
+    }
+    this.tree?.reordered();
+    this.source = next;
+    this.modelUpdated();
+    focus.ride(drawn, this.groupColumns.length > 0);
+  }
+
   /** A group whose rows all went and came back in the next change is another one, so changes cannot be looked at as one. */
   private settleGroups(): void { if (this.grouped && this.engine.pending) this.synced(); }
 
@@ -994,6 +1033,7 @@ export class Grid<T = any> {
     if (own) setTimeout(() => own(this.event('cellValueChanged', extra)), 0);
     this.emit('cellValueChanged', extra);
     if (node.rowPinned === null && !total) this.selection.edited(node);
+    if (this.options.refreshAfterGroupEdit && source !== 'rowDrag' && node.row >= 0 && node.rowPinned === null && this.groupColumns.includes(column)) { this.refile([node]); this.modelUpdated(); }
     return true;
   }
 
@@ -1023,6 +1063,10 @@ export class Grid<T = any> {
     try { this.synced(); } finally { this.held = held; }
   }
 
+  /** Where a row, or what stands in for one, is in the tree. The root is nowhere. */
+  placeOf(node: RowNode<T>): Place | null { return this.tree === null || node.tree === 0 ? null : node.row >= 0 ? this.tree.at(node.row) : this.engine.placeAt(node.tree) as Place | null; }
+  /** Rows go to the groups that their values say by now. */
+  refile(nodes: RowNode<T>[]): void { for (const n of nodes) this.engine.touchRow(n.row); }
   private editInPlace(node: RowNode<T>): void {
     if (node instanceof PinnedNode) { node.version++; this.view.schedule(); return; }
     this.filters.rowIn(node);
