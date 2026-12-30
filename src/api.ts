@@ -4,8 +4,9 @@ import { ColumnGroup, inner } from './groups';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, setWidths } from './widths';
+import { excel, manySheets, saveExcel, saveSheets, sheetData } from './excel';
 import { csv, saveCsv } from './export';
-import type { ColumnChooserParams, CsvExportParams, DetailGridInfo, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
+import type { ColumnChooserParams, CsvExportParams, DetailGridInfo, ExcelExportMultipleSheetParams, ExcelExportParams, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
 
 type Keys<T> = ColKey<T> | ColKey<T>[];
 
@@ -153,6 +154,13 @@ export class GridApi<T = any> {
   /** What `exportDataAsCsv` puts in the file. */
   getDataAsCsv(params?: CsvExportParams): string { return csv(this.#grid, { ...this.#grid.options.defaultCsvExportParams, ...params }); }
   exportDataAsCsv(params?: CsvExportParams): void { saveCsv(this.#grid, params); }
+  /** The file that `exportDataAsExcel` saves. */
+  getDataAsExcel(params?: ExcelExportParams): Blob { return excel(this.#grid, params); }
+  exportDataAsExcel(params?: ExcelExportParams): void { saveExcel(this.#grid, params); }
+  /** One sheet, to go into a file with others by `getMultipleSheetsAsExcel` or `exportMultipleSheetsAsExcel`. */
+  getSheetDataForExcel(params?: ExcelExportParams): string { return sheetData(this.#grid, params); }
+  getMultipleSheetsAsExcel(params: ExcelExportMultipleSheetParams): Blob | undefined { return manySheets(params); }
+  exportMultipleSheetsAsExcel(params: ExcelExportMultipleSheetParams): void { saveSheets(this.#grid, params); }
   copyToClipboard(params?: CopyParams): void { this.#grid.view.clipboard.copy(params); }
   cutToClipboard(_params?: CopyParams, source: 'api' | 'ui' = 'api'): void { this.#grid.view.clipboard.cut(source); }
   copySelectedRowsToClipboard(params?: CopyRowsParams<T>): void { this.#grid.view.clipboard.copyRows(params); }

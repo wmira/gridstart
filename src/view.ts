@@ -115,7 +115,7 @@ function settle(parent: HTMLElement, wanted: HTMLElement[]): void {
   wanted.forEach((x, i) => { if (parent.children[i] !== x) parent.insertBefore(x, parent.children[i] ?? null); });
 }
 
-const list = (c: string | string[] | null | undefined): string[] => (c == null ? [] : (Array.isArray(c) ? c : [c]).flatMap((s) => String(s).split(/\s+/)).filter(Boolean));
+export const list = (c: string | string[] | null | undefined): string[] => (c == null ? [] : (Array.isArray(c) ? c : [c]).flatMap((s) => String(s).split(/\s+/)).filter(Boolean));
 export function div(className: string, role?: string): HTMLDivElement {
   const el = document.createElement('div');
   el.className = className;

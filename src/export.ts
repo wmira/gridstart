@@ -14,10 +14,12 @@ export interface Value { value: any; text: string | null }
 export interface Writer<C> {
   /** Whether the headers of columns reach up into the room beside groups. */
   readonly tall: boolean;
+  /** Whether there are only as many header rows as its columns need, where the grid hides the others. */
+  readonly low?: boolean;
   start(columns: Column[]): void;
   custom(content: C): void;
   head(cells: HeadCell[], grouping: boolean): void;
-  row(node: RowNode): (column: Column, at: number) => void;
+  row(node: RowNode): { cell(column: Column, at: number): void; end?(): void };
 }
 
 /** Reads what an export wants to know of a grid, the same way for every kind of file. */
@@ -71,8 +73,9 @@ export function write<C>(grid: Grid, params: ExportParams<C>, to: Writer<C>): vo
   };
   const row = (node: RowNode) => {
     if (left(grid, params, node)) return;
-    const cell = to.row(node);
-    columns.forEach(cell);
+    const line = to.row(node);
+    columns.forEach((c, i) => line.cell(c, i));
+    line.end?.();
     const { getCustomContentBelowRow: below } = params;
     const content = below?.({ api: grid.api, context: grid.options.context, node });
     if (content) to.custom(content);
@@ -90,7 +93,7 @@ function columnsOf(grid: Grid, { columnKeys, allColumns, skipRowGroups }: BaseEx
 }
 
 /** Whether a group is not shown since there is only one row in it. */
-function lonely(grid: Grid, node: RowNode): boolean {
+export function lonely(grid: Grid, node: RowNode): boolean {
   const { groupHideParentOfSingleChild: hide, groupRemoveSingleChildren: all, groupRemoveLowestSingleChildren: lowest } = grid.options;
   const which = hide === true || all === true || ((hide === 'leafGroupsOnly' || lowest === true) && node.leafGroup === true);
   return which && node.allChildrenCount === 1 && grid.membersOf(node.tree).length === 1;
@@ -167,7 +170,7 @@ function heads<C>(grid: Grid, params: BaseExportParams, columns: Column[], to: W
   let levels = 0;
   const there = grid.ordered();
   // there may be columns that a pivot has others in place of
-  const trees = to.tall && grid.options.hidePaddedHeaderRows ? columns : [...(columns.some((c) => there.includes(c)) ? there : []), ...(columns.some((c) => !there.includes(c)) ? grid.columns : [])];
+  const trees = to.low && grid.options.hidePaddedHeaderRows ? columns : [...(columns.some((c) => there.includes(c)) ? there : []), ...(columns.some((c) => !there.includes(c)) ? grid.columns : [])];
   if (!params.skipColumnGroupHeaders) for (const c of trees) levels = Math.max(levels, c.group === null ? 0 : c.group.level + 1);
   const named = !params.skipColumnHeaders;
   // the row that the header of a column begins in
@@ -188,7 +191,7 @@ function heads<C>(grid: Grid, params: BaseExportParams, columns: Column[], to: W
 }
 
 /** The name of a file, with an ending if it has none. */
-export function fileName(grid: Grid, { fileName: name }: BaseExportParams, ending: string): string {
+export function fileName(grid: Grid, { fileName: name }: Pick<BaseExportParams, 'fileName'>, ending: string): string {
   const given = typeof name === 'function' ? name({ api: grid.api, context: grid.options.context }) : name;
   return !given ? `export.${ending}` : given.includes('.') ? given : `${given}.${ending}`;
 }
@@ -249,9 +252,11 @@ export function csv(grid: Grid, params: CsvExportParams): string {
     },
     row(node) {
       next();
-      return (column, at) => {
-        const { value, text } = reader.cell(node, column, at, at);
-        out += (at > 0 ? split : '') + quote(text ?? value);
+      return {
+        cell(column, at) {
+          const { value, text } = reader.cell(node, column, at, at);
+          out += (at > 0 ? split : '') + quote(text ?? value);
+        },
       };
     },
   });

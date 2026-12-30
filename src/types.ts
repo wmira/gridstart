@@ -630,6 +630,141 @@ export interface ExportParams<C> extends BaseExportParams {
 export interface CsvCellData { value: string | null }
 export interface CsvCell { data: CsvCellData; /** How many more columns it takes. */ mergeAcross?: number }
 export type CsvCustomContent = CsvCell[][] | string;
+// ── Excel ──
+export interface ExcelAlignment {
+  horizontal?: 'Automatic' | 'Left' | 'Center' | 'Right' | 'Fill' | 'Justify' | 'CenterAcrossSelection' | 'Distributed' | 'JustifyDistributed';
+  vertical?: 'Automatic' | 'Top' | 'Bottom' | 'Center' | 'Justify' | 'Distributed' | 'JustifyDistributed';
+  indent?: number;
+  readingOrder?: 'RightToLeft' | 'LeftToRight' | 'Context';
+  /** In degrees. */
+  rotate?: number;
+  shrinkToFit?: boolean;
+  wrapText?: boolean;
+}
+export interface ExcelBorder {
+  color?: string;
+  lineStyle?: 'None' | 'Continuous' | 'Dash' | 'Dot' | 'DashDot' | 'DashDotDot' | 'SlantDashDot' | 'Double';
+  weight?: 0 | 1 | 2 | 3;
+}
+export interface ExcelBorders { borderBottom?: ExcelBorder; borderLeft?: ExcelBorder; borderRight?: ExcelBorder; borderTop?: ExcelBorder }
+export interface ExcelFont {
+  bold?: boolean;
+  color?: string;
+  family?: string;
+  fontName?: string;
+  italic?: boolean;
+  outline?: boolean;
+  shadow?: boolean;
+  size?: number;
+  strikeThrough?: boolean;
+  underline?: 'Single' | 'Double';
+  verticalAlign?: 'Superscript' | 'Subscript';
+}
+export interface ExcelInterior {
+  pattern: 'None' | 'Solid' | 'Gray75' | 'Gray50' | 'Gray25' | 'Gray125' | 'Gray0625' | 'HorzStripe' | 'VertStripe' | 'ReverseDiagStripe' | 'DiagStripe' | 'DiagCross' | 'ThickDiagCross'
+    | 'ThinHorzStripe' | 'ThinVertStripe' | 'ThinReverseDiagStripe' | 'ThinDiagStripe' | 'ThinHorzCross' | 'ThinDiagCross';
+  color?: string;
+  patternColor?: string;
+}
+export interface ExcelNumberFormat { format: string }
+export interface ExcelProtection { protected: boolean; hideFormula: boolean }
+export type ExcelDataType = 'String' | 'Formula' | 'Number' | 'Boolean' | 'DateTime' | 'Error';
+export type ExcelOOXMLDataType = 'str' | 's' | 'f' | 'inlineStr' | 'n' | 'b' | 'd' | 'e' | 'empty';
+export interface ExcelStyle {
+  id: string;
+  alignment?: ExcelAlignment;
+  borders?: ExcelBorders;
+  dataType?: ExcelDataType;
+  font?: ExcelFont;
+  interior?: ExcelInterior;
+  numberFormat?: ExcelNumberFormat;
+  protection?: ExcelProtection;
+}
+export interface ExcelData { type: ExcelDataType | ExcelOOXMLDataType; value: string | null }
+export interface ExcelCell { data?: ExcelData; /** How many more columns it takes. */ mergeAcross?: number; styleId?: string | string[] }
+export interface ExcelRow { cells: ExcelCell[]; height?: number; outlineLevel?: number; collapsed?: boolean; hidden?: boolean }
+export interface ExcelImagePosition { row?: number; rowSpan?: number; column?: number; colSpan?: number; offsetX?: number; offsetY?: number }
+export interface ExcelImage {
+  id: string;
+  base64: string;
+  imageType: 'jpg' | 'png' | 'gif';
+  altText?: string;
+  /** As large as its cell. */
+  fitCell?: boolean;
+  /** From 0 to 100. */
+  transparency?: number;
+  /** In degrees. */
+  rotation?: number;
+  recolor?: 'Grayscale' | 'Sepia' | 'Washout';
+  width?: number;
+  height?: number;
+  position?: ExcelImagePosition;
+}
+export interface ExcelSheetProtection {
+  autoFilter?: boolean;
+  deleteColumns?: boolean;
+  deleteRows?: boolean;
+  formatCells?: boolean;
+  formatColumns?: boolean;
+  formatRows?: boolean;
+  insertColumns?: boolean;
+  insertHyperlinks?: boolean;
+  insertRows?: boolean;
+  pivotTables?: boolean;
+  sort?: boolean;
+  selectLockedCells?: boolean;
+  selectUnlockedCells?: boolean;
+  password?: string;
+}
+export interface ExcelHeaderFooterContent { value: string; position?: 'Left' | 'Center' | 'Right'; font?: ExcelFont; image?: unknown }
+export type ExcelHeaderFooter = { header?: ExcelHeaderFooterContent[]; footer?: ExcelHeaderFooterContent[] };
+export interface ExcelHeaderFooterConfig { all?: ExcelHeaderFooter; first?: ExcelHeaderFooter; even?: ExcelHeaderFooter }
+export interface ExcelSheetMargin { top?: number; right?: number; bottom?: number; left?: number; header?: number; footer?: number }
+export interface ExcelSheetPageSetup {
+  orientation?: 'Portrait' | 'Landscape';
+  pageSize?: 'Letter' | 'Letter Small' | 'Tabloid' | 'Ledger' | 'Legal' | 'Statement' | 'Executive' | 'A3' | 'A4' | 'A4 Small' | 'A5' | 'A6' | 'B4' | 'B5' | 'Folio' | 'Envelope' | 'Envelope DL'
+    | 'Envelope C5' | 'Envelope B5' | 'Envelope C3' | 'Envelope C4' | 'Envelope C6' | 'Envelope Monarch' | 'Japanese Postcard' | 'Japanese Double Postcard';
+}
+export interface ExcelTableConfig {
+  name?: string;
+  showFilterButton?: boolean | 'match';
+  showRowStripes?: boolean;
+  showColumnStripes?: boolean;
+  highlightFirstColumn?: boolean;
+  highlightLastColumn?: boolean;
+}
+export type ExcelCustomMetadata = Record<string, string | number | boolean>;
+export interface ExcelFileParams {
+  fileName?: string | ((params: GridCommon) => string);
+  author?: string;
+  fontSize?: number;
+  mimeType?: string;
+  customMetadata?: ExcelCustomMetadata;
+}
+export interface ExcelExportParams extends ExcelFileParams, ExportParams<ExcelRow[]> {
+  /** Text that begins with `=` becomes a formula. */
+  autoConvertFormulas?: boolean;
+  columnWidth?: number | ((params: { column: Column | null; index: number }) => number);
+  headerRowHeight?: number | ((params: { rowIndex: number }) => number);
+  rowHeight?: number | ((params: { rowIndex: number }) => number);
+  sheetName?: string | ((params: GridCommon) => string);
+  protectSheet?: boolean | ExcelSheetProtection;
+  headerFooterConfig?: ExcelHeaderFooterConfig;
+  margins?: ExcelSheetMargin;
+  pageSetup?: ExcelSheetPageSetup;
+  exportAsExcelTable?: boolean | ExcelTableConfig;
+  /** Which groups are open in the file. */
+  rowGroupExpandState?: 'expanded' | 'collapsed' | 'match';
+  suppressRowOutline?: boolean;
+  suppressColumnOutline?: boolean;
+  /** The header alone, that with the rows pinned to the top, or also the first rows this says yes to. */
+  freezeRows?: 'headers' | 'headersAndPinnedRows' | ((params: GridCommon & { node?: RowNode }) => boolean);
+  freezeColumns?: 'pinned' | ((params: GridCommon & { column: Column }) => boolean);
+  rightToLeft?: boolean;
+  addImageToCell?: (rowIndex: number, column: Column, value: string) => { image: ExcelImage; value?: string } | undefined;
+}
+export interface ExcelExportMultipleSheetParams extends ExcelFileParams { data: string[]; activeSheetIndex?: number }
+
 export interface CsvExportParams extends ExportParams<CsvCustomContent> { columnSeparator?: string; suppressQuotes?: boolean }
 
 export type HeaderLocation = 'columnDrop' | 'columnToolPanel' | 'csv' | 'filterToolPanel' | 'header' | null;
@@ -810,6 +945,10 @@ export interface GridOptions<T = any> extends Handlers<T> {
   defaultCsvExportParams?: CsvExportParams;
   /** Takes the export to CSV off the menu and out of the API. */
   suppressCsvExport?: boolean;
+  defaultExcelExportParams?: ExcelExportParams;
+  suppressExcelExport?: boolean;
+  /** What cells look like in Excel, by the classes they have in the grid. `header`, `headerGroup` and `cell` go for all. */
+  excelStyles?: ExcelStyle[];
   sendToClipboard?: (params: GridCommon<T> & { data: string }) => void;
   /** Edits raise `cellEditRequest` and leave the data as it is. */
   readOnlyEdit?: boolean;

@@ -65,6 +65,8 @@ export class QuickFilter<T = any> {
   totalTest(total: (n: number, c: Column<T>) => any): ((n: number) => boolean) | null {
     if (!this.on || !this.onTotals) return null;
     const cols = this.columns();
-    return (n) => { const node = this.grid.groupNode(n); return this.passes(() => cols.map((c) => this.say(c, node, c.auto ? c.value(node) : total(n, c)))); };
+    // a group goes by its own key, also where a column repeats that of the group around it
+    const key = (node: RowNode<T>, c: Column<T>) => (this.grid.groupIn(node, c)?.node.tree === node.tree ? c.value(node) : null);
+    return (n) => { const node = this.grid.groupNode(n); return this.passes(() => cols.map((c) => this.say(c, node, c.auto ? key(node, c) : total(n, c)))); };
   }
 }

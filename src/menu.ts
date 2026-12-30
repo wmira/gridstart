@@ -293,7 +293,8 @@ function named<T>(grid: Grid<T>, name: string, about: About<T>): Entry<T> | null
     case 'copyWithHeaders': return act(name, 'Copy with Headers', 'copy', () => clipboard.copy({ includeHeaders: true }));
     case 'copyWithGroupHeaders': return act(name, 'Copy with Group Headers', 'copy', () => clipboard.copy({ includeHeaders: true, includeGroupHeaders: true }));
     case 'cut': return grid.options.suppressCutToClipboard ? null : act(name, 'Cut', 'cut', () => clipboard.cut('ui'), { shortcut: say('ctrlX', 'Ctrl+X'), disabled: !clipboard.cuts });
-    case 'export': return { name: say(name, 'Export'), icon: icon('save'), subMenu: ['csvExport'] };
+    case 'export': return grid.options.suppressCsvExport && grid.options.suppressExcelExport ? null : { name: say(name, 'Export'), icon: icon('save'), subMenu: ['csvExport', 'excelExport'] };
+    case 'excelExport': return grid.options.suppressExcelExport ? null : act(name, 'Excel Export', 'excel', () => grid.api.exportDataAsExcel());
     case 'csvExport': return grid.options.suppressCsvExport ? null : act(name, 'CSV Export', 'csv', () => grid.api.exportDataAsCsv());
     case 'paste': return act(name, 'Paste', 'paste', () => clipboard.pasteFromApi(), { shortcut: say('ctrlV', 'Ctrl+V'), disabled: !clipboard.reads || !(c && about.node && c.isCellEditable(about.node)) });
   }
@@ -419,7 +420,7 @@ export class Menus<T = any> {
   private context(about: About<T>, at: { x: number; y: number }, event?: MouseEvent): boolean {
     const { grid } = this;
     const { column, node, value } = about;
-    const usual = node && column ? ['cut', 'copy', 'copyWithHeaders', 'copyWithGroupHeaders', 'paste'] : [];
+    const usual = node && column ? ['cut', 'copy', 'copyWithHeaders', 'copyWithGroupHeaders', 'paste', 'separator', 'export'] : [];
     return this.ask(column?.colDef.contextMenuItems ?? grid.options.getContextMenuItems, { column, node, value, defaultItems: node ? usual : undefined, event }, usual, (items) => {
       const entries = resolve(grid, items, about);
       if (entries.length === 0) return;

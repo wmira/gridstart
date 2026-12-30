@@ -1096,7 +1096,8 @@ export class Engine {
   /** Where a leaf group's rows start: calls back with each run of them. */
   private eachRun(leaf: number, skip: number, take: number, run: (rows: Int32Array, from: number, to: number) => void): void {
     const { blocks, rowLeaf } = this;
-    if (take <= 0) return;
+    // a filter may have left nothing
+    if (take <= 0 || blocks.length === 0) return;
     let lo = 0;
     let hi = blocks.length;
     while (hi - lo > 1) {
@@ -1112,8 +1113,8 @@ export class Engine {
       else end = mid;
     }
     at += skip;
-    while (at >= blocks[o].n) at -= blocks[o++].n;
-    for (; take > 0; o++, at = 0) {
+    while (o < blocks.length && at >= blocks[o].n) at -= blocks[o++].n;
+    for (; take > 0 && o < blocks.length; o++, at = 0) {
       const to = Math.min(blocks[o].n, at + take);
       take -= to - at;
       run(blocks[o].rows, at, to);

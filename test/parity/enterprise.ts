@@ -287,6 +287,7 @@ Object.assign(globalThis, {
   entCustomTotals: (from: number) => customTotals(LIBS, from, (globalThis as any).ONLY ? 1 : 24, 16),
   entGroupEdits: (from: number) => groupEdits(LIBS, from, (globalThis as any).ONLY ? 1 : 6, 40),
   entExports: (from: number) => exports(LIBS, from, (globalThis as any).ONLY ? 1 : 24, 12, true),
+  entExcel: (from: number) => exports(LIBS, from, (globalThis as any).ONLY ? 1 : 24, 12, true, true),
   entDetails: (from: number) => details(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 30),
   entPages: (from: number) => pages(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 40, true),
   entSticky: (from: number) => sticky(LIBS, from, (globalThis as any).ONLY ? 1 : 12, 40),

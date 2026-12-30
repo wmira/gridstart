@@ -1,4 +1,4 @@
-/** node test/parity/enterprise.mjs [entGroups|entPivots|entLayouts|entSelection|entRanges|entEdits|entFilters|entSticky|entTotals|entCustomTotals|entGroupEdits|entPanels|entMulti|entPages|entDetails|entExports ...]: (FROM=n for other seeds, ONLY=n for one run in full) against AG Grid Enterprise, with the licence in .env. */
+/** node test/parity/enterprise.mjs [entGroups|entPivots|entLayouts|entSelection|entRanges|entEdits|entFilters|entSticky|entTotals|entCustomTotals|entGroupEdits|entPanels|entMulti|entPages|entDetails|entExports|entExcel ...]: (FROM=n for other seeds, ONLY=n for one run in full) against AG Grid Enterprise, with the licence in .env. */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { launch, serve } from '../../scripts/chrome.mjs';
@@ -20,7 +20,7 @@ let bad = 0;
 /** More tabs than this at once only get in each other's way. */
 const TABS = 10;
 try {
-  const jobs = [['entGroups'], ['entPivots'], ...(process.env.ONLY ? [0] : [0, 16]).map((at) => ['entLayouts', at]), ['entSelection'], ['entTotals'], ['entCustomTotals'], ...(process.env.ONLY ? [0] : [0, 24]).map((at) => ['entExports', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entGroupEdits', at]), ['entSticky'], ...(process.env.ONLY ? [0] : [0, 8, 16]).flatMap((at) => [['entPages', at], ['entDetails', at]]), ...(process.env.ONLY ? [] : [['entSticky', 12]]), ...(process.env.ONLY ? [0] : [0, 3, 6, 9, 12]).map((at) => ['entRanges', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entEdits', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entFilters', at]), ...['entPanels', 'entMulti'].flatMap((n) => (process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => [n, at]))].filter(([n]) => process.argv.length < 3 || process.argv.includes(n));
+  const jobs = [['entGroups'], ['entPivots'], ...(process.env.ONLY ? [0] : [0, 16]).map((at) => ['entLayouts', at]), ['entSelection'], ['entTotals'], ['entCustomTotals'], ...(process.env.ONLY ? [0] : [0, 24]).flatMap((at) => [['entExports', at], ['entExcel', at]]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entGroupEdits', at]), ['entSticky'], ...(process.env.ONLY ? [0] : [0, 8, 16]).flatMap((at) => [['entPages', at], ['entDetails', at]]), ...(process.env.ONLY ? [] : [['entSticky', 12]]), ...(process.env.ONLY ? [0] : [0, 3, 6, 9, 12]).map((at) => ['entRanges', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entEdits', at]), ...(process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => ['entFilters', at]), ...['entPanels', 'entMulti'].flatMap((n) => (process.env.ONLY ? [0] : [0, 6, 12, 18]).map((at) => [n, at]))].filter(([n]) => process.argv.length < 3 || process.argv.includes(n));
   const run = async ([name, at = 0]) => {
     const tab = await chrome.open(`${server.origin}/`);
     await tab.ready(name);

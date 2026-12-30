@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 168 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 178 KB gzipped.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -43,6 +43,10 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
   `getDetailGridInfo` and `masterSelects`. Open masters stick above their detail, and arrows and Tab go in and out of it.
 - **CSV export**: `exportDataAsCsv` and `getDataAsCsv` with all their params, `defaultCsvExportParams`,
   `suppressCsvExport`, `useValueFormatterForExport`, groups, totals and pivots, and the entry in the context menu.
+- **Excel export**: `exportDataAsExcel`, `getDataAsExcel`, `getSheetDataForExcel`, `getMultipleSheetsAsExcel` and
+  `exportMultipleSheetsAsExcel` with their params, `defaultExcelExportParams` and `suppressExcelExport`: `excelStyles` by the
+  classes of cells and headers, data types and formulas, groups that open and close, merged headers, frozen rows and
+  columns, sizes, content of your own, pictures in cells, tables, protected sheets, margins, paper, headers and footers.
 - **Sorting**: click a header, shift-click for more columns, Enter on a focused header, custom comparators.
 - **Filtering**: text, number and date filters with AND/OR, in popups, in floating filters under the headers and by API;
   buttons, `debounceMs`, `closeOnApply`, `readOnly`, `filterOptions` of your own, filter components of your own,
@@ -96,7 +100,7 @@ Unsupported options and column properties log one warning each, so a page says w
 
 ## Not there yet
 
-`enableFilterHandlers` and with it the new filters panel, export to Excel, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
+`enableFilterHandlers` and with it the new filters panel, pictures in the headers and footers of Excel sheets, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
 animation, tree data, other row models, string expressions, framework wrappers, a
@@ -178,6 +182,15 @@ Compared with Enterprise:
   closes the branches, drops the focus and leaves the button as it was.
 - A tree's Select All is half ticked when only some of the values under it are chosen, also those other filters hide.
   AG Grid goes by what it drew before.
+- In Excel files, `data.type` of content of your own counts, content above the header is frozen with it, total rows go
+  with the group they are in, and rows stay on show where the group around them is not shown and so could not be opened.
+- Tables in Excel files have names of their own for all columns and at least one row, and there is none without a header.
+  Excel has to repair what AG Grid writes then. Text in a cell of the type `Boolean`, `DateTime` or `Error` that is none
+  stays text.
+- The size of paper in Excel files is the one asked for. From A6 on, AG Grid writes the number of another.
+- Merged cells of your own may be wider than the grid. AG Grid throws and puts the sheet in the next file.
+- A class with several names in it finds the styles of all of them for Excel.
+- Sheets in Excel files get no signs in their names that Excel does not take. They are called `grid` by default.
 - With `excelMode: 'mac'`, Enter does not apply the same choice a second time.
 - The accordions of a multi filter stay as they were when it is opened from another place. AG Grid folds them.
 - The lists of the columns panel keep the focus when the columns change.
