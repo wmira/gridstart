@@ -1,5 +1,6 @@
 /** Builds the demo page into demo/dist, and with --serve [port] shows it on localhost. */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../scripts/chrome.mjs';
@@ -32,6 +33,15 @@ writeFileSync(at('demo/dist/coverage.html'), coveragePage(JSON.parse(readFileSyn
 const rival = 'node_modules/ag-grid-community/';
 copyFileSync(at(`${rival}dist/ag-grid-community.min.js`), at('demo/dist/ag-grid-community.min.js'));
 copyFileSync(at(`${rival}LICENSE.txt`), at('demo/dist/ag-grid-community.LICENSE.txt'));
+// browsers keep files for a while: a file that changed gets another address, so that an old one never goes with a new page
+for (const [page, ...used] of [['index.html', 'demo.css', 'demo.js'], ['coverage.html', 'demo.css', 'coverage.css'], ['frame.html', 'frame.js']]) {
+  let html = readFileSync(at(`demo/dist/${page}`), 'utf8');
+  for (const f of used) {
+    if (!html.includes(`"${f}"`)) throw new Error(`${page} does not use ${f}`);
+    html = html.replaceAll(`"${f}"`, `"${f}?${createHash('sha256').update(readFileSync(at(`demo/dist/${f}`))).digest('hex').slice(0, 10)}"`);
+  }
+  writeFileSync(at(`demo/dist/${page}`), html);
+}
 console.log('built demo/dist');
 
 const i = process.argv.indexOf('--serve');
