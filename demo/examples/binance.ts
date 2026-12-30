@@ -5,13 +5,13 @@ import type { Page } from './page';
 interface Pair {
   id: string; name: string; quote: string; digits: number; tick: number;
   last: number; open: number; high: number; low: number; change: number; traded: number; volume: number | null;
-  bid: number | null; ask: number | null; size: number | null; at: number | null;
+  bid: number; ask: number; size: number; at: number | null;
 }
 
 // Binance's servers for market data only: they take no key and know nothing of accounts
-const REST = 'https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI', STREAM = 'wss://data-stream.binance.vision/ws';
-/** Trades and bids come for this many of the busiest pairs. A connection takes 1,024 streams, and each pair has two. */
-const BUSIEST = 400;
+const REST = 'https://data-api.binance.vision/api/v3/ticker', STREAM = 'wss://data-stream.binance.vision/ws';
+/** A connection takes 1,024 streams, and each pair has two: its trades, and the best bid and ask. */
+const STREAMS = 1000;
 const QUOTES = ['USDT', 'USDC', 'FDUSD', 'TUSD', 'USD1', 'BTC', 'ETH', 'BNB', 'TRY', 'EUR', 'BRL', 'JPY', 'MXN', 'ARS', 'COP', 'CZK', 'PLN', 'RON', 'UAH', 'ZAR', 'IDR', 'DOGE', 'TRX', 'XRP', 'SOL', 'DAI', 'GBP', 'AUD', 'EURI', 'U', 'USD', 'RLUSD', 'USDS', 'KZT', 'AED', 'THB'];
 
 const whole = new Intl.NumberFormat('en');
@@ -21,7 +21,9 @@ const decimals = (...prices: string[]) => Math.max(...prices.map((p) => p.replac
 
 export function start(host: HTMLElement, page: Page) {
   const pairs = new Map<string, Pair>();
-  let socket: WebSocket | null = null, timer = 0, tries = 0, over = false, held = false, heard = 0;
+  /** Pairs whose bid and ask came from a stream. */
+  const quoted = new Set<string>();
+  let sockets: WebSocket[] = [], timer = 0, tries = 0, over = false, held = false, heard = 0;
 
   const price = (p: any) => (p.value == null ? '' : p.value.toFixed(p.data?.digits ?? 2));
   const options: GridOptions<Pair> = {
@@ -35,9 +37,9 @@ export function start(host: HTMLElement, page: Page) {
       { field: 'change', headerName: '24h change', aggFunc: 'avg', cellClassRules: { up: (p) => p.value > 0, down: (p) => p.value < 0 }, valueFormatter: (p) => (p.value == null ? '' : `${Number(p.value).toFixed(2)}%`) },
       { field: 'bid', enableCellChangeFlash: true, valueFormatter: price },
       { field: 'ask', enableCellChangeFlash: true, valueFormatter: price },
-      { colId: 'spread', headerName: 'Spread', width: 100, valueGetter: ({ data: d }) => (d?.bid && d.ask ? ((d.ask - d.bid) / d.ask) * 100 : null), valueFormatter: (p) => (p.value == null ? '' : `${p.value.toFixed(3)}%`) },
+      { colId: 'spread', headerName: 'Spread', width: 100, valueGetter: ({ data: d }) => (d && d.ask > 0 ? ((d.ask - d.bid) / d.ask) * 100 : null), valueFormatter: (p) => (p.value == null ? '' : `${p.value.toFixed(3)}%`) },
       { field: 'size', headerName: 'Last amount', valueFormatter: (p) => (p.value == null ? '' : amount.format(p.value)) },
-      { field: 'at', headerName: 'Last trade', filter: false, valueFormatter: (p) => (p.value == null ? '' : new Date(p.value).toLocaleTimeString()) },
+      { field: 'at', headerName: 'Last trade', filter: false, valueFormatter: (p) => (p.value != null ? new Date(p.value).toLocaleTimeString() : p.data ? 'earlier' : '') },
       { field: 'low', headerName: '24h low', valueFormatter: price },
       { field: 'high', headerName: '24h high', valueFormatter: price },
       { field: 'volume', headerName: '24h volume', width: 150, sort: 'desc', aggFunc: 'sum', valueFormatter: (p) => (p.value == null ? '' : `$${short.format(p.value)}`) },
@@ -46,7 +48,7 @@ export function start(host: HTMLElement, page: Page) {
     autoGroupColumnDef: { headerName: 'Pair', field: 'name', width: 190, pinned: 'left', type: [], filter: 'agTextColumnFilter' },
     suppressAggFuncInHeader: true,
     cellSelection: true,
-    onGridPreDestroyed: () => { over = true; clearTimeout(timer); clearInterval(counter); socket?.close(); },
+    onGridPreDestroyed: () => { over = true; clearTimeout(timer); clearInterval(counter); hangUp(); },
   };
   const api = createGrid(host, options);
 
@@ -76,20 +78,24 @@ export function start(host: HTMLElement, page: Page) {
       update(x.s, { last: Number(x.c), open: Number(x.o), high: Number(x.h), low: Number(x.l), traded, volume: rate === null ? null : traded * rate });
     }
     else if (m.e === 'trade') update(m.s, { last: Number(m.p), size: Number(m.q), at: m.T });
-    else if (m.b !== undefined) update(m.s, { bid: Number(m.b), ask: Number(m.a) });
+    else if (m.b !== undefined) { quoted.add(m.s); update(m.s, { bid: Number(m.b), ask: Number(m.a) }); }
   }
 
-  async function load(): Promise<void> {
-    const answer = await fetch(REST);
+  async function get(what: string): Promise<any[]> {
+    const answer = await fetch(`${REST}/${what}`);
     if (!answer.ok) throw new Error(`Binance answered ${answer.status}`);
-    const all: any[] = await answer.json(), now = Date.now();
+    return answer.json();
+  }
+  async function load(): Promise<void> {
+    const all = await get('24hr'), now = Date.now();
     pairs.clear();
+    quoted.clear();
     // pairs that are not traded any more are still in the list, with an old time or without trades
     for (const x of all) if (x.count > 0 && now - x.closeTime < 3_600_000) {
       const quote = QUOTES.filter((q) => x.symbol.endsWith(q) && x.symbol !== q).sort((a, b) => b.length - a.length)[0] ?? '';
       const base = x.symbol.slice(0, x.symbol.length - quote.length), last = Number(x.lastPrice), open = Number(x.openPrice);
       pairs.set(x.symbol, { id: x.symbol, name: quote ? `${base}/${quote}` : base, quote, digits: decimals(x.lastPrice, x.openPrice, x.highPrice, x.lowPrice), tick: 0,
-        last, open, high: Number(x.highPrice), low: Number(x.lowPrice), change: open > 0 ? (last / open - 1) * 100 : 0, traded: Number(x.quoteVolume), volume: null, bid: null, ask: null, size: null, at: null });
+        last, open, high: Number(x.highPrice), low: Number(x.lowPrice), change: open > 0 ? (last / open - 1) * 100 : 0, traded: Number(x.quoteVolume), volume: null, bid: Number(x.bidPrice), ask: Number(x.askPrice), size: Number(x.lastQty), at: null });
     }
     for (const p of pairs.values()) { const rate = dollars(p.quote); p.volume = rate === null ? null : p.traded * rate; }
   }
@@ -101,32 +107,44 @@ export function start(host: HTMLElement, page: Page) {
       api.setGridOption('rowData', [...pairs.values()]);
       api.setGridOption('loading', false);
     } catch { again(); return; }
-    const ws = socket = new WebSocket(STREAM);
-    ws.onopen = () => {
-      const busiest = [...pairs.values()].sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0)).slice(0, BUSIEST).map((p) => p.id.toLowerCase());
-      // longer messages, or more than five a second, and it hangs up
-      const streams = ['!miniTicker@arr', ...busiest.flatMap((id) => [`${id}@trade`, `${id}@bookTicker`])];
-      const ask = (from: number) => {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        ws.send(JSON.stringify({ method: 'SUBSCRIBE', id: from, params: streams.slice(from, from + 200) }));
-        if (from + 200 < streams.length) setTimeout(ask, 300, from + 200);
-      };
-      ask(0);
+    const streams = ['!miniTicker@arr', ...[...pairs.keys()].flatMap((id) => [`${id.toLowerCase()}@trade`, `${id.toLowerCase()}@bookTicker`])];
+    for (let i = 0; i < streams.length; i += STREAMS) sockets.push(listen(streams.slice(i, i + STREAMS)));
+    // a stream only tells of changes: what changed before it was there is asked for once more
+    timer = window.setTimeout(async () => {
+      const all = await get('bookTicker').catch(() => []);
+      if (!over) for (const x of all) if (!quoted.has(x.symbol)) update(x.symbol, { bid: Number(x.bidPrice), ask: Number(x.askPrice) });
+    }, 4000);
+  }
+  function listen(streams: string[]): WebSocket {
+    const ws = new WebSocket(STREAM);
+    // longer messages, or more than five a second, and it hangs up
+    const ask = (from: number) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ method: 'SUBSCRIBE', id: from, params: streams.slice(from, from + 200) }));
+      if (from + 200 < streams.length) setTimeout(ask, 300, from + 200);
     };
+    ws.onopen = () => ask(0);
     ws.onmessage = ({ data }) => { heard++; tries = 0; hear(JSON.parse(data)); };
     // it hangs up after a day in any case
-    ws.onclose = () => { if (socket === ws) again(); };
+    ws.onclose = () => { if (sockets.includes(ws)) again(); };
+    return ws;
+  }
+  function hangUp(): void {
+    const all = sockets;
+    sockets = [];
+    for (const ws of all) ws.close();
   }
   function again(): void {
     if (over) return;
-    socket = null;
+    hangUp();
+    clearTimeout(timer);
     const wait = Math.min(30, 2 ** tries++);
     page.note(`Binance does not answer. Some countries and networks block it. Trying again in ${wait === 1 ? 'a second' : `${wait} seconds`}.`);
     timer = window.setTimeout(connect, wait * 1000);
   }
 
   const counter = setInterval(() => {
-    if (socket?.readyState === WebSocket.OPEN) page.note(`${whole.format(pairs.size)} pairs, ${whole.format(heard)} messages in the last second. Trades and bids are of the ${BUSIEST} busiest. The data comes straight from Binance to your browser; gridstart is not connected with them.`);
+    if (sockets.some((ws) => ws.readyState === WebSocket.OPEN)) page.note(`${whole.format(pairs.size)} pairs, ${whole.format(heard)} messages in the last second. The data comes straight from Binance to your browser; gridstart is not connected with them.`);
     heard = 0;
   }, 1000);
 
