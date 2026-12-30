@@ -849,6 +849,17 @@ export const EVENTS = [
 export type EventName = (typeof EVENTS)[number];
 type Handlers<T> = { [E in EventName as `on${Capitalize<E>}`]?: GridListener<T> };
 
+export interface IsGroupOpenByDefaultParams<T = any> {
+  api: GridApi<T>;
+  context: any;
+  rowNode: RowNode<T>;
+  /** The column the group is made of, if there is one. */
+  rowGroupColumn: Column<T> | undefined;
+  level: number;
+  field: string | null;
+  key: string;
+}
+
 export interface GridOptions<T = any> extends Handlers<T> {
   columnDefs?: (ColDef<T> | ColGroupDef<T>)[] | null;
   defaultColDef?: ColDef<T>;
@@ -1074,6 +1085,20 @@ export interface GridOptions<T = any> extends Handlers<T> {
   groupHideColumnsUntilExpanded?: boolean;
   /** Rows without a value stay next to the groups rather than in one called "(Blanks)". */
   groupAllowUnbalanced?: boolean;
+  /** Which groups are open at first, one by one, in place of `groupDefaultExpanded`. */
+  isGroupOpenByDefault?: (params: IsGroupOpenByDefaultParams<T>) => boolean;
+  /** The rows make up a tree. It takes one of the three below to say how. */
+  treeData?: boolean;
+  /** The keys on the way to a row, its own last. Groups stand in for rows that are missing on the way. */
+  getDataPath?: (data: T) => string[];
+  /** The field with the rows in a row. */
+  treeDataChildrenField?: string;
+  /** The field with the id of the row that a row is in. Takes `getRowId`. */
+  treeDataParentIdField?: string;
+  /** With 'custom', the page has columns with `showRowGroup` for the tree. */
+  treeDataDisplayType?: 'auto' | 'custom';
+  /** Of what is in a row that passes the filters, only show what passes too. */
+  excludeChildrenWhenTreeDataFiltering?: boolean;
   /** Rows open to show their detail below them: another grid, unless `detailCellRenderer` has something else there. */
   masterDetail?: boolean;
   /** Which rows do; without it all of them. */

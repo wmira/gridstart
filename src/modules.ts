@@ -9,6 +9,7 @@ export const AllEnterpriseModule = { moduleName: 'AllEnterprise' };
 export const SetFilterModule = { moduleName: 'SetFilter' };
 export const ColumnMenuModule = { moduleName: 'ColumnMenu' };
 export const ContextMenuModule = { moduleName: 'ContextMenu' };
+export const TreeDataModule = { moduleName: 'TreeData' };
 export const CsvExportModule = { moduleName: 'CsvExport' };
 export const ExcelExportModule = { moduleName: 'ExcelExport' };
 /** Whether the page registered one of AG Grid Enterprise's modules, or all of them, which bring things nobody has to ask for. */

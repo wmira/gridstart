@@ -100,7 +100,7 @@ function sheet(grid: Grid, book: Book, params: ExcelExportParams): Sheet {
   };
 
   // where the groups themselves are not among the rows there is nothing to open
-  const outlined = !params.suppressRowOutline && !params.skipRowGroups && !grid.options.groupHideOpenParents && grid.groupColumns.length > 0;
+  const outlined = !params.suppressRowOutline && !params.skipRowGroups && !grid.options.groupHideOpenParents && grid.grouped;
   const closed = (n: RowNode) => opening === 'collapsed' || (opening === 'match' && !n.expanded);
 
   write<ExcelRow[]>(grid, params, {

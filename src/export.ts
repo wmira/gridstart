@@ -43,19 +43,19 @@ export class Reader {
     if (processRowGroupCallback && node.group && (wide || column.isRowGroupDisplayed(node.rowGroupColumn?.colId ?? ''))) return { value: processRowGroupCallback({ ...this.common, column, node }) ?? '', text: null };
     const shown = grid.groupIn(node, column);
     const total = node.footer && node.tree === 0;
-    const value = () => (shown !== null ? (total ? null : shown.node.groupValue) : grid.view.editing.valueFor(node, column, valueFrom));
+    const value = () => (shown !== null ? (total ? null : grid.tree !== null ? column.treeValue(node) : shown.node.groupValue) : grid.view.editing.valueFor(node, column, valueFrom));
     if (processCellCallback) {
       const format = (v: any) => column.formatted(v, node) ?? v;
       return { value: processCellCallback({ ...this.common, accumulatedRowIndex, column, node, value: value(), type: this.type, parseValue: (v) => column.parse(node, v), formatValue: format }) ?? '', text: null };
     }
-    if (node.group && !total && (wide || column.colDef.showRowGroup === true)) {
+    if ((node.group || (grid.tree !== null && node.rowPinned === null)) && !total && (wide || column.colDef.showRowGroup === true)) {
       let path = '';
       for (let n: RowNode | null = node; n !== null && n.tree !== 0; n = n.parent) path = ` -> ${grid.titleOf(n)}${path}`;
       return { value: path, text: path };
     }
-    if (column.showsGroups && shown === null && (node.group || !column.ownValues)) return { value: '', text: null };
+    if (column.showsGroups && shown === null && (node.group || !column.ownValues) && (grid.tree === null || node.rowPinned !== null)) return { value: '', text: null };
     const v = value();
-    if (shown !== null) return { value: v ?? '', text: grid.titleOf(shown.node) };
+    if (shown !== null) return { value: v ?? '', text: grid.titleOf(grid.tree !== null ? node : shown.node) };
     return { value: v ?? '', text: column.colDef.useValueFormatterForExport === false ? null : column.formatted(v, node) };
   }
 }
@@ -88,7 +88,7 @@ export function write<C>(grid: Grid, params: ExportParams<C>, to: Writer<C>): vo
 
 function columnsOf(grid: Grid, { columnKeys, allColumns, skipRowGroups }: BaseExportParams): Column[] {
   const list = columnKeys?.length ? columnKeys.map((k) => grid.column(k)).filter((c) => c !== null)
-    : (allColumns && !grid.pivotMode ? grid.ordered() : grid.view.columns).filter((c) => !skipRowGroups || !c.auto);
+    : (allColumns && !grid.pivotMode ? grid.ordered() : grid.view.columns).filter((c) => !skipRowGroups || !c.auto || grid.tree !== null);
   return list.filter((c) => c.colId !== SELECTION_COLUMN);
 }
 

@@ -1,4 +1,4 @@
-import { detailOf, isDetail, type Engine } from './engine';
+import { detailOf, isDetail, nodeOf, type Engine } from './engine';
 import type { Grid } from './grid';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
@@ -108,14 +108,15 @@ export class Places<T = any> {
     let at = this.inner(first);
     const from = at;
     const lines = e.window(at, n);
+    const rowOf = (line: number) => (line < 0 ? e.ownerOf(nodeOf(line)) : line);
     let next = this.before(at);
     let i = 0;
     // it may begin with a detail
-    if (this.masters[next] === at && first === at + next + 1) { out[i++] = detailOf(lines[0]); next++; at++; }
+    if (this.masters[next] === at && first === at + next + 1) { out[i++] = detailOf(rowOf(lines[0])); next++; at++; }
     for (; i < n; at++) {
       const line = lines[at - from];
       out[i++] = line;
-      if (this.masters[next] === at) { next++; if (i < n) out[i++] = detailOf(line); }
+      if (this.masters[next] === at) { next++; if (i < n) out[i++] = detailOf(rowOf(line)); }
     }
     return out;
   }
@@ -126,8 +127,12 @@ export class Places<T = any> {
   positionOf(line: number): number {
     this.look();
     const e = this.grid.synced();
-    const at = e.positionOf(isDetail(line) ? line - detailOf(0) : line);
-    if (at < 0 || !isDetail(line)) return at < 0 ? -1 : this.outer(at);
+    if (!isDetail(line)) { const at = e.positionOf(line); return at < 0 ? -1 : this.outer(at); }
+    const row = line - detailOf(0);
+    const group = this.grid.tree === null ? 0 : e.headAt(row);
+    let at = e.positionOf(group > 0 ? -1 - group : row);
+    if (at < 0) return -1;
+    if (group > 0 && e.footAt(group) === 1) at++;
     return this.masters[this.before(at)] === at ? this.outer(at) + 1 : -1;
   }
 

@@ -77,7 +77,7 @@ export class GridApi<T = any> {
         if (line < 0) visit(-1 - line);
       }
     };
-    if (this.#grid.groupColumns.length > 0) visit(0);
+    if (this.#grid.grouped) visit(0);
     else for (const line of e.rowsOf(0)) callback(this.#grid.nodeAt(line), i++);
   }
   forEachNodeAfterFilterAndSort(callback: (node: RowNode<T>, index: number) => void): void {
@@ -351,6 +351,7 @@ export class GridApi<T = any> {
   addValueColumns(keys: ColKey<T>[]): void { this.setValueColumns([...this.getValueColumns(), ...this.#cols(keys)]); }
   removeValueColumns(keys: ColKey<T>[]): void { const gone = this.#cols(keys); this.setValueColumns(this.getValueColumns().filter((c) => !gone.includes(c))); }
   setRowNodeExpanded(node: RowNode<T>, expanded: boolean, expandParents = false): void {
+    if (!node) return;
     if (expandParents) for (let p = node.parent; p && p.level >= 0; p = p.parent) p.setExpanded(true);
     node.setExpanded(expanded);
   }

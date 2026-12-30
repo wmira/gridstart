@@ -20,6 +20,7 @@ export function sameChoice(a: SetFilterModel, b: SetFilterModel): boolean {
   const all = new Set(a.values);
   return b.values.every((v) => all.has(v));
 }
+const sameWay = (a: any, b: any): boolean => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((k, i) => k === b[i]);
 /** What the set filter goes by when the page does not say. */
 export function setParams(own: any): object {
   return own?.excelMode === 'windows' ? { buttons: ['apply', 'cancel'], closeOnApply: true } : own?.excelMode === 'mac' ? { buttons: ['reset'], debounceMs: 500 } : {};
@@ -50,6 +51,7 @@ export class Values<T = any> {
   private keyOf(value: any, node: RowNode<T> | null): Key {
     const { col, params } = this;
     const make = params.keyCreator ?? col.colDef.keyCreator;
+    if (!make && this.slot.trail !== null) { warnOnce(`the set filter on column "${col.colId}" needs a keyCreator, as its values are lists of keys`); return null; }
     if (make) return make({ ...this.slot.common, value, node, data: node?.data }) ?? null;
     if (value == null || value === '') return null;
     if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : dateText(value, col.dataType !== 'date');
@@ -59,14 +61,14 @@ export class Values<T = any> {
   }
   /** Every key a value stands for: an array stands for each thing in it. */
   private *read(value: any, node: RowNode<T> | null): Generator<[Key, any]> {
-    if (!Array.isArray(value)) { yield [this.keyOf(value, node), value]; return; }
+    if (!Array.isArray(value) || this.slot.trail !== null) { yield [this.keyOf(value, node), value]; return; }
     if (value.length === 0) yield [null, null];
     for (const v of value) yield [this.keyOf(v, node), v];
   }
   test(model: SetFilterModel): (value: any, node: any) => boolean {
     const on = new Set(model.values.map((k) => this.idOf(k)));
     return (value, node) => {
-      if (!Array.isArray(value)) return on.has(this.idOf(this.keyOf(value, node)));
+      if (!Array.isArray(value) || this.slot.trail !== null) return on.has(this.idOf(this.keyOf(value, node)));
       for (const [k] of this.read(value, node)) if (on.has(this.idOf(k))) return true;
       return false;
     };
@@ -104,6 +106,8 @@ export class Values<T = any> {
   private build(): void {
     if (this.built) return;
     const { params, filters: { grid } } = this;
+    if (this.slot.trail === 'tree') grid.synced();
+    if (this.built) return;
     if (this.given === null && params.values !== undefined && !this.loading) this.ask();
     if (this.loading) return;
     if (this.given !== null) for (const v of this.given) for (const [k, x] of this.read(v, null)) this.count(k, x);
@@ -142,6 +146,8 @@ export class Values<T = any> {
   recount(): void { if (this.built && this.given === null) { this.restart(); this.later(); } }
 
   private add(node: RowNode<T>): void {
+    // rows with others in them are not at the end of any way
+    if (this.slot.trail === 'tree' && this.filters.grid.tree!.at(node.row)?.filled !== false) { this.rows.delete(node); return; }
     const value = this.slot.value(node);
     this.rows.set(node, { value, ids: [...this.read(value, node)].map(([k, v]) => this.count(k, v)) });
   }
@@ -154,6 +160,7 @@ export class Values<T = any> {
     if (had) {
       const value = this.slot.value(node);
       if (value === had.value && typeof value !== 'object') return;
+      if (this.slot.trail === 'tree' && !this.filters.grid.tree!.at(node.row)?.filled && sameWay(value, had.value)) return;
       had.ids.forEach((id) => this.uncount(id));
     }
     this.add(node);
@@ -177,6 +184,10 @@ export class Values<T = any> {
   }
   private compare = (a: any, b: any): number => {
     if (a == null || b == null) return a == null ? (b == null ? 0 : -1) : 1;
+    if (Array.isArray(a) && Array.isArray(b) && this.slot.trail !== null) {
+      for (let i = 0; i < a.length && i < b.length; i++) { const d = this.compare(a[i], b[i]); if (d !== 0) return d; }
+      return a.length - b.length;
+    }
     if (typeof a === 'object' && !(a instanceof Date)) [a, b] = [this.format(a, ''), this.format(b, '')];
     return a < b ? -1 : a > b ? 1 : 0;
   };
@@ -224,7 +235,7 @@ export class Values<T = any> {
   /** A model without what there is not, and null if there is nothing left to filter by it. */
   accept(model: ColumnFilterModel): ColumnFilterModel | null {
     if (!isSet(model)) return null;
-    if (!this.ready) return model;
+    if (!this.ready || (this.slot.trail === 'tree' && this.entries.size === 0 && model.values.length > 0)) return model;
     const ids = new Set<Id>();
     for (const v of model.values) {
       const id = this.idOf(v === '' ? null : v ?? null);
@@ -261,6 +272,7 @@ export class Values<T = any> {
     const { treeListPathGetter: own } = this.params;
     const value = e.key === null ? null : e.value;
     if (own) return own(value) ?? [null];
+    if (this.slot.trail !== null && Array.isArray(value)) return value.map((k) => (k == null ? null : String(k)));
     if (value === null) return [null];
     const date = value instanceof Date ? value : this.col.dataType === 'dateString' ? readDate(value) : null;
     return date ? [String(date.getFullYear()), String(date.getMonth() + 1), pad(date.getDate())] : [String(value)];
@@ -276,7 +288,7 @@ export class Values<T = any> {
 }
 
 /** A line of the list: a value, a branch with values under it, or one that stands for others. */
-interface Item { id: string; kind: 'all' | 'add' | 'value'; text: string; entry: Entry | null; level: number; children: Item[] | null; open: boolean; /** The children there is something to see of. */ kept?: Item[] }
+interface Item { id: string; kind: 'all' | 'add' | 'value'; /** In a tree. */ key?: string | null; text: string; entry: Entry | null; level: number; children: Item[] | null; open: boolean; /** The children there is something to see of. */ kept?: Item[] }
 interface Line { el: HTMLElement; tick: Tick; box: HTMLElement; shown: string; twist: HTMLElement | null }
 
 /** The list of values to tick, with the input to look for them. */
@@ -462,7 +474,7 @@ export class SetForm implements FilterUi {
         const last = level === path.length - 1;
         let item = by.get(id);
         if (!item || (last && item.entry)) {
-          item = { id: item ? `${id}#${e.id}` : id, kind: 'value', text: values.pathText(key, level, path.slice(0, level)), entry: last ? e : null, level, children: last ? null : [], open: this.open.has(id) };
+          item = { id: item ? `${id}#${e.id}` : id, kind: 'value', key, text: values.pathText(key, level, path.slice(0, level)), entry: last ? e : null, level, children: last ? null : [], open: this.open.has(id) };
           by.set(item.id, item);
           into.push(item);
         }
@@ -474,7 +486,7 @@ export class SetForm implements FilterUi {
     this.roots = new Set(seen.flatMap((i) => this.under(i)).map((e) => e.id));
     if (looked === '') return seen;
     const cut = (all: Item[]): Item[] => all.flatMap((i) => {
-      if ((i.entry?.id !== null || this.excel) && this.matches(i.text)) return [i];
+      if ((i.key !== null || this.excel) && this.matches(i.text)) return [i];
       const children = i.children && cut(i.children);
       return children?.length ? [{ ...i, children }] : [];
     });

@@ -16,6 +16,7 @@ import { multiFilters, panels } from './panels';
 import { sticky } from './sticky';
 import { pages } from './pages';
 import { details } from './details';
+import { trees } from './trees';
 import { exports } from './exports';
 
 type Lib = { createGrid: (host: HTMLElement, options: any) => any };
@@ -288,6 +289,7 @@ Object.assign(globalThis, {
   entGroupEdits: (from: number) => groupEdits(LIBS, from, (globalThis as any).ONLY ? 1 : 6, 40),
   entExports: (from: number) => exports(LIBS, from, (globalThis as any).ONLY ? 1 : 24, 12, true),
   entExcel: (from: number) => exports(LIBS, from, (globalThis as any).ONLY ? 1 : 24, 12, true, true),
+  entTrees: (from: number) => trees(LIBS, from, (globalThis as any).ONLY ? 1 : 15, 30),
   entDetails: (from: number) => details(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 30),
   entPages: (from: number) => pages(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 40, true),
   entSticky: (from: number) => sticky(LIBS, from, (globalThis as any).ONLY ? 1 : 12, 40),

@@ -732,6 +732,8 @@ export class View<T = any> {
     return [...this.fixed.top, ...this.fixed.bottom, ...this.rows.filter((r): r is Row<T> => r !== undefined && r.pos >= 0).sort((a, b) => a.pos - b.pos)].map((r) => r.node!);
   }
 
+  /** Rows became groups or the other way round. */
+  turned(nodes: Set<RowNode<T>>): void { for (const r of this.everyRow()) if (nodes.has(r.node!)) r.version = -1; }
   redraw(nodes?: RowNode<T>[]): void {
     for (const r of this.everyRow()) if (!nodes || nodes.includes(r.node!)) r.version = -1;
     this.schedule();
@@ -813,7 +815,8 @@ export class View<T = any> {
     nodes.forEach((n, i) => {
       let r = this.byNode.get(n);
       const line = lines[i];
-      const version = isDetail(line) ? (n as DetailNode<T>).version : line >= 0 ? e.rowVersion[line] : e.nodeVersion[nodeOf(line)];
+      // a detail goes in and out with its master
+      const version = isDetail(line) ? (n as DetailNode<T>).version * 1000 + n.level : line >= 0 ? e.rowVersion[line] : e.nodeVersion[nodeOf(line)];
       const fresh = r === undefined;
       if (r === undefined) {
         r = this.spare.pop();
@@ -1219,6 +1222,8 @@ export class View<T = any> {
     el.classList.toggle('ag-row-footer', n.footer);
     el.classList.toggle('ag-row-grand-total', n.footer && level === -1);
     el.classList.toggle('ag-row-group', n.isExpandable());
+    el.classList.toggle('ag-row-group-expanded', n.isExpandable() && n.expanded);
+    el.classList.toggle('ag-row-group-contracted', n.isExpandable() && !n.expanded);
     if (n.isExpandable()) el.setAttribute('aria-expanded', String(n.expanded));
     else el.removeAttribute('aria-expanded');
     if (!options.rowClass && !options.getRowClass && !options.rowClassRules && !options.rowStyle && !options.getRowStyle) return;
@@ -1241,7 +1246,7 @@ export class View<T = any> {
     const { editing } = this;
     const value = editing.batch ? editing.shown(node, col) : col.value(node);
     const picked = d.cellRendererSelector?.(this.rendererParams(c, node, value));
-    const auto = this.showsAsGroup(col, picked) && (!col.showsGroups ? !node.group : shown !== null ? node.group || !col.ownValues || shown.whole : this.mastersIn(node, col) || c.group !== '' || (!node.group && col.ownValues) || hasInner(d.cellRendererParams));
+    const auto = this.showsAsGroup(col, picked) && (!col.showsGroups ? !node.group : shown !== null ? node.group || !col.ownValues || shown.whole : this.mastersIn(node, col) || c.group !== '' || (!node.group && (col.ownValues || this.grid.tree !== null)) || hasInner(d.cellRendererParams));
     this.markWaiting(c, node);
     const changed = force || auto || !(d.equals && c.value != null && value != null ? d.equals(c.value, value) : sameValue(c.value, value));
     c.value = value;
@@ -1396,12 +1401,12 @@ export class View<T = any> {
     const of = shown?.node ?? node;
     const whole = shown !== null && shown.whole && !of.footer;
     const label = shown === null ? (node.group ? '' : c.col.format(c.value, node))
-      : of.footer && params?.totalValueGetter ? String(params.totalValueGetter(params) ?? '') : grid.titleOf(of);
+      : of.footer && params?.totalValueGetter ? String(params.totalValueGetter(params) ?? '') : grid.titleOf(grid.tree !== null && !node.group ? node : of);
     // a master opens where it says nothing about its groups
     const master = shown === null && this.mastersIn(node, c.col);
     const open = (whole || master) && of.expanded;
     const expandable = master || (whole && of.isExpandable());
-    const count = whole && !params?.suppressCount ? `(${of.allChildrenCount})` : '';
+    const count = whole && !params?.suppressCount && !(grid.tree !== null && (of.allChildrenCount === null || (shown !== null && c.col.treeValue(of) === undefined))) ? `(${of.allChildrenCount})` : '';
     const level = params?.suppressPadding ? 0 : node.uiLevel;
     // what cannot be opened starts where the names of those that can do
     const leaf = !whole && !node.group && !master;
@@ -1450,7 +1455,7 @@ export class View<T = any> {
     counter.textContent = count;
     if (!inner) { this.dropComp(c); value.textContent = label; return; }
     const extra = own ?? picked?.params ?? params.innerRendererParams;
-    const told = { ...params, value: c.col === this.wideColumn ? params.value : shown !== null ? of.groupValue ?? null : node.group ? null : params.value, valueFormatted: shown === null ? params.valueFormatted : of.footer ? label : grid.nameOf(of) };
+    const told = { ...params, value: c.col === this.wideColumn ? params.value : grid.tree !== null ? params.value : shown !== null ? of.groupValue ?? null : node.group ? null : params.value, valueFormatted: shown === null ? params.valueFormatted : of.footer ? label : grid.nameOf(of) };
     this.make(c, value, inner, Object.assign(told, typeof extra === 'function' ? extra(told) : extra), remake);
   }
 

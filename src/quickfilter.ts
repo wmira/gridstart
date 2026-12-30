@@ -33,12 +33,12 @@ export class QuickFilter<T = any> {
   forget(node?: RowNode<T>): void { if (node) this.cache.delete(node); else this.cache = new WeakMap(); }
 
   /** Whether it goes by totals: what there is to see in pivot mode. */
-  get onTotals(): boolean { return (this.grid.pivotMode || this.grid.filtersGroups) && !this.grid.options.applyQuickFilterBeforePivotOrAgg; }
+  get onTotals(): boolean { return (this.grid.pivotMode || this.grid.totalsPass) && !this.grid.options.applyQuickFilterBeforePivotOrAgg; }
 
   private columns(): Column<T>[] {
     const { grid, onTotals } = this;
     const all = onTotals && grid.pivotMode ? grid.pivotColumnsMade : grid.columns;
-    const auto = [...all, ...grid.autoColumns.filter((c) => onTotals || c.ownValues)];
+    const auto = [...all, ...grid.autoColumns.filter((c) => onTotals || c.ownValues || grid.tree !== null)];
     return grid.options.includeHiddenColumnsInQuickFilter ? auto : auto.filter((c) => !c.hide || c.rowGroup);
   }
   private say(col: Column<T>, node: RowNode<T>, value: any): string | null {
@@ -52,7 +52,7 @@ export class QuickFilter<T = any> {
     return matcher ? matcher(parts, all.join('\n')) === true : parts.every((p) => all.some((t) => t.includes(p)));
   }
   rowTest(totals = false): ((node: RowNode<T>) => boolean) | null {
-    if (!this.on || this.onTotals !== totals) return null;
+    if (!this.on || (this.onTotals !== totals && this.grid.tree === null)) return null;
     const cols = this.columns();
     const read = (node: RowNode<T>) => cols.map((c) => this.say(c, node, this.filters.value(c, node)));
     if (!this.grid.options.cacheQuickFilter) return (node) => this.passes(() => read(node));
@@ -61,6 +61,12 @@ export class QuickFilter<T = any> {
       if (text === undefined) this.cache.set(node, text = read(node).filter((t) => t !== null).join('\n'));
       return this.passes(() => [text!]);
     };
+  }
+  /** The same for a group of a tree, whose totals count when filters look at these at all. */
+  groupTest(total: (node: RowNode<T>, c: Column<T>) => any): ((node: RowNode<T>) => boolean) | null {
+    if (!this.on) return null;
+    const cols = this.columns().filter((c) => c.aggFunc === null || this.onTotals);
+    return (node) => this.passes(() => cols.map((c) => this.say(c, node, c.aggFunc !== null ? total(node, c) : this.filters.value(c, node))));
   }
   totalTest(total: (n: number, c: Column<T>) => any): ((n: number) => boolean) | null {
     if (!this.on || !this.onTotals) return null;

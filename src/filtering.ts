@@ -9,6 +9,7 @@ import { Multi, MultiFloating } from './multifilter';
 import { cycle, type Popups } from './popup';
 import { QuickFilter } from './quickfilter';
 import { isSet, sameChoice, SetForm, setParams, Values } from './setfilter';
+import type { Place } from './tree';
 import type { ColumnFilterModel, FilterModel, MultiFilterDef, SimpleFilterModel } from './types';
 import { div } from './view';
 import { warnOnce } from './warn';
@@ -184,8 +185,15 @@ export class Slot<T = any> {
   value(node: RowNode<T>): any {
     const { col, def } = this;
     const own = def.filterValueGetter ?? col.colDef.filterValueGetter;
+    const { trail } = this;
+    if (trail !== null) return trail === 'tree' ? (node.row >= 0 ? col.grid.tree!.way(node.row) : node.getRoute()) ?? null : [...col.grid.groupWay(node), col.filterValue(node, own) ?? null];
     const v = col.filterValue(node, own);
     return col.dataType === 'object' && !own && this.kind !== 'set' ? col.format(v, node) : v;
+  }
+  /** What a list like that of the groups goes by instead of values: the way to a row in a tree, or by the groups it is in. */
+  get trail(): 'tree' | 'groups' | null {
+    if (this.kind !== 'set' || this.params.treeList !== true || !this.col.showsGroups) return null;
+    return this.col.grid.tree !== null ? 'tree' : this.col.grid.levels.length > 0 ? 'groups' : null;
   }
   /** The one that is changing now, in it or itself. */
   get moving(): Slot<T> | null { return this.filters.mover; }
@@ -529,7 +537,9 @@ export class Filters<T = any> {
     };
   }
   /** What a filter sees of a row. Objects are looked at the way they are shown. */
-  value(col: Column<T>, node: RowNode<T>): any {
+  value(col: Column<T>, node: RowNode<T>, own = false): any {
+    // only its own filter knows of ways
+    if (own && col.showsGroups) { const slot = this.slots.get(col.colId); if (slot && slot.trail !== null) return slot.value(node); }
     const v = col.filterValue(node);
     return col.dataType === 'object' && col.colDef.filter && !col.colDef.filterValueGetter && this.slots.get(col.colId)?.kind !== 'set' ? col.format(v, node) : v;
   }
@@ -600,8 +610,27 @@ export class Filters<T = any> {
       if (alwaysPassFilter?.(node) === true) return true;
       if (quick !== null && !quick(node)) return false;
       if (external !== undefined && !external(node)) return false;
-      for (const { col, test } of tests) if (!test(this.value(col, node), node)) return false;
+      for (const { col, test } of tests) if (!test(this.value(col, node, true), node)) return false;
       return true;
+    };
+  }
+
+  /** Whether a row in a tree passes, or with `total` a group of one, whose totals only count when filters look at these at all. */
+  treeTest(part: 'all' | 'totals' | 'rest', total?: (node: RowNode<T>, c: Column<T>) => any): ((node: RowNode<T>) => boolean) | null {
+    const { grid } = this;
+    const { onTotals } = this.quick;
+    const { alwaysPassFilter, doesExternalFilterPass, groupAggFiltering, context } = grid.options;
+    const may = part === 'totals' && typeof groupAggFiltering === 'function' ? groupAggFiltering : null;
+    const tests = this.tests().filter(({ col }) => part === 'all' || (col.aggFunc !== null) === (part === 'totals'));
+    const quick = part !== 'all' && onTotals !== (part === 'totals') ? null : total ? this.quick.groupTest(total) : this.quick.rowTest();
+    const external = part !== 'totals' && grid.externalFilter() ? doesExternalFilterPass : undefined;
+    if (tests.length === 0 && quick === null && external === undefined) return null;
+    return (node) => {
+      if (alwaysPassFilter?.(node) === true) return true;
+      if (may !== null && !may({ node, api: grid.api, context })) return false;
+      if (quick !== null && !quick(node)) return false;
+      if (external !== undefined && !external(node)) return false;
+      return tests.every(({ col, test }) => (total && col.aggFunc !== null ? grid.totalsPass && test(total(node, col), node) : test(this.value(col, node, true), node)));
     };
   }
 
@@ -610,15 +639,49 @@ export class Filters<T = any> {
   /** Whether a row passes everything but one filter, which may be one of several on its column. */
   others(slot: Slot<T>): (node: RowNode<T>) => boolean {
     const rest = this.rowTest(slot.col);
-    if (!slot.up) return rest;
-    const beside = slot.up.multi!.test(slot);
-    return (node) => beside(node) && rest(node);
+    const beside = slot.up?.multi!.test(slot);
+    const test = beside ? (node: RowNode<T>) => beside(node) && rest(node) : rest;
+    const { grid } = this;
+    const { tree } = grid;
+    if (tree === null) return test;
+    // in a tree it shows with those around it that pass
+    const e = grid.synced();
+    const known = new Map<Place, boolean>();
+    const passes = (at: Place): boolean => {
+      let is = known.get(at);
+      if (is === undefined) {
+        const node = at.row >= 0 ? grid.rows[at.row] : e.nodeAt(at) > 0 ? grid.groupNode(e.nodeAt(at)) : null;
+        known.set(at, is = node !== null && test(node));
+      }
+      return is;
+    };
+    return (node) => { const at = tree.at(node.row); return at !== null && tree.near(at, passes, grid.options.excludeChildrenWhenTreeDataFiltering !== true); };
   }
   /** All filters there are, with those in others instead of these. */
   private *each(): Generator<Slot<T>> { for (const s of this.slots.values()) if (s.multi) yield* s.multi.parts; else yield s; }
   private *valued(): Generator<Slot<T>> { for (const s of this.each()) if (s.values) yield s; }
   /** A row came, or says something else. */
-  rowIn(node: RowNode<T>): void { this.quick.forget(node); for (const s of this.valued()) s.values!.touch(node); }
+  rowIn(node: RowNode<T>): void {
+    this.quick.forget(node);
+    // where it goes in a tree is only known later
+    for (const s of this.valued()) if (s.trail === 'tree') this.unplaced.add(node); else s.values!.touch(node);
+  }
+  private unplaced = new Set<RowNode<T>>();
+  private grouped = '';
+  /** Rows are where they belong in the tree by now, or the groups are other ones. */
+  placed(): void {
+    const { grid, grid: { tree } } = this;
+    const grouped = tree !== null ? 'tree' : grid.levels.map((c) => c.colId).join();
+    const other = grouped !== this.grouped;
+    this.grouped = grouped;
+    if (tree !== null && tree.turned.size > 0) {
+      for (const row of tree.turned) { const node = grid.rows[row]; if (node && !node.destroyed) { this.quick.forget(node); this.unplaced.add(node); } }
+      tree.turned.clear();
+    }
+    if (!other && this.unplaced.size === 0) return;
+    for (const s of this.valued()) if (s.params.treeList === true && s.col.showsGroups) if (other) s.values!.recount(); else if (tree !== null) for (const node of this.unplaced) if (!node.destroyed) s.values!.touch(node);
+    this.unplaced.clear();
+  }
   rowOut(node: RowNode<T>): void { for (const s of this.valued()) s.values!.drop(node); }
   /** There are other values to choose from, so that a model may have some that are gone. */
   valuesMoved(slot: Slot<T>): void {

@@ -146,7 +146,7 @@ export class Selection<T = any> {
     node = this.itself(node);
     const f = this.rules.selectable;
     if (node.detail) return false;
-    if (!node.group) return node.destroyed || (this.marks[node.line] & BARRED) === 0;
+    if (!node.group || (!node.bare && !this.cascades)) return node.destroyed || (this.marks[node.row] & BARRED) === 0;
     if (f === undefined || node.tree === 0) return true;
     if (!this.cascades) return !!(f(node) ?? true);
     if (this.barred === 0) return true;
@@ -154,7 +154,7 @@ export class Selection<T = any> {
     const key = `${this.grid.flushes} ${this.terms}`;
     if (this.able.key !== key) {
       const groups = new Uint8Array(e.nodeCount);
-      this.marks.forEach((m, row) => { if (m === 0 || m === CHOSEN) groups[e.homeOf(row)] = 1; });
+      this.marks.forEach((m, row) => { if ((m === 0 || m === CHOSEN) && this.grid.nodeAt(row).group === false) groups[e.homeOf(row)] = 1; });
       for (let g = groups.length - 1; g > 0; g--) groups[e.parentOf(g)] |= groups[g];
       this.able = { key, groups };
     }
@@ -193,9 +193,11 @@ export class Selection<T = any> {
     const e = this.grid.synced();
     const on = new Uint32Array(e.nodeCount);
     const off = new Uint32Array(e.nodeCount);
-    const { marks } = this;
+    const { marks, grid: { tree } } = this;
     for (let row = 0; row < marks.length; row++) {
       const m = marks[row];
+      // what is at the head of a group is what the rows in it are
+      if (tree !== null && m !== GONE && tree.at(row)?.filled !== false) continue;
       if (m === CHOSEN) on[e.homeOf(row)]++;
       else if (m === 0) off[e.homeOf(row)]++;
     }
@@ -231,10 +233,10 @@ export class Selection<T = any> {
   private flip(node: RowNode<T>, on: boolean): void {
     if (on) this.chosen.add(node);
     else this.chosen.delete(node);
-    if (!node.group) {
-      this.marks[node.line] ^= CHOSEN;
+    if (!node.bare) {
+      this.marks[node.row] ^= CHOSEN;
       this.rowsChosen += on ? 1 : -1;
-      if (this.grid.selectionColumn?.sort) this.grid.park(node.line);
+      if (this.grid.selectionColumn?.sort) this.grid.park(node.row);
     }
   }
 
@@ -329,7 +331,7 @@ export class Selection<T = any> {
 
   /** Tells of groups that are selected, partly selected or not since their rows changed. True if there were any. */
   private roll(source: SelectionSource, event: Event | null = null): boolean {
-    if (!this.cascades || this.grid.groupColumns.length === 0) return false;
+    if (!this.cascades || !this.grid.grouped) return false;
     const e = this.grid.synced();
     if (this.rowsChosen === 0 && this.told.length === 0) return false;
     let any = false;
@@ -548,12 +550,12 @@ export class Selection<T = any> {
   // ── rows that come, go and change ────────────────────────────────────────────────────────────
 
   rowAdded(node: RowNode<T>): void {
-    if (node.line >= this.marks.length) {
+    if (node.row >= this.marks.length) {
       const next = new Uint8Array(Math.max(1024, this.marks.length * 2)).fill(GONE);
       next.set(this.marks);
       this.marks = next;
     }
-    this.marks[node.line] = 0;
+    this.marks[node.row] = 0;
     this.version++;
     this.terms++;
     this.rowChanged(node);
@@ -563,19 +565,20 @@ export class Selection<T = any> {
 
   rowDropped(node: RowNode<T>): void {
     this.partly.delete(node);
-    const m = this.marks[node.line];
+    const m = this.marks[node.row];
     if (m === BARRED) this.barred--;
     if (m === CHOSEN) { this.rowsChosen--; this.chosen.delete(node); this.lost = true; }
-    this.marks[node.line] = GONE;
+    this.marks[node.row] = GONE;
     this.version++;
     this.terms++;
-    if (this.rules.mode !== null && this.grid.groupColumns.length > 0) this.stale = true;
+    if (this.rules.mode !== null && this.grid.grouped) this.stale = true;
   }
 
   /** All rows are about to be replaced by others. */
   reset(): void {
     // whatever groups come next have nothing to do with these
     this.told = new Uint8Array(0);
+    this.unheaded.clear();
     if (this.chosen.size === 0) return;
     for (const node of this.nodes()) this.put(node, false, 'api');
     this.changed('rowDataChanged');
@@ -587,12 +590,12 @@ export class Selection<T = any> {
     this.asOne(() => {
       if (this.lost) this.changed('rowDataChanged');
       this.lost = false;
-      const grouped = this.grid.groupColumns.length > 0;
+      const { grouped } = this.grid;
       this.busy = true;
       try {
         if (grouped && this.any) this.grid.synced();
         // groups that are no more are not asked about, and not told of one by one
-        if (this.dropGroups((g) => g.destroyed, false) > 0) this.changed('rowGroupChanged');
+        if (this.dropGroups((g) => g.destroyed, false) > 0) this.changed(this.grid.tree !== null ? 'rowDataChanged' : 'rowGroupChanged');
         if (this.recheckThese(this.news.splice(0).filter((node) => !node.destroyed)) > 0) this.changed('selectableChanged');
       } finally { this.busy = false; }
       if (this.owed) { this.owed = false; this.follow(); }
@@ -603,9 +606,9 @@ export class Selection<T = any> {
   private recheck(node: RowNode<T>): boolean {
     const f = this.rules.selectable;
     const barred = f !== undefined && !(f(node) ?? true);
-    if (barred === ((this.marks[node.line] & BARRED) !== 0)) return false;
+    if (barred === ((this.marks[node.row] & BARRED) !== 0)) return false;
     const off = barred && this.put(node, false, 'selectableChanged');
-    this.marks[node.line] ^= BARRED;
+    this.marks[node.row] ^= BARRED;
     this.terms++;
     this.barred += barred ? 1 : -1;
     this.touch();
@@ -628,17 +631,17 @@ export class Selection<T = any> {
   private recheckThese(rows: RowNode<T>[]): number {
     const { grid } = this;
     const { selectable } = this.rules;
-    const groups = !this.cascades && selectable !== undefined ? [...this.chosen].filter((g) => g.group) : [];
-    if (grid.groupColumns.length > 0 && this.chosen.size > 0 && rows.length + groups.length > 1) {
+    const groups = !this.cascades && selectable !== undefined ? [...this.chosen].filter((g) => g.bare) : [];
+    if (grid.grouped && this.chosen.size > 0 && rows.length + groups.length > 1) {
       const e = grid.synced();
       const rank = new Map<number, number>([[0, Infinity]]);
       const walk = (node: number): void => { for (const kid of e.groupsIn(node)) { walk(kid); rank.set(kid, rank.size); } };
       walk(0);
-      const place = new Map([...groups, ...rows].map((n) => [n, n.group ? [rank.get(n.tree) ?? 0, -1] : [rank.get(e.homeOf(n.line)) ?? 0, e.orderOf(n.line)]]));
+      const place = new Map([...groups, ...rows].map((n) => [n, n.group ? [rank.get(n.tree) ?? 0, -1] : [rank.get(e.homeOf(n.row)) ?? 0, e.orderOf(n.row)]]));
       rows = [...groups, ...rows].sort((a, b) => { const [p, q] = [place.get(a)!, place.get(b)!]; return p[0] - q[0] || p[1] - q[1]; });
     } else rows = [...groups, ...rows];
     let n = 0;
-    for (const node of rows) n += Number(node.group ? !this.isSelectable(node) && this.put(node, false, 'selectableChanged') : this.recheck(node));
+    for (const node of rows) n += Number(node.bare ? !this.isSelectable(node) && this.put(node, false, 'selectableChanged') : this.recheck(node));
     return n;
   }
 
@@ -646,7 +649,7 @@ export class Selection<T = any> {
     let n = 0;
     if (this.chosen.size === this.rowsChosen) return n;
     for (const g of this.nodes()) {
-      if (!g.group || !when(g)) continue;
+      if (!g.bare || !when(g)) continue;
       n++;
       if (loud) this.put(g, false, 'selectableChanged');
       else this.chosen.delete(g);
@@ -671,12 +674,58 @@ export class Selection<T = any> {
   }
   groupEnded(node: number): void { if (node < this.told.length) this.told[node] = NONE; }
 
+  /** A group has another row at its head. What it was said to be was said of the one before. */
+  headChanged(group: number, was: RowNode<T>): void {
+    if (this.rules.mode === null) return;
+    const state = this.told[group] ?? NONE;
+    if (was.row >= 0 && !this.unheaded.has(was)) this.unheaded.set(was, state);
+    if (state === NONE) return;
+    this.told[group] = NONE;
+    this.stale = true;
+  }
+  /** A row went from the head of one group to that of another. */
+  headMoved(row: RowNode<T>, from: number, to: number): void {
+    // the group it comes from may have another row already, and that row's state
+    const left = this.unheaded.get(row);
+    this.unheaded.delete(row);
+    if (left === undefined && from === to) return;
+    const state = left ?? this.told[from] ?? NONE;
+    if (state === NONE) return;
+    if (to >= this.told.length) this.told = grownTo(this.told, to + 1);
+    this.told[to] = state;
+    if (left === undefined) this.told[from] = NONE;
+    this.stale = true;
+  }
+  /** Leaves what comes of it to the next `settle`. */
+  whenSettled(change: () => void): void {
+    const was = this.busy;
+    this.busy = true;
+    try { change(); } finally { this.busy = was; }
+  }
+  /** Rows that were at the head of a group until just now, and what they were said to be. */
+  private readonly unheaded = new Map<RowNode<T>, number>();
   /** Rows have been filed, so groups may have other ones, or none left. */
   follow(): void {
     this.stale = false;
     if (this.rules.mode === null) return;
     if (this.busy) { this.owed = true; return; }
-    if (this.cascades) { if (this.roll('rowGroupChanged')) this.changed('rowGroupChanged'); return; }
+    if (this.cascades) {
+      let n = 0;
+      // a row that is a group now is what the rows in it are
+      if (this.grid.tree !== null) for (const node of [...this.chosen]) if (node.group) {
+        this.flip(node, false);
+        this.touch();
+        if (node.tree >= this.told.length) this.told = grownTo(this.told, node.tree + 1);
+        this.told[node.tree] = ALL;
+        n++;
+      }
+      if (this.roll('rowGroupChanged')) n++;
+      for (const [node, state] of this.unheaded) if (state !== NONE && !node.destroyed && !node.group) { this.say(node, 'rowGroupChanged', null); n++; }
+      this.unheaded.clear();
+      if (n > 0) this.changed('rowGroupChanged');
+      return;
+    }
+    this.unheaded.clear();
     if (this.chosen.size === this.rowsChosen) return;
     this.asOne(() => {
       if (this.dropGroups((g) => g.destroyed, false) > 0) this.changed('rowGroupChanged');
@@ -689,7 +738,7 @@ export class Selection<T = any> {
   /** Whether the grid needs a column of its own for them. */
   get ownColumn(): boolean {
     const { mode, boxes, headerBox, boxesInGroupColumn } = this.rules;
-    return mode !== null && (!!boxes || headerBox) && !(boxesInGroupColumn && this.grid.groupColumns.length > 0);
+    return mode !== null && (!!boxes || headerBox) && !(boxesInGroupColumn && this.grid.grouped);
   }
 
   /** Whether cells of a column have a checkbox, or who decides that row by row. */
@@ -740,7 +789,7 @@ export class Selection<T = any> {
         if (m === CHOSEN) on++;
         else off++;
       }
-    if (!this.cascades && grid.groupColumns.length > 0)
+    if (!this.cascades && grid.grouped)
       for (let node = 1; node < e.nodeCount && (on === 0 || off === 0); node++) {
         if (which === 'all' ? !e.isAlive(node) : e.sizeOf(node) === 0) continue;
         const g = grid.groupNode(node);

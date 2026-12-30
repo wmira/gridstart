@@ -162,6 +162,7 @@ export class Column<T = any> {
   dataValue(node: RowNode<T>): any {
     const { colDef, path } = this;
     if (this.valueColumn !== null && node.rowPinned === null) return this.valueColumn.dataValue(node);
+    if (this.grid.tree !== null && this.showsGroups && node.rowPinned === null && !node.detail) return this.treeValue(node);
     if (node.data == null) return undefined;
     if (colDef.valueGetter)
       return colDef.valueGetter({ ...this.params(node), getValue: (id) => this.grid.column(id)?.dataValue(node) ?? null });
@@ -175,9 +176,18 @@ export class Column<T = any> {
     return v;
   }
 
+  /** What a column that shows a tree has for a line: what the page says, or else its key. */
+  treeValue(node: RowNode<T>): any {
+    const { valueGetter, field } = this.colDef;
+    if (valueGetter) return valueGetter({ ...this.params(node), getValue: (id) => this.grid.column(id)?.dataValue(node) ?? null });
+    // numbers that rows only got for want of an id say nothing
+    if (field === undefined || node.data == null) return this.grid.tree!.form === 'paths' || this.grid.options.getRowId ? node.key : undefined;
+    return (this.path ?? [field]).reduce((v: any, k) => v?.[k], node.data);
+  }
+
   /** What an edit starts from: a row's value, or the plain total of a group whether or not it shows. */
   held(node: RowNode<T>): any {
-    if (!node.group) return this.dataValue(node);
+    if (!node.group || (!node.bare && this.aggFunc === null)) return this.dataValue(node);
     const v = node.aggData?.[this.colId];
     return v instanceof AggResult ? v.value : v;
   }
@@ -188,10 +198,12 @@ export class Column<T = any> {
   value(node: RowNode<T>): any {
     if (this.showsGroups) {
       const shown = this.grid.groupIn(node, this);
-      if (shown !== null) return shown.node.tree === 0 ? null : shown.node.groupValue;
+      if (shown !== null) return shown.node.tree === 0 ? null : this.grid.tree !== null ? this.treeValue(node.footer ? shown.node : node) : shown.node.groupValue;
       return node.group ? undefined : this.dataValue(node);
     }
     if (!node.group) return this.dataValue(node);
+    // a row at the head of a group has values of its own
+    if (this.grid.tree !== null && (node.blank || !(this.colId in (node.aggData ?? {})))) return this.dataValue(node);
     if (node.blank) return undefined;
     if (this.pivotKeys !== null) return this.grid.pivotValue(node, this);
     return this.aggFunc !== null || this.grid.rowAgg >= 0 ? node.aggData?.[this.colId] : undefined;
@@ -230,6 +242,9 @@ export class Column<T = any> {
     if (colDef.refData) return colDef.refData[value] ?? '';
     // a type has nothing to say about a total that is not there
     if (value == null) return this.formats && !(node?.group && (this.valueColumn ?? this).aggFunc !== null) ? '' : null;
+    // functions that make totals can make anything
+    const { aggFunc } = this.valueColumn ?? this;
+    if (this.dataType === 'number' && node?.group && typeof value === 'string' && aggFunc !== null && aggFunc !== 'first' && aggFunc !== 'last') return null;
     // numbers of groups may come as objects, and how many there are is a number for any type
     if (this.dataType === 'number' && !(node?.group && typeof value === 'object') && (typeof value !== 'number' || Number.isNaN(value)) && !(node?.group && typeof value === 'bigint')) return 'Invalid Number';
     if (value instanceof Date && this.dataType === 'date')
@@ -288,7 +303,7 @@ export class Column<T = any> {
   }
   private yes(what: boolean | EditableCallback<T> | undefined, node: RowNode<T>): boolean { return typeof what === 'function' ? what(this.params(node)) === true : what === true; }
   isCellEditable(node: RowNode<T>): boolean {
-    if (node.group) return this.total !== 'group' && this.yes(this.colDef.groupRowEditable, node) && planFor(this) !== null;
+    if (node.bare) return this.total !== 'group' && this.yes(this.colDef.groupRowEditable, node) && planFor(this) !== null;
     return !this.service && this.yes(this.colDef.editable, node);
   }
   /** Whether a new value for a group goes on to the rows in it, which code may ask for where people cannot edit. */
@@ -299,7 +314,7 @@ export class Column<T = any> {
   takes(node: RowNode<T>, newValue: any): boolean {
     if (this.valueColumn !== null) return this.valueColumn.takes(node, newValue);
     // with a setter of the page's own it is that which knows
-    if (!node.group && !this.colDef.valueSetter && this.dataValue(node) === newValue) return false;
+    if (!node.bare && !this.colDef.valueSetter && this.dataValue(node) === newValue) return false;
     if (this.fits(newValue)) return true;
     warnOnce(`a ${typeof newValue} is no ${this.dataType} for column "${this.colId}"; the cell stays as it is`);
     return false;
@@ -391,7 +406,7 @@ export class Column<T = any> {
   /** The header's text: "sum(Price)" for a totalled column while grouping or pivoting. */
   title(location: HeaderLocation = 'header'): string {
     const name = this.nameAt(location);
-    const f = this.pivotKeys !== null ? (this.aggInTitle ? this.valueColumn?.aggFunc ?? null : null) : this.showsGroups || !(this.grid.pivotMode || this.grid.groupColumns.length > 0) ? null : this.aggFunc;
+    const f = this.pivotKeys !== null ? (this.aggInTitle ? this.valueColumn?.aggFunc ?? null : null) : this.showsGroups || !(this.grid.pivotMode || this.grid.grouped) ? null : this.aggFunc;
     if (f === null || this.grid.options.suppressAggFuncInHeader) return name;
     return `${typeof f === 'string' ? f : 'func'}(${name})`;
   }

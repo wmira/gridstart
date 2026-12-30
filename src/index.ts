@@ -12,6 +12,6 @@ export { GridApi } from './api';
 export { Column } from './columns';
 export { distributeGroupValue } from './groupedit';
 export { ColumnGroup } from './groups';
-export { AllCommunityModule, AllEnterpriseModule, ColumnMenuModule, ContextMenuModule, CsvExportModule, ExcelExportModule, ModuleRegistry, SetFilterModule } from './modules';
+export { AllCommunityModule, AllEnterpriseModule, ColumnMenuModule, ContextMenuModule, CsvExportModule, ExcelExportModule, ModuleRegistry, SetFilterModule, TreeDataModule } from './modules';
 export { RowNode } from './node';
 export type * from './types';

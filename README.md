@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 178 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 186 KB gzipped.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -65,6 +65,8 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
   `groupAggFiltering`, `groupMaintainOrder`, `initialGroupOrderComparator`, and `getAggregatedChildren`.
 - **Editing groups**: `groupRowEditable` and `groupRowValueSetter` share a new total among the rows: evenly, by
   percentage, by increment or as it is, with `precision`, or with a function of yours. Paste, fill and undo work on them.
+- **Tree data**: by `getDataPath`, `treeDataParentIdField` or `treeDataChildrenField`, with totals, filters,
+  selection, details, exports and everything else groups have. Moving a row takes what is in it along.
 - **Pivoting**: `pivotMode` with any number of `pivot` and value columns. Result columns appear and go as keys do,
   and their totals tick like any other. Sorting by a result column, `pivotComparator`, `pivotSort`, row totals and
   group totals, `pivotDefaultExpanded`, `pivotMaxGeneratedColumns`, `enableStrictPivotColumnOrder`,
@@ -103,7 +105,7 @@ Unsupported options and column properties log one warning each, so a page says w
 `enableFilterHandlers` and with it the new filters panel, pictures in the headers and footers of Excel sheets, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
-animation, tree data, other row models, string expressions, framework wrappers, a
+animation, row dragging, other row models, string expressions, framework wrappers, a
 published build.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
@@ -180,6 +182,9 @@ Compared with Enterprise:
 - `accumulatedRowIndex` counts rows. AG Grid gives the number of the column.
 - In a set filter, the open branches, the focus and the state of the Apply button survive a change of the values. AG Grid
   closes the branches, drops the focus and leaves the button as it was.
+- Tree data: filters on totals compare the totals on screen, as numbers. AG Grid compares those from before the last
+  change unless `suppressAggFilteredOnly` or `groupAggFiltering` is set, and `count` and `avg` totals as objects, where 4 is not 4.
+- Tree data: whether a hidden row starts with its details open is settled when it arrives, not when it first shows.
 - A tree's Select All is half ticked when only some of the values under it are chosen, also those other filters hide.
   AG Grid goes by what it drew before.
 - In Excel files, `data.type` of content of your own counts, content above the header is frozen with it, total rows go
