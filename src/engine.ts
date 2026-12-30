@@ -948,6 +948,16 @@ export class Engine {
     return s === undefined || s.compare !== null ? 0 : s.dir * keyOf(this.filed[0][row]);
   }
 
+  /** Which of two rows the sorting puts first, also where a filter hides one. */
+  compareRows(a: number, b: number): number {
+    for (const { value, compare, dir } of this.rowSorts) {
+      const [x, y] = [value(a), value(b)];
+      const c = compare === null ? compareValues(x, y) : Number(compare(x, y, a, b)) || 0;
+      if (c !== 0) return c * dir;
+    }
+    return 0;
+  }
+
   /** Orders two rows whose primary keys are equal by the values they were filed with. */
   private tie(a: number, b: number, sorts = this.rowSorts, filed = this.filed): number {
     for (let j = 0; j < sorts.length; j++) {
@@ -1850,6 +1860,8 @@ export class Engine {
   /** Whether it shows a header, and where it shows its total row. */
   hasHead(node: number): boolean { return this.head[node] === 1; }
   footAt(node: number): number { return this.foot[node]; }
+  /** The same as if it were open. */
+  footOpen(node: number): number { return node === 0 ? this.foot[0] : this.layout.foot(node); }
   /** Whether a line is the first one in a group, total rows aside: that is where the label of a hidden header goes. */
   isFirstIn(node: number, line: number): boolean {
     for (let at = line >= 0 ? this.groupOf(this.rowLeaf[line]) : this.parent[nodeOf(line)], first = line; ; at = this.parent[at]) {

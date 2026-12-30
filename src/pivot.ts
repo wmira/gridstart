@@ -85,6 +85,9 @@ export function buildPivot<T>(grid: Grid<T>, engine: Engine, before: PivotResult
       if (value) {
         def.pivotValueColumn = value;
         def.valueFormatter = value.formatter;
+        // pinned rows have what is in their data by the name of the column, as it is
+        const field = def.field = id.replace(/^PivotRowTotal_/, '');
+        def.valueGetter = ({ data }) => (data as any)?.[field];
       }
       if (show) def.columnGroupShow = show;
       if (totalled) def.pivotTotalColumnIds = totalled;

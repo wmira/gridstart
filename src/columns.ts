@@ -161,7 +161,7 @@ export class Column<T = any> {
   /** The value a row holds in this column, whatever is on display. */
   dataValue(node: RowNode<T>): any {
     const { colDef, path } = this;
-    if (this.valueColumn !== null) return this.valueColumn.dataValue(node);
+    if (this.valueColumn !== null && node.rowPinned === null) return this.valueColumn.dataValue(node);
     if (node.data == null) return undefined;
     if (colDef.valueGetter)
       return colDef.valueGetter({ ...this.params(node), getValue: (id) => this.grid.column(id)?.dataValue(node) ?? null });
@@ -187,8 +187,8 @@ export class Column<T = any> {
   /** The value a line shows: a row's own, or a group's total. */
   value(node: RowNode<T>): any {
     if (this.showsGroups) {
-      const shown = this.grid.shownIn(node, this);
-      if (shown !== null && (node.group || !this.ownValues)) return shown.node.tree === 0 ? null : shown.node.groupValue;
+      const shown = this.grid.groupIn(node, this);
+      if (shown !== null) return shown.node.tree === 0 ? null : shown.node.groupValue;
       return node.group ? undefined : this.dataValue(node);
     }
     if (!node.group) return this.dataValue(node);
@@ -228,7 +228,8 @@ export class Column<T = any> {
       return text == null ? (Array.isArray(value) ? value.join(', ') : null) : String(text);
     }
     if (colDef.refData) return colDef.refData[value] ?? '';
-    if (value == null) return this.formats ? '' : null;
+    // a type has nothing to say about a total that is not there
+    if (value == null) return this.formats && !(node?.group && (this.valueColumn ?? this).aggFunc !== null) ? '' : null;
     // numbers of groups may come as objects, and how many there are is a number for any type
     if (this.dataType === 'number' && !(node?.group && typeof value === 'object') && (typeof value !== 'number' || Number.isNaN(value)) && !(node?.group && typeof value === 'bigint')) return 'Invalid Number';
     if (value instanceof Date && this.dataType === 'date')
@@ -388,10 +389,11 @@ export class Column<T = any> {
   }
 
   /** The header's text: "sum(Price)" for a totalled column while grouping or pivoting. */
-  title(): string {
+  title(location: HeaderLocation = 'header'): string {
+    const name = this.nameAt(location);
     const f = this.pivotKeys !== null ? (this.aggInTitle ? this.valueColumn?.aggFunc ?? null : null) : this.showsGroups || !(this.grid.pivotMode || this.grid.groupColumns.length > 0) ? null : this.aggFunc;
-    if (f === null || this.grid.options.suppressAggFuncInHeader) return this.name;
-    return `${typeof f === 'string' ? f : 'func'}(${this.name})`;
+    if (f === null || this.grid.options.suppressAggFuncInHeader) return name;
+    return `${typeof f === 'string' ? f : 'func'}(${name})`;
   }
 
   state(): ColumnState {

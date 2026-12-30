@@ -202,6 +202,8 @@ export interface ColDef<T = any, V = any> {
   /** Keeps the column at one side while the others scroll; `true` is the left one. */
   pinned?: boolean | 'left' | 'right' | null;
   initialPinned?: boolean | 'left' | 'right';
+  /** Keeps its header to one row next to groups, in exports too. */
+  suppressSpanHeaderHeight?: boolean;
   /** Nobody can pin or unpin it by dragging, and it stays pinned however narrow the grid gets. */
   lockPinned?: boolean;
   /** Keeps it before or after all others. */
@@ -590,6 +592,46 @@ export interface PostProcessPopupParams<T = any> extends GridCommon<T> {
   mouseEvent?: MouseEvent | null;
 }
 
+export type ProcessCellForExportParams<T = any> = ProcessCellParams<T>;
+export interface ProcessHeaderForExportParams<T = any> extends GridCommon<T> { column: Column<T> }
+export interface ProcessGroupHeaderForExportParams<T = any> extends GridCommon<T> { columnGroup: ColumnGroup<T> }
+export interface ProcessRowGroupForExportParams<T = any> extends GridCommon<T> { node: RowNode<T>; column?: Column<T> }
+export interface ShouldRowBeSkippedParams<T = any> extends GridCommon<T> { node: RowNode<T> }
+export interface BaseExportParams {
+  /** All columns, hidden ones too, and not only those on display. */
+  allColumns?: boolean;
+  columnKeys?: ColKey[];
+  /** Only the rows at these places. */
+  rowPositions?: { rowIndex: number; rowPinned?: 'top' | 'bottom' | null }[];
+  fileName?: string | ((params: GridCommon) => string);
+  /** All rows as they came, or those the filters let through in the order they are sorted in. */
+  exportedRows?: 'all' | 'filteredAndSorted';
+  onlySelected?: boolean;
+  /** Selected rows wherever they are, even in closed groups. */
+  onlySelectedAllPages?: boolean;
+  skipColumnGroupHeaders?: boolean;
+  skipColumnHeaders?: boolean;
+  skipRowGroups?: boolean;
+  skipPinnedTop?: boolean;
+  skipPinnedBottom?: boolean;
+  /** Whether what waits in a batch, or is in an editor, counts. */
+  valueFrom?: 'data' | 'batch' | 'edit';
+  shouldRowBeSkipped?(params: ShouldRowBeSkippedParams): boolean;
+  processCellCallback?(params: ProcessCellForExportParams): any;
+  processHeaderCallback?(params: ProcessHeaderForExportParams): string;
+  processGroupHeaderCallback?(params: ProcessGroupHeaderForExportParams): string;
+  processRowGroupCallback?(params: ProcessRowGroupForExportParams): string;
+}
+export interface ExportParams<C> extends BaseExportParams {
+  prependContent?: C;
+  appendContent?: C;
+  getCustomContentBelowRow?: (params: ProcessRowGroupForExportParams) => C | undefined;
+}
+export interface CsvCellData { value: string | null }
+export interface CsvCell { data: CsvCellData; /** How many more columns it takes. */ mergeAcross?: number }
+export type CsvCustomContent = CsvCell[][] | string;
+export interface CsvExportParams extends ExportParams<CsvCustomContent> { columnSeparator?: string; suppressQuotes?: boolean }
+
 export type HeaderLocation = 'columnDrop' | 'columnToolPanel' | 'csv' | 'filterToolPanel' | 'header' | null;
 export interface HeaderValueGetterParams<T = any> extends GridCommon<T> { colDef: ColDef<T> | ColGroupDef<T>; column?: Column<T> | null; columnGroup?: ColumnGroup<T> | null; providedColumnGroup: ColumnGroup<T> | null; location: HeaderLocation }
 export type ToolPanelClass<T = any> = string | string[] | ((params: GridCommon<T> & { column: Column<T> | null; columnGroup: ColumnGroup<T> | null; colDef: ColDef<T> | null; colGroupDef: ColGroupDef<T> | null }) => string | string[] | undefined);
@@ -765,6 +807,9 @@ export interface GridOptions<T = any> extends Handlers<T> {
   /** Rows of cells as they were copied. Null pastes nothing. */
   processDataFromClipboard?: (params: GridCommon<T> & { data: string[][] }) => string[][] | null;
   /** Gets copied text in place of the clipboard. */
+  defaultCsvExportParams?: CsvExportParams;
+  /** Takes the export to CSV off the menu and out of the API. */
+  suppressCsvExport?: boolean;
   sendToClipboard?: (params: GridCommon<T> & { data: string }) => void;
   /** Edits raise `cellEditRequest` and leave the data as it is. */
   readOnlyEdit?: boolean;

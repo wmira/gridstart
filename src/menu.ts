@@ -293,6 +293,8 @@ function named<T>(grid: Grid<T>, name: string, about: About<T>): Entry<T> | null
     case 'copyWithHeaders': return act(name, 'Copy with Headers', 'copy', () => clipboard.copy({ includeHeaders: true }));
     case 'copyWithGroupHeaders': return act(name, 'Copy with Group Headers', 'copy', () => clipboard.copy({ includeHeaders: true, includeGroupHeaders: true }));
     case 'cut': return grid.options.suppressCutToClipboard ? null : act(name, 'Cut', 'cut', () => clipboard.cut('ui'), { shortcut: say('ctrlX', 'Ctrl+X'), disabled: !clipboard.cuts });
+    case 'export': return { name: say(name, 'Export'), icon: icon('save'), subMenu: ['csvExport'] };
+    case 'csvExport': return grid.options.suppressCsvExport ? null : act(name, 'CSV Export', 'csv', () => grid.api.exportDataAsCsv());
     case 'paste': return act(name, 'Paste', 'paste', () => clipboard.pasteFromApi(), { shortcut: say('ctrlV', 'Ctrl+V'), disabled: !clipboard.reads || !(c && about.node && c.isCellEditable(about.node)) });
   }
   warnOnce(`menu item "${name}" is not supported yet`);

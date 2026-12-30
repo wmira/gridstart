@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 165 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 168 KB gzipped.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -41,6 +41,8 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
 - **Master/detail**: `masterDetail` with `isRowMaster`, `isMasterOpenByDefault`, details that are grids or renderers of
   your own, templates, `detailRowHeight` and `detailRowAutoHeight`, the three refresh strategies, `keepDetailRows`,
   `getDetailGridInfo` and `masterSelects`. Open masters stick above their detail, and arrows and Tab go in and out of it.
+- **CSV export**: `exportDataAsCsv` and `getDataAsCsv` with all their params, `defaultCsvExportParams`,
+  `suppressCsvExport`, `useValueFormatterForExport`, groups, totals and pivots, and the entry in the context menu.
 - **Sorting**: click a header, shift-click for more columns, Enter on a focused header, custom comparators.
 - **Filtering**: text, number and date filters with AND/OR, in popups, in floating filters under the headers and by API;
   buttons, `debounceMs`, `closeOnApply`, `readOnly`, `filterOptions` of your own, filter components of your own,
@@ -94,7 +96,7 @@ Unsupported options and column properties log one warning each, so a page says w
 
 ## Not there yet
 
-`enableFilterHandlers` and with it the new filters panel, the export entries of the context menu, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
+`enableFilterHandlers` and with it the new filters panel, export to Excel, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
 animation, tree data, other row models, string expressions, framework wrappers, a
@@ -130,9 +132,13 @@ their rows stay in memory until the grouping changes, and so do pivot keys until
 - From the first row of a later page, Arrow Up and Shift+Tab go to the rows pinned above and the header. In AG Grid they
   go nowhere.
 - A row pinned to the top shows below the header also when there are no other rows. AG Grid leaves it behind the header.
+- `rowPositions` for an export may name pinned rows that are not there. AG Grid throws.
 
 Compared with Enterprise:
 
+- `onlySelectedAllPages` exports rows of closed groups in the order they have in the grid, not in that they were selected in.
+- A pinned grand total and rows from `pinnedTopRowData` or `pinnedBottomRowData` show together. AG Grid drops those rows.
+- With `groupHideParentOfSingleChild`, a pivot without row groups keeps its one row of totals when there is one row of data.
 - With `groupAllowUnbalanced` and several group columns, each row says which group it is in where AG Grid leaves that blank.
 - With `groupHideParentOfSingleChild` on its own, a page that starts inside a group does not repeat that group's header.
 - A grand total from another page takes the room of one row, without an empty one after the last.

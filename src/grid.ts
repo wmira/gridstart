@@ -34,7 +34,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   cellSelection enableRangeSelection suppressMultiRangeSelection enableRangeHandle enableFillHandle fillHandleDirection fillOperation suppressClearOnFillReduction
   copyHeadersToClipboard copyGroupHeadersToClipboard clipboardDelimiter suppressCopyRowsToClipboard suppressCutToClipboard suppressClipboardPaste
   suppressClipboardApi suppressLastEmptyLineOnPaste processCellForClipboard processHeaderForClipboard processGroupHeaderForClipboard
-  processCellFromClipboard processDataFromClipboard sendToClipboard readOnlyEdit statusBar
+  processCellFromClipboard processDataFromClipboard sendToClipboard defaultCsvExportParams readOnlyEdit statusBar
   editType singleClickEdit suppressClickEdit suppressStartEditOnTab stopEditingWhenCellsLoseFocus enterNavigatesVerticallyAfterEdit enableCellEditingOnBackspace
   invalidEditValueMode getFullRowEditValidationErrors undoRedoCellEditing undoRedoCellEditingLimit
   pagination paginationPageSize paginationPageSizeSelector paginationAutoPageSize paginateChildRows suppressPaginationPanel paginationPanels paginationNumberFormatter
@@ -110,7 +110,9 @@ export class Grid<T = any> {
   private places: Record<'defined' | 'made', { col: Column<T>; at: number }[]> = { defined: [], made: [] };
   get autoColumn(): Column<T> | null { return this.autoColumns[0] ?? null; }
   /** Every column that shows groups. */
-  get showing(): Column<T>[] { return this.options.groupDisplayType === 'custom' ? this.columns.filter((c) => c.showsGroups) : this.autoColumns; }
+  get showing(): Column<T>[] { return this.ownShow ? this.columns.filter((c) => c.showsGroups) : this.autoColumns; }
+  /** Whether the page has columns of its own for groups. Pivot mode does without them. */
+  get ownShow(): boolean { return !this.pivotMode && this.options.groupDisplayType === 'custom'; }
   /** Whether each level of groups has a column of its own. */
   get multiColumn(): boolean { return this.options.groupHideOpenParents === true || this.options.groupDisplayType === 'multipleColumns'; }
   /** Whether group rows go across all columns. */
@@ -867,7 +869,7 @@ export class Grid<T = any> {
     for (const c of all) {
       c.index = -1;
       if (c === this.selectionColumn) { if (totals || !c.hide) alone = c; continue; }
-      if (c.auto ? this.tucked(c) : totals ? c.aggFunc === null && !c.showsGroups : c.hide) continue;
+      if (c.auto ? this.tucked(c) : totals ? c.aggFunc === null : c.hide) continue;
       if (alone !== null) { laneOf(alone).push(alone); alone = null; }
       laneOf(c).push(c);
     }
@@ -1027,7 +1029,7 @@ export class Grid<T = any> {
   /** Has the group columns that the groups and the options ask for. True if there are other ones now. */
   private makeAutos(redefine = false): boolean {
     const had = this.autoColumns;
-    const wanted: (Column<T> | null)[] = this.groupColumns.length === 0 || this.groupRows ? [] : this.multiColumn ? this.groupColumns : this.options.groupDisplayType === 'custom' ? [] : [null];
+    const wanted: (Column<T> | null)[] = this.groupColumns.length === 0 || this.groupRows || this.ownShow ? [] : this.multiColumn ? this.groupColumns : [null];
     const next = wanted.map((by) => {
       const id = by === null ? AUTO_COLUMN : `${AUTO_COLUMN}-${by.colId}`;
       const known = had.find((c) => c.colId === id);
@@ -1089,10 +1091,15 @@ export class Grid<T = any> {
     const e = this.synced();
     for (let at = node.parent; at !== null && at.tree !== 0; at = at.parent) {
       if (!c.shows(at.rowGroupColumn)) continue;
-      if (hide && !node.footer && !e.hasHead(at.tree) && e.isFirstIn(at.tree, node.line)) return { node: at, whole: true };
+      if (hide && !node.footer && e.isFirstIn(at.tree, node.line)) return { node: at, whole: true };
       return again ? { node: at, whole: false } : null;
     }
     return null;
+  }
+  /** The group whose value a group column has in a row, unless the row has one of its own there. */
+  groupIn(node: RowNode<T>, c: Column<T>): { node: RowNode<T>; whole: boolean } | null {
+    const shown = this.shownIn(node, c);
+    return shown !== null && (node.group || shown.whole || !c.ownValues) ? shown : null;
   }
   /** What a group is called where groups are shown. */
   labelOf(node: RowNode<T>): string { return this.nameOf(node) ?? String(node.groupValue ?? ''); }

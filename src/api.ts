@@ -4,7 +4,8 @@ import { ColumnGroup, inner } from './groups';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, setWidths } from './widths';
-import type { ColumnChooserParams, DetailGridInfo, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
+import { csv, saveCsv } from './export';
+import type { ColumnChooserParams, CsvExportParams, DetailGridInfo, SideBarDef, ApplyColumnStateParams, AutoSizeColumnsParams, CellPosition, CellRange, CellRangeParams, CopyParams, CopyRowsParams, EditingCellPosition, ICellEditorComp, ICellEditorValidationError, IStatusPanelComp, ColDef, ColGroupDef, ColKey, ColumnFilterModel, ColumnState, EventName, FilterModel, GridEvent, GridListener, GridOptions, IAggFunc, RowDataTransaction, RowNodeTransaction, SelectAllMode, SelectionSource, SizeColumnsToFitParams } from './types';
 
 type Keys<T> = ColKey<T> | ColKey<T>[];
 
@@ -149,6 +150,9 @@ export class GridApi<T = any> {
   addCellRange(params: CellRangeParams<T>): void { this.#grid.view.ranges.add(params); }
   clearCellSelection(): void { this.#grid.view.ranges.clear(); }
   clearRangeSelection(): void { this.clearCellSelection(); }
+  /** What `exportDataAsCsv` puts in the file. */
+  getDataAsCsv(params?: CsvExportParams): string { return csv(this.#grid, { ...this.#grid.options.defaultCsvExportParams, ...params }); }
+  exportDataAsCsv(params?: CsvExportParams): void { saveCsv(this.#grid, params); }
   copyToClipboard(params?: CopyParams): void { this.#grid.view.clipboard.copy(params); }
   cutToClipboard(_params?: CopyParams, source: 'api' | 'ui' = 'api'): void { this.#grid.view.clipboard.cut(source); }
   copySelectedRowsToClipboard(params?: CopyRowsParams<T>): void { this.#grid.view.clipboard.copyRows(params); }
