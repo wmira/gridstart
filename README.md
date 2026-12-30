@@ -302,6 +302,17 @@ How long the page is blocked by a pivot into 20 columns by 3 values, one run of 
 | 1,000 changed rows | 2.6 ms | 3.2 ms |
 | Sort by a result column | 2.3 ms | 2.2 ms |
 
+What the grids keep in memory next to the page's own rows of 10 columns, after a full garbage collection, one run of
+`node bench/memory.mjs`:
+
+| | 100,000 rows | 1,000,000 rows |
+|---|---|---|
+| AG Grid Community | 25 MB | 216 MB |
+| gridstart | 19 MB | 162 MB |
+| gridstart, two group levels with 6 totals | 25 MB | 206 MB |
+
+Sorting, filtering, scrolling and ticking add little to that, and `destroy()` gives it back.
+
 ## License
 
 [MIT](LICENSE). The themes start from the parameter values of AG Grid Community, also MIT: see
