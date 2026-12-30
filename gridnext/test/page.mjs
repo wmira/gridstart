@@ -23,24 +23,24 @@ try {
   const codes = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, End: 35, Home: 36, PageDown: 34, Delete: 46, F2: 113 };
   const press = async (key, modifiers = 0) => { const p = { key, code: key, windowsVirtualKeyCode: codes[key], modifiers }; await tab.send('Input.dispatchKeyEvent', { type: 'keyDown', ...p, ...(key === 'Enter' ? { text: '\r' } : {}) }); await tab.send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); await settle(); };
   const type = async (text) => { for (const c of text) { await tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key: c, text: c }); await tab.send('Input.dispatchKeyEvent', { type: 'keyUp', key: c }); } await settle(); };
-  const row = (key) => $(`grid.get(['${key}']).then((r) => r[0])`), chosen = () => $('t.chosen()'), typing = () => $(`document.activeElement.matches('input,select') ? document.activeElement.value : null`);
+  const row = (key) => $(`grid.get(['${key}']).then((r) => r[0])`), chosen = () => $('t.chosen()'), typing = () => $(`document.activeElement.matches('.gn-edit:not(.gn-idle)') ? document.activeElement.value : null`);
   await settle();
 
   // cells of the page
   is('cells of the page', await $('t.wrong()'), { cells: 14, bad: [] });
-  const button = await $(`(() => { const r = [...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('R3:')).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  const button = await $(`(() => { const r = [...document.querySelectorAll('.gn-cell button')].find((b) => b.textContent.startsWith('R3:')).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
   await click(...button);
   is('a click in a cell of the page', await $('clicks'), ['R3']);
   await $('t.tick(true)');
-  for (let k = 0; k < 15; k++) { await $(`document.querySelector('[tabindex]').scrollTop += ${k % 2 ? 217 : 1931}`); await sleep(40); is('cells while it ticks and scrolls', (await $('t.wrong()')).bad, []); }
+  for (let k = 0; k < 15; k++) { await $(`document.querySelector('.gn-scroll').scrollTop += ${k % 2 ? 217 : 1931}`); await sleep(40); is('cells while it ticks and scrolls', (await $('t.wrong()')).bad, []); }
   await $('t.tick(false)');
   is('cells after ticking', (await $('t.wrong()')).bad, []);
   await $(`grid.set({ sort: '-up' })`);
   is('cells after sorting', (await $('t.wrong()')).bad, []);
-  await $(`document.querySelector('[tabindex]').scrollLeft = 330`);
+  await $(`document.querySelector('.gn-scroll').scrollLeft = 330`);
   await sleep(50);
   is('cells after scrolling sideways', (await $('t.wrong()')).bad, []);
-  await $(`document.querySelector('[tabindex]').scrollLeft = 0; grid.set({ sort: 'price' }); grid.update(Array.from({ length: 5000 }, (_, i) => ({ id: 'R' + i, price: i * 2, up: i % 7 }))); grid.scrollTo(0)`);
+  await $(`document.querySelector('.gn-scroll').scrollLeft = 0; grid.set({ sort: 'price' }); grid.update(Array.from({ length: 5000 }, (_, i) => ({ id: 'R' + i, price: i * 2, up: i % 7 }))); grid.scrollTo(0)`);
   await settle();
 
   // the chosen cell
@@ -60,7 +60,7 @@ try {
   is('PageDown', await chosen(), 'R12 id');
   await $(`grid.update([{ id: 'R12', price: 5 }])`); await settle();
   is('it goes along with its row', await chosen(), 'R12 id');
-  await $(`grid.update([{ id: 'R12', price: 24 }]); document.querySelector('[tabindex]').scrollLeft = 0; grid.scrollTo(0)`); await settle();
+  await $(`grid.update([{ id: 'R12', price: 24 }]); document.querySelector('.gn-scroll').scrollLeft = 0; grid.scrollTo(0)`); await settle();
 
   // editing
   await on('R4', 'name', 2);
@@ -82,7 +82,8 @@ try {
   await on('R6', 'price'); await type('1,234.5'); await press('Enter');
   is('a number', (await row('R6')).price, 1234.5);
   await on('R7', 'price'); await type('abc'); await press('Enter');
-  is('no number', (await row('R7')).price, 14);
+  is('no number keeps the editor open', [await typing(), await $(`document.activeElement.classList.contains('gn-bad')`), (await row('R7')).price], ['abc', true, 14]);
+  await press('Escape');
   await on('R7', 'size'); await type('2k'); await press('Enter');
   is('parsed by the page', (await row('R7')).size, 2000);
   await on('R8', 'size'); await press('Delete');
@@ -93,10 +94,10 @@ try {
   is('not to be edited', [await typing(), await row('No')], [null, null]);
   await on('R9', 'name', 2); await type('Away'); await on('R11', 'id');
   is('a click elsewhere takes it', (await row('R9')).name, 'Away');
-  await on('R11', 'up'); await $(`document.querySelector('[tabindex]').focus()`); await press('Enter');
+  await on('R11', 'up'); await $(`document.querySelector('.gn-idle').focus()`); await press('Enter');
   is('Enter goes into a cell of the page', await $('document.activeElement.textContent'), 'R11: 4');
   await press('Escape');
-  is('and Escape out of it', await $('document.activeElement.tabIndex + document.activeElement.tagName'), '0DIV');
+  is('and Escape out of it', await $(`document.activeElement.matches('.gn-idle')`), true);
 
   // while the rows move
   await on('R10', 'name', 2);

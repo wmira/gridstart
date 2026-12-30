@@ -7,7 +7,7 @@ let refuse = false, timer = 0;
 const grid: Grid = createGrid(document.getElementById('grid')!, {
   key: 'id', data: rows, sort: 'price', worker: '/worker.js',
   columns: {
-    id: { type: 'text', pinned: true, width: 90 },
+    id: { type: 'text', pin: 'left', width: 90 },
     name: { type: 'text', edit: true },
     side: { type: 'text', edit: true, choices: ['Buy', 'Sell'] },
     price: { type: 'number', edit: true, format: (v) => v.toFixed(2), total: 'sum' },
@@ -21,7 +21,7 @@ const grid: Grid = createGrid(document.getElementById('grid')!, {
   },
   edited(e) { edits.push(e); return !refuse; },
 });
-const ring = () => { const el = [...document.querySelectorAll<HTMLElement>('div')].find((d) => d.style.border.startsWith('2px solid') && d.style.display === 'block'); return el ? el.getBoundingClientRect() : null; };
+const ring = () => { const el = document.querySelector<HTMLElement>('.gn-ring:not([hidden])'); return el ? el.getBoundingClientRect() : null; };
 Object.assign(globalThis, { ready: true, grid, edits, clicks, t: {
   refuse(on: boolean) { refuse = on; },
   /** Which cell the ring is around. */
@@ -34,7 +34,7 @@ Object.assign(globalThis, { ready: true, grid, edits, clicks, t: {
   /** Cells of the page that are not where they should be, or show something else than the data. */
   async wrong() {
     await grid.settled();
-    const cells = [...document.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().x > -5000), keys = cells.map((b) => b.textContent!.split(':')[0]);
+    const cells = [...document.querySelectorAll<HTMLElement>('.gn-cell button')].filter((b) => b.getBoundingClientRect().x > -5000), keys = cells.map((b) => b.textContent!.split(':')[0]);
     const bad: string[] = [];
     // all at one moment: the next frame may have moved them
     cells.forEach((b, i) => {

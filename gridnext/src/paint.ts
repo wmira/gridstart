@@ -1,186 +1,226 @@
 /** Draws a frame on a canvas. Only what is not there yet is drawn: scrolling moves what is, and other cells are compared by value. */
-import type { Frame } from './core';
+import { isDetail } from '../../src/engine';
+import type { Columns, Spot } from './columns';
+import { NOBOX, STUB, type Frame, type GroupLine } from './core';
+import type { Theme } from './theme';
 
-export interface Theme {
-  font: string; headFont: string; rowHeight: number; headHeight: number; padding: number;
-  back: string; text: string; line: string; head: string; headText: string; group: string; focus: string;
-}
-export const LIGHT: Theme = {
-  font: '13px system-ui, sans-serif', headFont: '600 13px system-ui, sans-serif', rowHeight: 28, headHeight: 34, padding: 10,
-  back: '#ffffff', text: '#1d2329', line: '#e6e9ec', head: '#f3f5f7', headText: '#1d2329', group: '#f8f9fb', focus: '#1f6feb',
-};
-
-export interface PaintColumn {
-  title: string; width: number; pinned: boolean; right: boolean;
-  format(value: any): string;
-  /** The color of a value's text, or nothing for the usual one. */
-  color?(value: any): string | undefined;
-  /** The page shows its values itself. */
-  html?: boolean;
-}
 export interface Scene {
   frame: Frame | null;
-  top: number; left: number; width: number; height: number;
+  top: number; spot: Spot; height: number;
   /** Pixels of the canvas to one of the page. */
   scale: number;
-  sort: string[]; names: string[];
+  /** Milliseconds, for what fades. */
+  now: number;
 }
+/** How a whole line looks, going by what is in some of its columns. */
+export interface LineLook { uses: number[]; back?(get: (column: number) => any): string | undefined; color?(get: (column: number) => any): string | undefined }
 type Pen = Pick<CanvasRenderingContext2D, 'save' | 'restore' | 'beginPath' | 'rect' | 'clip' | 'fillRect' | 'fillText' | 'measureText' | 'drawImage' | 'setTransform'>
-  & { font: string; fillStyle: any; textAlign: any; textBaseline: any; readonly canvas: any };
+  & { font: string; fillStyle: any; textAlign: any; textBaseline: any; globalAlpha: number; readonly canvas: any };
 
-/** Where columns are: the pinned ones first, the others moved by `left`. */
-export function placeColumns(columns: PaintColumn[], left: number): { x: number[]; pinned: number; all: number } {
-  const x: number[] = [];
-  let pinned = 0;
-  columns.forEach((c, i) => { if (c.pinned) { x[i] = pinned; pinned += c.width; } });
-  let at = pinned;
-  columns.forEach((c, i) => { if (!c.pinned) { x[i] = at - left; at += c.width; } });
-  return { x, pinned, all: at };
+/** What a value stands for on the canvas. */
+export function valueOf(frame: Frame, i: number, c: number, slot: number, bool: boolean): any {
+  const text = frame.texts[c];
+  if (text) return text[i];
+  const v = frame.numbers[i * frame.columns.length + slot];
+  return v !== v ? null : bool ? v === 1 : v;
 }
+export const labelOf = (g: GroupLine): string => (g.foot ? `Total ${g.key}`.trimEnd() : g.key || '(none)');
 
 /** What a line has on the canvas: null for a line that is there but whose values are not. */
-type Drawn = { group: string | null; values: any[] } | null;
+interface Drawn { key: string | null; look: string; values: any[]; levels: number[] }
+interface Todo { line: number; y: number; group: GroupLine | null; back: string; color: string; fresh: boolean; cells: number[]; values: any[]; levels: number[]; under: boolean; waits?: boolean }
+
+const FADE = 900, STEPS = 6, OPEN = '▾', SHUT = '▸';
 
 export class Painter {
-  private drawn = new Map<number, Drawn>();
-  private was: { top: number; left: number; width: number; height: number; scale: number; head: string } | null = null;
+  private drawn = new Map<number, Drawn | null>();
+  private was: { top: number; left: number; width: number; height: number; scale: number; shape: string } | null = null;
   private wide = 0;
+  /** Changed cells, with when that was and which color they have. */
+  private readonly lit = new Map<string, { at: number; color: string }>();
   /** Cells drawn, and lines without values, the last time. */
   cells = 0;
   blank = 0;
+  line: LineLook | null = null;
+  /** Rows with their details open, when rows have some, and how far in the sign for these is. */
+  details: { open: Set<string>; level: number } | null = null;
+  /** Draws cells as text that the page fills elsewhere. */
+  flat = false;
 
-  constructor(private readonly pen: Pen, private readonly theme: Theme, private readonly columns: PaintColumn[]) {}
+  /** `group` and `marks` are the numbers of the columns with groups and with marks for selecting. */
+  constructor(private readonly pen: Pen, private theme: Theme, private readonly columns: Columns, private readonly group: number, private readonly marks: number, private readonly grip = false) {}
 
   /** Draws all of it the next time. */
-  forget(): void { this.was = null; }
+  forget(theme = this.theme): void { this.was = null; this.wide = 0; this.theme = theme; }
+  /** Whether something is still fading. */
+  get fading(): boolean { for (const l of this.lit.values()) if (l.at !== Infinity) return true; return false; }
+  /** Lights a cell up. */
+  light(key: string, column: number, now: number, color = this.theme.flash): void { this.lit.set(`${column}|${key}`, { at: now, color }); }
+  /** Ends that. It is lit for good with `now` as Infinity. */
+  dim(key: string, column: number): void { this.lit.delete(`${column}|${key}`); }
+
+  private lookOf(frame: Frame, i: number, line: number): { back: string; color: string } {
+    const { theme } = this, look = this.line, plain = frame.groups[i] && !frame.groups[i].leaf ? theme.group : line % 2 === 1 ? theme.odd : theme.back;
+    if (frame.picked?.[i] === 1) return { back: theme.picked, color: theme.text };
+    if (look === null || frame.lines[i] < 0) return { back: plain, color: theme.text };
+    const get = (c: number) => { const k = frame.columns.indexOf(c); return k < 0 ? null : valueOf(frame, i, c, k, this.columns.at(c).kind === 'bool'); };
+    return { back: look.back?.(get) ?? plain, color: look.color?.(get) ?? theme.text };
+  }
 
   draw(scene: Scene): void {
-    const { pen, theme, columns } = this, { frame, top, left, width, height, scale } = scene;
-    const { rowHeight, headHeight } = theme, body = height - headHeight;
-    const { x, pinned } = placeColumns(columns, left);
-    const head = `${scene.sort}|${left}|${width}`;
+    const { pen, columns, theme } = this, { frame, top, spot, height, scale, now } = scene;
+    const { rowHeight } = theme, { width, left0: left } = spot;
     this.cells = this.blank = 0;
     pen.setTransform(scale, 0, 0, scale, 0, 0);
     pen.textBaseline = 'middle';
-    const was = this.was;
-    if (was === null || was.left !== left || was.width !== width || was.height !== height || was.scale !== scale) this.drawn.clear();
-    else if (was.top !== top) this.shift(was.top - top, width, body, was.top, scale);
-    if (was === null || was.head !== head) this.header(scene, x, pinned);
-    this.was = { top, left, width, height, scale, head };
+    const was = this.was, shown = columns.inView(spot), shape = `${spot.left},${spot.right},${shown.map((c) => `${c}:${spot.x[c] + (columns.at(c).side === null ? left : 0)}:${columns.at(c).width}`)}`;
+    if (was === null || was.left !== left || was.width !== width || was.height !== height || was.scale !== scale || was.shape !== shape) {
+      this.drawn.clear();
+      pen.fillStyle = theme.back;
+      pen.fillRect(0, 0, width, height);
+    } else if (was.top !== top) this.shift(was.top - top, width, height, was.top, scale);
+    this.was = { top, left, width, height, scale, shape };
 
-    const from = Math.floor(top / rowHeight), to = Math.ceil((top + body) / rowHeight);
+    const from = Math.floor(top / rowHeight), to = Math.ceil((top + height) / rowHeight);
     for (const line of this.drawn.keys()) if (line < from || line >= to) this.drawn.delete(line);
     if (frame === null) return;
     pen.font = theme.font;
     if (this.wide === 0) this.wide = pen.measureText('W').width;
-    const slot = new Map(frame.columns.map((c, k) => [c, k]));
-    const shown = columns.map((_, i) => i).filter((i) => (columns[i].pinned ? x[i] < width : x[i] + columns[i].width > pinned && x[i] < width));
+    for (const [id, { at }] of this.lit) if (now - at > FADE + 200) this.lit.delete(id);
+    const slot = new Map(frame.columns.map((c, k) => [c, k])), flashing = shown.some((c) => columns.at(c).flash);
+    const before = new Map<string, Drawn>();
+    if (flashing) for (const d of this.drawn.values()) if (d && d.key !== null) before.set(d.key, d);
 
     // what each line should have, and which of its cells have something else
-    const todo: { y: number; group: string | null; indent: number; fresh: boolean; cells: number[]; values: any[] }[] = [];
+    const todo: Todo[] = [];
     for (let line = from; line < to; line++) {
-      const i = line - frame.first, y = headHeight + line * rowHeight - top, old = this.drawn.get(line);
-      const there = i >= 0 && i < frame.lines.length;
-      if (!there) {
+      const i = line - frame.first, y = line * rowHeight - top, old = this.drawn.get(line);
+      if (i < 0 || i >= frame.lines.length) {
         if (line < frame.total) this.blank++;
         if (old === null) continue;
         this.drawn.set(line, null);
-        todo.push({ y, group: null, indent: 0, fresh: true, cells: [], values: [] });
+        todo.push({ line, y, group: null, back: theme.back, color: '', fresh: true, cells: [], values: [], levels: [], under: false });
         continue;
       }
-      const g = frame.groups[i], group = g ? `${g.open ? '▾' : '▸'}  ${g.key || '(none)'}  (${g.size.toLocaleString('en')})` : null;
-      const values: any[] = [], cells: number[] = [];
-      const fresh = old == null || (old.group === null) !== (group === null);
-      for (const c of shown) {
-        const k = slot.get(c);
-        const text = frame.texts[c];
-        // a column that is not in the frame has nothing to show yet
-        const v = k === undefined ? undefined : text ? text[i] : frame.numbers[i * frame.columns.length + k];
+      const detail = isDetail(frame.lines[i]), waits = !detail && frame.lines[i] >= STUB, group = frame.groups[i] ?? null, key = frame.keys[i];
+      const { back, color } = detail ? { back: theme.back, color: '' } : this.lookOf(frame, i, line), look = `${back}|${color}|${detail ? 'd' : group ? 'g' : waits ? 'w' : 'r'}`;
+      const values: any[] = [], cells: number[] = [], levels: number[] = [], fresh = old == null || old.look !== look, was = key === null ? undefined : before.get(key);
+      if (!detail) for (const c of shown) {
+        const k = slot.get(c), { flash, kind } = columns.at(c);
+        const v = c === this.group ? (group ? `${group.level}|${group.leaf ? '' : group.foot ? '' : group.open ? OPEN : SHUT}|${labelOf(group)}${group.leaf || group.foot || group.size === 0 ? '' : `  (${group.size.toLocaleString('en')})`}` : this.details && key !== null ? `${this.details.level}|${this.details.open.has(key) ? OPEN : SHUT}|` : null)
+          : c === this.marks ? (group?.foot ? null : frame.picked ? (frame.picked[i] === NOBOX ? null : frame.picked[i]) : this.grip ? -1 : null)
+            // a column that is not in the frame has nothing to show yet
+            : k === undefined ? undefined : valueOf(frame, i, c, k, kind === 'bool');
         values[c] = v;
-        if (fresh ? v !== undefined && v !== null && v === v : !Object.is(v, old.values[c])) cells.push(c);
+        if (flash && key !== null && was !== undefined && v !== undefined && was.values[c] !== undefined && !Object.is(v, was.values[c])) this.light(key, c, now, typeof v === 'number' && typeof was.values[c] === 'number' ? (v > was.values[c] ? theme.up : theme.down) : theme.flash);
+        const lit = key === null || this.lit.size === 0 ? undefined : this.lit.get(`${c}|${key}`), level = lit?.at === Infinity ? 2 : lit ? Math.max(0, STEPS - Math.floor(((now - lit.at) / FADE) * STEPS)) : 0;
+        levels[c] = level;
+        if (fresh ? v !== undefined && v !== null || level > 0 : !Object.is(v, old!.values[c]) || level !== (old!.levels[c] ?? 0)) cells.push(c);
       }
-      if (group !== null && (fresh || old.group !== group) && !cells.includes(shown[0])) cells.push(shown[0]);
-      if (!fresh && cells.length === 0) continue;
-      this.drawn.set(line, { group, values });
-      todo.push({ y, group, indent: g ? g.level * 16 : 0, fresh, cells, values });
+      if (!fresh && cells.length === 0) { old!.key = key; continue; }
+      this.drawn.set(line, { key, look, values, levels });
+      todo.push({ line, y, group, back, color, fresh, cells, values, levels, under: !detail || i + 1 >= frame.lines.length || frame.lines[i + 1] !== frame.lines[i], waits });
     }
     if (todo.length === 0) return;
 
-    for (const pinnedOnes of [false, true]) {
-      const x0 = pinnedOnes ? 0 : pinned, x1 = pinnedOnes ? Math.min(pinned, width) : width;
+    for (const side of [null, 'left', 'right'] as const) {
+      const x0 = side === null ? spot.left : side === 'left' ? 0 : spot.right, x1 = side === null ? spot.right : side === 'left' ? spot.left : width;
       if (x1 <= x0) continue;
       pen.save();
       pen.beginPath();
-      pen.rect(x0, headHeight, x1 - x0, body);
+      pen.rect(x0, 0, x1 - x0, height);
       pen.clip();
       for (const t of todo) if (t.fresh) {
-        pen.fillStyle = t.group === null ? theme.back : theme.group;
+        pen.fillStyle = t.back;
         pen.fillRect(x0, t.y, x1 - x0, rowHeight);
-        if (t.values.length > 0) { pen.fillStyle = theme.line; pen.fillRect(x0, t.y + rowHeight - 1, x1 - x0, 1); }
+        if (t.under) { pen.fillStyle = theme.line; pen.fillRect(x0, t.y + rowHeight - 1, x1 - x0, 1); }
       }
-      for (const t of todo) for (const c of t.cells) {
-        const column = columns[c];
-        if (column.pinned !== pinnedOnes) continue;
-        if (!t.fresh) {
-          pen.fillStyle = t.group === null ? theme.back : theme.group;
-          pen.fillRect(x[c], t.y, column.width, rowHeight - 1);
-        }
-        const v = t.values[c], label = t.group !== null && c === shown[0];
-        if (!label && (column.html || v === undefined || v === null || v !== v)) continue;
-        this.cells++;
-        pen.fillStyle = (!label && column.color?.(v)) || theme.text;
-        this.write(label ? t.group! : column.format(v), x[c] + (label ? t.indent : 0), t.y + rowHeight / 2, column.width - (label ? t.indent : 0), column.right && !label);
-      }
+      // a bar where a value will be
+      for (const t of todo) if (t.waits && t.fresh) for (const c of shown) if (c !== this.marks && columns.at(c).side === side) { pen.fillStyle = theme.line; pen.fillRect(spot.x[c] + theme.padding, t.y + rowHeight / 2 - 4, Math.max(0, columns.at(c).width * 0.6 - theme.padding), 8); }
+      for (const t of todo) for (const c of t.cells) if (columns.at(c).side === side) this.cell(t, c, spot.x[c], frame);
+      if (side !== null && x1 - x0 < width) { pen.fillStyle = theme.line; for (const t of todo) pen.fillRect(side === 'left' ? x1 - 1 : x0, t.y, 1, rowHeight); }
       pen.restore();
     }
   }
 
-  /** Moves the body by whole pixels of the canvas. Lines that were cut off are drawn again. */
-  private shift(by: number, width: number, body: number, oldTop: number, scale: number): void {
-    const { pen, theme: { headHeight, rowHeight } } = this;
-    if (Math.abs(by) >= body) { this.drawn.clear(); return; }
+  private cell(t: Todo, c: number, x: number, frame: Frame): void {
+    const { pen, theme } = this, { rowHeight, padding } = theme, column = this.columns.at(c), v = t.values[c], level = t.levels[c] ?? 0, there = v !== undefined && v !== null;
+    const plain = c !== this.group && c !== this.marks, back = plain && there && t.group === null ? column.back?.(v) : undefined;
+    if (!t.fresh || back !== undefined) { pen.fillStyle = back ?? t.back; pen.fillRect(x, t.y, column.width, rowHeight - 1); }
+    if (level > 0) {
+      const lit = this.lit.get(`${c}|${frame.keys[t.line - frame.first]}`);
+      if (lit) { pen.globalAlpha = level / STEPS; pen.fillStyle = lit.color; pen.fillRect(x, t.y, column.width, rowHeight - 1); pen.globalAlpha = 1; }
+    }
+    if (!there || (column.html && !this.flat && t.group === null)) return;
+    this.cells++;
+    const mid = t.y + rowHeight / 2;
+    if (c === this.marks) {
+      if (this.grip) { pen.fillStyle = theme.faint; this.write('⠿', x - padding + 4, mid, 24, false); }
+      if (v >= 0) this.box(x + (this.grip ? 22 : Math.max(4, (column.width - 14) / 2)), Math.round(mid - 7), v);
+      return;
+    }
+    if (c === this.group) {
+      const [deep, sign, ...rest] = String(v).split('|'), at = x + Number(deep) * 16;
+      pen.fillStyle = theme.text;
+      if (sign !== '') this.write(sign, at, mid, 40, false);
+      this.write(rest.join('|'), at + 16, mid, x + column.width - at - 16, false);
+      return;
+    }
+    pen.fillStyle = (t.group === null || t.group.leaf ? column.color?.(v) : undefined) ?? t.color;
+    if (column.box && typeof v === 'boolean') this.box(x + (column.width - 14) / 2, Math.round(mid - 7), Number(v));
+    else if (column.count && t.group !== null && !t.group.leaf && typeof v === 'number') this.write(v.toLocaleString('en'), x, mid, column.width, column.end);
+    else if (column.wrap) this.wrapped(column.format(v), x, t.y, column.width);
+    else this.write(column.format(v), x, mid, column.width, column.end);
+  }
+  /** A box that is ticked, or half ticked with 2. */
+  private box(x: number, y: number, v: number): void {
+    const { pen, theme } = this;
+    pen.fillStyle = v > 0 ? theme.focus : theme.faint;
+    pen.fillRect(x, y, 14, 14);
+    if (v === 0) { pen.fillStyle = theme.back; pen.fillRect(x + 1, y + 1, 12, 12); return; }
+    pen.fillStyle = theme.back;
+    if (v === 2) pen.fillRect(x + 3, y + 6, 8, 2); else this.write('✓', x + 1 - theme.padding, y + 7, 14 + 2 * theme.padding, false);
+  }
+
+  /** Moves everything by whole pixels of the canvas. Lines that were cut off are drawn again. */
+  private shift(by: number, width: number, height: number, oldTop: number, scale: number): void {
+    const { pen, theme: { rowHeight } } = this;
+    if (Math.abs(by) >= height) { this.drawn.clear(); return; }
     for (const line of this.drawn.keys()) {
       const y = line * rowHeight - oldTop;
-      if (y < 0 || y + rowHeight > body) this.drawn.delete(line);
+      if (y < 0 || y + rowHeight > height) this.drawn.delete(line);
     }
-    const y0 = headHeight + Math.max(0, -by), h = body - Math.abs(by);
+    const y0 = Math.max(0, -by), h = height - Math.abs(by);
     pen.drawImage(pen.canvas, 0, y0 * scale, width * scale, h * scale, 0, y0 + by, width, h);
   }
 
-  private write(text: string, x: number, y: number, width: number, right: boolean): void {
-    const { pen, theme: { padding } } = this, room = width - 2 * padding;
-    if (text.length * this.wide > room) {
-      let n = text.length;
-      for (let w = pen.measureText(text).width; w > room && n > 1; w = pen.measureText(`${text.slice(0, n)}…`).width) n = Math.min(n - 1, Math.floor((n * room) / w));
-      if (n < text.length) text = `${text.slice(0, n)}…`;
-    }
-    const align = right ? 'right' : 'left';
-    if (pen.textAlign !== align) pen.textAlign = align;
-    pen.fillText(text, right ? x + width - padding : x + padding, y);
+  /** As much of a text as fits, or all of it. */
+  private fit(text: string, room: number): string {
+    const { pen } = this;
+    if (text.length * this.wide <= room) return text;
+    let n = text.length;
+    for (let w = pen.measureText(text).width; w > room && n > 1; w = pen.measureText(`${text.slice(0, n)}…`).width) n = Math.min(n - 1, Math.floor((n * room) / w));
+    return n < text.length ? `${text.slice(0, n)}…` : text;
   }
-
-  private header(scene: Scene, x: number[], pinned: number): void {
-    const { pen, theme, columns } = this, { width } = scene, { headHeight } = theme;
-    pen.font = theme.headFont;
-    if (this.wide === 0) { pen.font = theme.font; this.wide = pen.measureText('W').width; pen.font = theme.headFont; }
-    for (const pinnedOnes of [false, true]) {
-      const x0 = pinnedOnes ? 0 : pinned, x1 = pinnedOnes ? Math.min(pinned, width) : width;
-      if (x1 <= x0) continue;
-      pen.save();
-      pen.beginPath();
-      pen.rect(x0, 0, x1 - x0, headHeight);
-      pen.clip();
-      pen.fillStyle = theme.head;
-      pen.fillRect(x0, 0, x1 - x0, headHeight);
-      pen.fillStyle = theme.line;
-      pen.fillRect(x0, headHeight - 1, x1 - x0, 1);
-      pen.fillStyle = theme.headText;
-      columns.forEach((c, i) => {
-        if (c.pinned !== pinnedOnes || x[i] >= width || x[i] + c.width <= 0) return;
-        const name = scene.names[i], mark = scene.sort.includes(name) ? ' ↑' : scene.sort.includes(`-${name}`) ? ' ↓' : '';
-        this.write(c.title + mark, x[i], headHeight / 2, c.width, c.right);
-      });
-      pen.restore();
+  private write(text: string, x: number, y: number, width: number, end: boolean): void {
+    const { pen, theme: { padding } } = this, align = end ? 'right' : 'left';
+    text = this.fit(text, width - 2 * padding);
+    if (pen.textAlign !== align) pen.textAlign = align;
+    pen.fillText(text, end ? x + width - padding : x + padding, y);
+  }
+  /** A text on as many lines as there is room for. */
+  private wrapped(text: string, x: number, y: number, width: number): void {
+    const { pen, theme: { padding, rowHeight, font } } = this, room = width - 2 * padding, high = Math.round((Number(/([\d.]+)px/.exec(font)?.[1]) || 13) * 1.35), most = Math.max(1, Math.floor((rowHeight - 4) / high)), lines: string[] = [];
+    let line = '';
+    const words = text.split(/\s+/);
+    for (let i = 0; i < words.length; i++) {
+      const more = line === '' ? words[i] : `${line} ${words[i]}`;
+      if (line === '' || more.length * this.wide <= room || pen.measureText(more).width <= room) { line = more; continue; }
+      if (lines.length === most - 1) { line = [line, ...words.slice(i)].join(' '); break; }
+      lines.push(line);
+      line = words[i];
     }
+    lines.push(line);
+    lines.forEach((l, i) => this.write(l, x, y + (rowHeight - lines.length * high) / 2 + high * (i + 0.5), width, false));
   }
 }

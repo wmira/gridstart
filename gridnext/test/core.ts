@@ -5,8 +5,9 @@ let seed = Number(process.env.SEED ?? 1) * 7919;
 const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296), pick = (n: number) => Math.floor(rnd() * n);
 const columns = [
   { name: 'id', kind: 'text' as const }, { name: 'kind', kind: 'text' as const }, { name: 'desk', kind: 'text' as const },
-  { name: 'price', kind: 'number' as const, total: 'sum' as Total }, { name: 'size', kind: 'number' as const, total: 'max' as Total }, { name: 'note', kind: 'number' as const },
+  { name: 'price', kind: 'number' as const }, { name: 'size', kind: 'number' as const }, { name: 'note', kind: 'number' as const },
 ];
+const totals: Record<string, Total> = { price: 'sum', size: 'max' };
 type Row = { id: string; kind: string | null; desk: string | null; price: number | null; size: number | null; note: number | null; at: number };
 const num = () => (rnd() < 0.05 ? null : pick(40)), text = (n: number) => (rnd() < 0.05 ? null : `T${pick(n)}`);
 const order = (a: any, b: any) => (a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
@@ -14,12 +15,12 @@ const order = (a: any, b: any) => (a === b ? 0 : a === null ? -1 : b === null ? 
 let checks = 0;
 for (let run = 0; run < 60; run++) {
   const core = new Core(columns, 'id'), rows = new Map<string, Row>();
-  let next = 0, born = 0, state: State = { sort: [], group: [], filter: {}, open: 9 };
+  let next = 0, born = 0, state: Pick<State, 'sort' | 'group' | 'filter'> = { sort: [], group: [], filter: {} };
   const make = (id: string): Row => ({ id, kind: text(4), desk: text(5), price: num(), size: num(), note: num(), at: born++ });
   const first = Array.from({ length: pick(200) }, () => make(`R${next++}`));
   for (const r of first) rows.set(r.id, r);
   if (first.length > 0) core.put(Object.fromEntries(columns.map((c) => [c.name, first.map((r) => (r as any)[c.name])])));
-  core.set({ open: 9 });
+  core.set({ open: 9, totals });
   for (let k = 0; k < 60; k++) {
     // edits, some to rows that are not there yet
     const keys: string[] = [], at: number[] = [], where: number[] = [], numbers: number[] = [], texts: (string | null)[] = [];
