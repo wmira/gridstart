@@ -2,9 +2,15 @@
 export interface Page {
   /** There is room for more than the rows. */
   wide: boolean;
-  button(label: string, act: () => void): void;
-  choice(label: string, options: [value: string, shown: string][], value: string, change: (value: string) => void): void;
+  /** A place between the buttons and the grid. */
+  head: HTMLElement;
+  button(label: string, act: () => void): HTMLButtonElement;
+  choice(label: string, options: [value: string, shown: string][], value: string, change: (value: string) => void): HTMLSelectElement;
   note(text: string): void;
-  /** Calls `update` with the changed rows for as long as the example is open, as fast as the slider says. */
-  feed(update: (rows: any[]) => void): void;
+  /** Shows the slider, and calls `due` with how many events it is time for, about a hundred times a second. */
+  pace(label: string, due: (events: number) => void): void;
+  /** What the slider says, in events per second. */
+  rate(): number;
+  /** Keeps the slider and the choices as they are. */
+  lock(on: boolean): void;
 }

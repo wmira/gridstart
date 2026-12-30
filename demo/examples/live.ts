@@ -1,5 +1,5 @@
 import { createGrid, type GridOptions } from 'gridstart';
-import { contracts, type Contract } from '../market';
+import { changes, contracts, type Contract } from '../market';
 import type { Page } from './page';
 
 const whole = new Intl.NumberFormat('en');
@@ -34,7 +34,7 @@ export function start(host: HTMLElement, page: Page) {
   const api = createGrid(host, options);
 
   // every batch of changes goes in here, up to a hundred times a second
-  page.feed((update) => api.applyTransactionAsync({ update }));
+  page.pace('Price changes per second', (n) => api.applyTransactionAsync({ update: changes(n) }));
 
   page.choice('Group by', [['', 'Nothing'], ['sector', 'Sector'], ['sector,desk', 'Sector, then desk']], '', (value) => {
     const columns = value.split(',').filter(Boolean);

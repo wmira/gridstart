@@ -15,7 +15,7 @@
   <div class="slots" role="tablist" aria-label="Examples"></div>
 </header>
 <section id="feed" aria-label="Live data">
-  <label for="throttle">Price changes per second</label>
+  <label for="throttle" id="pace"></label>
   <input id="throttle" type="range" min="0" max="7" step="1">
   <output for="throttle" id="rate"></output>
   <canvas id="frames" role="img" aria-label="How long each of the last frames took"></canvas>
@@ -23,6 +23,7 @@
 </section>
 <main id="panel" role="tabpanel" tabindex="-1">
   <div class="tools"><p id="hint"></p><div id="controls"></div></div>
+  <div id="head"></div>
   <div id="grid"></div>
   <p id="note" role="status"></p>
 </main>

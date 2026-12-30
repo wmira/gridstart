@@ -1,4 +1,4 @@
-/** Made-up option contracts and a stream of changes to them. */
+/** Made-up option contracts, and changes to them. */
 export interface Contract { id: string; underlying: string; sector: string; desk: string; type: string; expiry: string; strike: number; last: number; change: number; volume: number; position: number; pnl: number }
 
 const SECTORS = ['Autos', 'Banks', 'Energy', 'Health', 'Metals', 'Retail', 'Tech', 'Telecom'];
@@ -37,21 +37,9 @@ function move(i: number, by: number): void {
   rows![i] = { ...r, last, change: (last / open[i] - 1) * 100, volume: r.volume + 1 + Math.floor(rnd() * 20), pnl: Math.round((last - open[i]) * r.position) };
 }
 
-/** Sends batches of changed rows until it is stopped. `rate` is read again for every batch. */
-export function stream(rate: () => number, update: (rows: Contract[]) => void, sent: (n: number) => void): () => void {
-  let then = performance.now(), owed = 0;
-  const timer = setInterval(() => {
-    const now = performance.now(), r = rate();
-    // a hidden page has slow timers; what it missed is not made up for
-    owed = Math.min(r / 4, owed + ((now - then) / 1000) * r);
-    then = now;
-    const n = Math.floor(owed);
-    if (n === 0) return;
-    owed -= n;
-    const changed = new Set<number>();
-    for (let k = 0; k < n; k++) { const i = Math.floor(rnd() * (rnd() < 0.5 ? HOT : ROWS)); move(i, 0.004); changed.add(i); }
-    sent(n);
-    update(Array.from(changed, (i) => rows![i]));
-  }, 8);
-  return () => clearInterval(timer);
+/** The next so many price changes: the rows as they are after them. */
+export function changes(n: number): Contract[] {
+  const changed = new Set<number>();
+  for (let k = 0; k < n; k++) { const i = Math.floor(rnd() * (rnd() < 0.5 ? HOT : ROWS)); move(i, 0.004); changed.add(i); }
+  return Array.from(changed, (i) => rows![i]);
 }

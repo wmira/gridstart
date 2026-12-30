@@ -21,7 +21,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.11
-      # the page takes nothing but src, so there is nothing to install
+      # the race needs AG Grid Community, in the version the lockfile has
+      - run: npm ci --ignore-scripts
       - run: node demo/build.mjs
       - uses: actions/upload-pages-artifact@v3
         with:

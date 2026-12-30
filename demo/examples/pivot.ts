@@ -1,5 +1,5 @@
 import { createGrid, type GridOptions } from 'gridstart';
-import { contracts, EXPIRIES, type Contract } from '../market';
+import { changes, contracts, EXPIRIES, type Contract } from '../market';
 import type { Page } from './page';
 
 const whole = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
@@ -26,7 +26,7 @@ export function start(host: HTMLElement, page: Page) {
     sideBar: page.wide ? 'columns' : false,
   };
   const api = createGrid(host, options);
-  page.feed((update) => api.applyTransactionAsync({ update }));
+  page.pace('Price changes per second', (n) => api.applyTransactionAsync({ update: changes(n) }));
   page.choice('Columns from', [['type,expiry', 'Type and expiry'], ['type', 'Type'], ['sector', 'Sector']], 'type,expiry', (value) => api.setPivotColumns(value.split(',')));
   return api;
 }

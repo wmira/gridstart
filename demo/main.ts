@@ -1,19 +1,19 @@
-import type { GridApi } from 'gridstart';
 import * as budget from './examples/budget';
 import * as details from './examples/details';
 import * as live from './examples/live';
 import * as pivot from './examples/pivot';
+import * as race from './examples/race';
 import * as server from './examples/server';
 import * as tree from './examples/tree';
 import type { Page } from './examples/page';
-import { stream } from './market';
 
 /** The source of each example by its id, put in when the page is built. */
 declare const SOURCES: Record<string, string>;
 
-interface Example { id: string; name: string; hint: string; start(host: HTMLElement, page: Page): GridApi<any> }
+interface Example { id: string; name: string; hint: string; start(host: HTMLElement, page: Page): { destroy(): void } }
 const EXAMPLES: Example[] = [
   { id: 'live', name: 'Live prices', hint: 'These are 100,000 option contracts, sorted by profit as it changes. Turn up the slider, then scroll, sort, group or filter while they move.', ...live },
+  { id: 'race', name: 'Race', hint: 'The same page code on gridstart and on AG Grid Community, one after the other, on your own computer. Pick a speed with the slider and start the race.', ...race },
   { id: 'pivot', name: 'Pivot', hint: 'The same live contracts, summed up by desk. Click a header to sort by it, or pick other columns to sum up by.', ...pivot },
   { id: 'budget', name: 'Editing', hint: 'Type into any month, or over a team’s total to share it out among its lines. Drag the corner of a selection to fill, and copy to or from a spreadsheet.', ...budget },
   { id: 'tree', name: 'Tree', hint: 'The files gridstart is made of, with lines and sizes added up by folder. Try a filter: folders keep only what matches.', ...tree },
@@ -72,19 +72,23 @@ requestAnimationFrame(draw);
 
 // ── the examples ─────────────────────────────────────────────────────────────────────────────
 
-let api: GridApi<any> | null = null;
+let api: { destroy(): void } | null = null;
 let stop: (() => void) | null = null;
 let current: Example;
 
-function button(label: string, act: () => void): void {
+function button(label: string, act: () => void): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';
   b.textContent = label;
   b.onclick = act;
   controls.append(b);
+  return b;
 }
 const page: Page = {
   wide: innerWidth > 760,
+  head: $('head'),
+  rate: () => rate,
+  lock(on) { throttle.disabled = on; for (const s of controls.querySelectorAll('select')) s.disabled = on; },
   button,
   choice(label, options, value, change) {
     const l = document.createElement('label'), s = document.createElement('select');
@@ -92,9 +96,26 @@ const page: Page = {
     s.onchange = () => change(s.value);
     l.append(label, s);
     controls.append(l);
+    return s;
   },
   note(text) { note.textContent = text; },
-  feed(update) { feed.hidden = false; stop = stream(() => rate, update, (n) => { sent += n; }); },
+  pace(label, due) {
+    $('pace').textContent = label;
+    feed.hidden = false;
+    let then = performance.now(), owed = 0;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      // a hidden page has slow timers; what it missed is not made up for
+      owed = Math.min(rate / 4, owed + ((now - then) / 1000) * rate);
+      then = now;
+      const n = Math.floor(owed);
+      if (n === 0) return;
+      owed -= n;
+      sent += n;
+      due(n);
+    }, 8);
+    stop = () => clearInterval(timer);
+  },
 };
 
 function open(example: Example): void {
@@ -103,6 +124,8 @@ function open(example: Example): void {
   api?.destroy();
   $('grid').replaceChildren();
   controls.replaceChildren();
+  page.head.replaceChildren();
+  page.lock(false);
   note.textContent = '';
   feed.hidden = true;
   current = example;
