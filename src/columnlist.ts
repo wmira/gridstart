@@ -12,7 +12,7 @@ import type { ColDef, ColGroupDef, ColumnListParams, MenuItemDef } from './types
 import { div } from './view';
 
 const within = <T>(c: Column<T>, group: ColumnGroup<T>): boolean => { for (let g = c.group; g !== null; g = g.parent) if (g === group) return true; return false; };
-const HEIGHT = 24, EDGE = 20, SCROLL_EVERY = 30, SEARCH_WAITS = 300;
+const EDGE = 20, SCROLL_EVERY = 30, SEARCH_WAITS = 300;
 const KINDS: ZoneKind[] = ['aggregation', 'rowGroup', 'pivot'];
 
 /** The columns with a checkbox each, in the side bar and in the dialog to choose them from. */
@@ -55,7 +55,7 @@ export class ColumnList<T = any> implements Zone<T> {
     this.search.placeholder(say('searchOoo', 'Search...'));
     head.append(twist, this.all.el, this.search.el);
     this.none.textContent = say('noMatches', 'No matches');
-    this.lines = new Lines<Line<T>>({ name: 'column-select', role: 'tree', height: HEIGHT, make: (of) => this.make(of), dress: (el, l) => this.dress(el, l), key: (e, l) => this.key(e, l) });
+    this.lines = new Lines<Line<T>>({ name: 'column-select', role: 'tree', height: grid.look.sizes.listItemHeight, make: (of) => this.make(of), dress: (el, l) => this.dress(el, l), key: (e, l) => this.key(e, l) });
     this.lines.box.addEventListener('contextmenu', (e) => { e.preventDefault(); const at = this.lines.at(e.clientY); if (at) this.menu(e, this.lines.items[at.i]); });
     this.lines.el.prepend(this.none);
     this.el.append(head, this.lines.el);

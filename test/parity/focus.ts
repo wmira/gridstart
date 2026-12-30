@@ -122,9 +122,10 @@ function step(r: ReturnType<typeof dice>): Step {
     const x = 20 + r.int(WIDTH - 60), y = 6 + r.int(HEIGHT - 60);
     return { name: `click ${x}/${y}`, run: ({ host }) => {
       const p = host.getBoundingClientRect();
-      // the outermost pixels of a header do not sort in AG Grid
+      // the outermost pixels of a header do not sort in AG Grid, and the line under a row is not part of its cells
       const head = document.elementFromPoint(p.left + x, p.top + y)?.closest('.ag-header-cell')?.getBoundingClientRect();
-      return click(head ? Math.max(head.left + 12, Math.min(p.left + x, head.right - 12)) : p.left + x, head ? Math.max(head.top + 6, Math.min(p.top + y, head.bottom - 6)) : p.top + y);
+      const cell = document.elementFromPoint(p.left + x, p.top + y)?.closest('.ag-row')?.getBoundingClientRect();
+      return click(head ? Math.max(head.left + 20, Math.min(p.left + x, head.right - 20)) : p.left + x, head ? Math.max(head.top + 6, Math.min(p.top + y, head.bottom - 6)) : cell ? Math.max(cell.top + 3, Math.min(p.top + y, cell.bottom - 3)) : p.top + y);
     } };
   }
   if (kind === 23) { const row = r.int(30), pinned = r.chance(0.2) ? r.pick(['top', 'bottom']) : null; return { name: `setFocusedCell ${pinned ? 0 : row} ${id} ${pinned}`, run: ({ api }) => api.setFocusedCell(pinned ? 0 : row, id, pinned) }; }
@@ -227,7 +228,8 @@ export async function focuses(libs: Lib[], from: number, runs: number, steps: nu
         if (theirs?.active === 'body' && (['guard', 'before', 'after'].includes(now.active) || (/^(un)?pin /.test(s.name) && /^(header|cell)/.test(now.active)))) { (document.activeElement as HTMLElement).blur(); now.active = 'body'; }
         if (theirs) {
           // AG Grid leaves some of what has the focus under the scrollbar or the pinned columns, where ours shows all of it. Both go on from the same place.
-          const near = (a: number, b: number, by: number) => a !== b && (Math.abs(a - b) <= by || (now.clear && !theirs.clear) || theirs.cell.startsWith('bottom') || theirs.cell.startsWith('top'));
+          const pinned = (l: any) => /^(top|bottom)/.test(l?.cell ?? '');
+          const near = (a: number, b: number, by: number) => a !== b && (Math.abs(a - b) <= by || (now.clear && !theirs.clear) || pinned(theirs) || pinned(seen[0][looks.length - 1]));
           let moved = false;
           if (near(now.left, theirs.left, 16)) { for (const e of scrollers(host)) e.scrollLeft = theirs.left; now.left = theirs.left; moved = true; }
           // the browser holds the rows in place when pinned ones come and go, but not every time

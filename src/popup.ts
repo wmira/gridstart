@@ -54,6 +54,7 @@ export class Popups {
   /** Shows it and returns what closes it again. */
   add(options: PopupOptions): () => void {
     const box = div('ag-popup gridstart-popup');
+    box.classList.add(...[...this.root.classList].filter((c) => c.startsWith('gridstart-theme-')));
     const p: Popup = { ...options, box };
     p.el.classList.add('ag-popup-child');
     box.append(p.el);

@@ -204,7 +204,7 @@ export class MenuList<T = any> {
       this.activate(all[(at + (key === 'ArrowDown' ? 1 : -1) + all.length) % all.length], true);
     } else if (key === 'ArrowRight') { if (active?.def.subMenu) this.open(active, true); }
     else if (key === 'ArrowLeft') { const item = this.parent?.items.find((i) => i.sub === this); item?.shut?.(); item?.el.focus({ preventScroll: true }); }
-    else if (key === 'Enter') { if (active) this.choose(active, e); }
+    else if (key === 'Enter') { const item = active ?? this.items.find((i) => i.el === this.focused); if (item) this.choose(item, e); }
     else if (key !== 'Tab') return;
     e.preventDefault();
     e.stopPropagation();

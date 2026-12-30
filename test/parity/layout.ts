@@ -91,8 +91,9 @@ const inView = (host: HTMLElement, el: Element | null): el is Element => {
   const p = place(host, el);
   // the scrollbar is not in the same place in both
   if (p.left + p.width / 2 > host.clientWidth - 24 || p.left + p.width / 2 < 0) return false;
-  const at = document.elementFromPoint(host.getBoundingClientRect().left + p.left + p.width / 2, host.getBoundingClientRect().top + p.top + p.height / 2);
-  return at !== null && (el.contains(at) || at.contains(el));
+  // what is being dragged goes along with the mouse and is not as big in both
+  const at = document.elementsFromPoint(host.getBoundingClientRect().left + p.left + p.width / 2, host.getBoundingClientRect().top + p.top + p.height / 2).find((e) => !e.closest('.ag-dnd-ghost, .gridstart-ghost'));
+  return at !== undefined && (el.contains(at) || at.contains(el));
 };
 
 function step(r: Dice, groups: boolean): Step {

@@ -89,6 +89,11 @@ export const options = (m: ReturnType<typeof setup>): any => ({
 });
 
 /** The middle of something, unless there is another thing over it. */
+/** Whether a line of a long list is where it can be seen: how many more are drawn is each grid's own affair. */
+export function inSight(el: Element): boolean {
+  const line = el.closest('.ag-virtual-list-item')?.getBoundingClientRect(), port = el.closest('.ag-virtual-list-viewport')?.getBoundingClientRect();
+  return !line || !port || (line.bottom > port.top + 1 && line.top < port.bottom - 1);
+}
 export async function clickOn(el: Element | null | undefined): Promise<void> {
   if (!el) return;
   el.scrollIntoView({ block: 'nearest' });
@@ -231,7 +236,7 @@ function placed(host: HTMLElement, menu: Element): (number | string)[] | null {
   const own = menu.getBoundingClientRect();
   const all = host.getBoundingClientRect();
   // against the edge it depends on how big it is, and near it on how big the button is
-  return at ? [own.right > all.right - 60 ? 'edge' : Math.round(own.left - at.left), own.bottom > all.bottom - 3 ? 'edge' : Math.round(own.top - at.bottom), source!.closest('.ag-floating-filter') ? 'floating' : 'header'] : null;
+  return at ? [own.right > all.right - 60 ? 'edge' : Math.round(own.left - at.left - (source!.matches('.ag-header-cell') ? parseFloat(getComputedStyle(source!).paddingLeft) : 0)), own.bottom > all.bottom - 3 ? 'edge' : Math.round(own.top - at.bottom), source!.closest('.ag-floating-filter') ? 'floating' : 'header'] : null;
 }
 export function look({ api, host, events }: Side) {
   const rows: string[] = [];

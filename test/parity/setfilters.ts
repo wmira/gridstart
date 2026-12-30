@@ -1,6 +1,6 @@
 /** Random use of set filters on one grid and then the other, with real keys and clicks. */
 import { press, type Side, type Step } from './edits';
-import { active, clickOn, compare, floatOf, headerOf, popup, TELLS, widgets } from './filters';
+import { inSight, active, clickOn, compare, floatOf, headerOf, popup, TELLS, widgets } from './filters';
 import type { dice } from './layout';
 
 type Dice = ReturnType<typeof dice>;
@@ -49,7 +49,7 @@ function setup(r: Dice) {
 }
 const options = (m: ReturnType<typeof setup>): any => ({ theme: 'legacy', suppressColumnVirtualisation: true, rowHeight: 30, headerHeight: 40, animateRows: false, getRowId: (p: any) => p.data.id, rowData: data(m.rows), columnDefs: m.cols });
 
-const lines = () => [...(popup()?.querySelectorAll('.ag-virtual-list-item') ?? [])];
+const lines = () => [...(popup()?.querySelectorAll('.ag-virtual-list-item') ?? [])].filter(inSight);
 const KEYS: Record<string, any[]> = { word: ['Tom', 'ann', null, 'cy', 'TOM', 'none', 'Zed'], num: ['3', '20', null, '1', '7.5'], day: ['2020-01-05', null, '2019-03-01'], flag: ['true', 'false', null], list: ['a', 'b', 'c', null], path: ['a/x', 'c', null, 'b/q/r'], obj: ['k0', 'k1', 'k2', null] };
 const choose = (r: Dice, id: string): any => ({ filterType: 'set', values: KEYS[id].filter(() => r.chance(0.45)) });
 const type = async (text: string) => { for (const c of text) await press(c); };

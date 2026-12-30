@@ -203,7 +203,7 @@ export class Drag<T = any> {
     const finish = () => {
       const m = this.moving!;
       clearInterval(m.timer);
-      m.ghost.remove();
+      m.ghost.parentElement?.remove();
       this.moving = null;
       view.headerChanged();
     };
@@ -216,7 +216,7 @@ export class Drag<T = any> {
         label.textContent = load.name;
         ghost.append(sign, label);
         const at = view.root.getRootNode();
-        (at instanceof ShadowRoot ? at : view.root.ownerDocument.body).append(ghost);
+        (at instanceof ShadowRoot ? at : view.root.ownerDocument.body).append(grid.look.dress(ghost));
         this.moving = { ...load, zone: null, within: true, shown: new Set(cols.filter((c) => c.isVisible())), lane: part[0].pinned, inside: false, last: null, mark: null, event: e, way: 0, near: null, timer: 0, ticks: 0, tries: 0, ghost };
       },
       move: (m) => this.moveTo(m),

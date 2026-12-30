@@ -119,7 +119,7 @@ export class Slot<T = any> {
   /** Takes it out of the side bar, where it is shown. Gives what to say of that. */
   out: (() => () => void) | null = null;
 
-  constructor(private filters: Filters<T>, readonly col: Column<T>, readonly kind: FilterKind, readonly Own: any, readonly up: Slot<T> | null = null, public nested: MultiFilterDef<T> | null = null, private at = 0) {
+  constructor(readonly filters: Filters<T>, readonly col: Column<T>, readonly kind: FilterKind, readonly Own: any, readonly up: Slot<T> | null = null, public nested: MultiFilterDef<T> | null = null, private at = 0) {
     this.popups = filters.grid.view.editing.popups;
     if (kind === 'set') this.values = new Values(filters, this);
     this.params = this.gather();
@@ -817,8 +817,10 @@ export class Filters<T = any> {
     // Tab goes round in it
     menu.addEventListener('keydown', (e) => cycle(menu, e, (back) => slot.edge(back)));
     const visible = (on: boolean) => grid.emit('columnMenuVisibleChanged', { visible: on, switchingTab: false, key: container, column: col, columnGroup: null });
+    // under the text of a header without a button
+    const pad = button.classList.contains('ag-header-cell') ? parseFloat(getComputedStyle(button).paddingLeft) : 0;
     const hide = slot.popups.add({
-      el: menu, anchor: button, place: 'under', gap: legacy ? 0 : 4, nudge: legacy ? 0 : -4, modal: true, toggles: true, type: container === 'columnMenu' ? 'columnMenu' : 'columnFilter', about: { column: col, node: null },
+      el: menu, anchor: button, place: 'under', gap: legacy ? 0 : 4, nudge: legacy ? 0 : pad - 4, modal: true, toggles: true, type: container === 'columnMenu' ? 'columnMenu' : 'columnFilter', about: { column: col, node: null },
       closed: (e) => {
         const by = e ?? closing;
         const source = this.open?.source ?? button;

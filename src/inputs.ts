@@ -80,7 +80,11 @@ export class Field {
     // the browser puts its own cross and picker in inputs for dates
     if (this.x) display(this.x, this.input.value !== '' && !this.input.disabled && (this.input.type === 'text' || this.input.type === 'number'));
   }
-  type(type: string): void { this.input.type = type; this.dress(); }
+  type(type: string): void {
+    this.input.type = type;
+    this.input.classList.toggle('ag-input-field-input-with-clear-button', this.x !== null && (type === 'text' || type === 'number'));
+    this.dress();
+  }
   autoComplete(how: boolean | string | undefined): void { if (how === true) this.input.removeAttribute('autocomplete'); else this.input.autocomplete = (typeof how === 'string' ? how : 'off') as AutoFill; }
   search(on: boolean): void {
     this.el.classList.toggle('ag-input-field-search', on);
@@ -158,7 +162,7 @@ export class Dropdown {
     const { wrap, shown, list, el } = this;
     const mark = div('ag-picker-field-icon');
     mark.setAttribute('aria-hidden', 'true');
-    mark.textContent = '▾';
+    mark.append(icon('small-down'));
     list.id = newId();
     wrap.tabIndex = 0;
     wrap.setAttribute('aria-haspopup', 'listbox');

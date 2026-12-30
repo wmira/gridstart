@@ -63,12 +63,11 @@ function createGrid(_host: unknown, options: any, params?: any): gridstart.GridA
   tell();
   return api;
 }
-/** Anything AG Grid exports: ours if there is one, and a stand-in for its modules and themes. */
+/** Anything AG Grid exports: ours if there is one, and a stand-in for its modules. */
 const exported = (name: string): unknown => {
   if (name === 'createGrid') return createGrid;
   if (name in gridstart) return (gridstart as any)[name];
   if (/Module$/.test(name)) return {};
-  if (/^(theme|colorScheme|iconSet)/.test(name)) { const theme: any = new Proxy({}, { get: () => () => theme }); return theme; }
   throw new Error(`${name} is imported, and there is nothing by that name here. Only grid options can be tried, without components or files of your own.`);
 };
 

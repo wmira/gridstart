@@ -45,11 +45,14 @@ const ICONS: Record<string, string> = {
   eye: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
 };
 const wide = new Set(['menu-alt', 'grip']);
-const draw = (name: string, d: string) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="${wide.has(name) ? 2.4 : 1.5}" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`)}")`;
+const draw = (name: string, d: string, width = 1.5) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="${wide.has(name) ? 2.4 : width}" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`)}")`;
 
 const name = (n: string) => `.ag-icon-${n}`;
+const all = (width?: number): string => Object.entries(ICONS).map(([n, d]) => `${name(n)}{--gs-icon:${draw(n, d, width)}}`).join('\n');
+/** An icon as an image in CSS, and the rules for all of them with strokes of some width. */
+export const drawn = Object.assign((n: string) => (n === 'minus' ? draw(n, 'M4.5 8h7', 2) : draw(n, ICONS[n], 2)), { all });
 export const ICON_CSS = `
-:where(.gridstart,.gridstart-popup) :where(.ag-icon){display:inline-block;flex:none;width:16px;height:16px;line-height:16px;text-align:center;vertical-align:middle}
-:where(.gridstart,.gridstart-popup) :where(${Object.keys(ICONS).map(name).join()})::before{content:'';display:block;width:16px;height:16px;background:currentColor;-webkit-mask:var(--gs-icon) center/contain no-repeat;mask:var(--gs-icon) center/contain no-repeat}
+:where(.gridstart,.gridstart-popup) :where(.ag-icon){display:inline-block;flex:none;width:var(--ag-icon-size);height:var(--ag-icon-size);line-height:var(--ag-icon-size);color:var(--ag-icon-color);text-align:center;vertical-align:middle}
+:where(.gridstart,.gridstart-popup) :where(${Object.keys(ICONS).map(name).join()})::before{content:'';display:block;width:100%;height:100%;background:currentColor;-webkit-mask:var(--gs-icon) center/contain no-repeat;mask:var(--gs-icon) center/contain no-repeat}
 ${Object.entries(ICONS).map(([n, d]) => `:where(.gridstart,.gridstart-popup) :where(${name(n)}){--gs-icon:${draw(n, d)}}`).join('\n')}
 `;

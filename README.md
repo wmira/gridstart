@@ -100,6 +100,10 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
 - **Drop zones**: `rowGroupPanelShow`, `pivotPanelShow` and those in the columns panel, to group, pivot and total by dragging.
 - **Multi filter**: `agMultiColumnFilter` with filters one below the other, in accordions or in submenus.
 - **Status bar**: row counts and totals of the selected cells, and panels of your own.
+- **Themes**: `theme` with `themeQuartz`, `themeAlpine`, `themeBalham` and `themeMaterial`, `withParams`, `withPart`,
+  `createTheme` and `createPart`, the parts for colours, icons, buttons, inputs, tabs and checkboxes, and modes by
+  `data-ag-theme-mode`. Row, header and list heights follow the theme, also when it changes. `theme: 'legacy'` goes by
+  the older stylesheets, and `--ag-…` variables set by the page count for more than either.
 - **Column groups**: nested `children` in the column definitions, `columnGroupShow`, `openByDefault`, group state.
 - **Wide grids**: only columns in view have cells, unless `suppressColumnVirtualisation` is set.
 - **Events**: the ones listed in `src/types.ts`, delivered later and in AG Grid's order.
@@ -112,8 +116,7 @@ Unsupported options and column properties log one warning each, so a page says w
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
 animation, flashing cells, row dragging, the infinite and viewport row models, string expressions, tooltips on
-cells, header components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, row heights
-from the theme, framework wrappers, a published build. How well it
+cells, header components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, framework wrappers, a published build. How well it
 works with a screen reader has not been checked.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
@@ -301,5 +304,6 @@ How long the page is blocked by a pivot into 20 columns by 3 values, one run of 
 
 ## License
 
-[MIT](LICENSE). AG Grid is not part of this. The tests and the benchmark install it, and its Enterprise edition has a
+[MIT](LICENSE). The themes start from the parameter values of AG Grid Community, also MIT: see
+[THIRD-PARTY.md](THIRD-PARTY.md). Otherwise AG Grid is not part of this. The tests and the benchmark install it, and its Enterprise edition has a
 license of its own.

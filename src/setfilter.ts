@@ -320,7 +320,7 @@ export class SetForm implements FilterUi {
   constructor(private slot: Slot, private values: Values) {
     const { params, say } = slot;
     this.tree = values.tree;
-    this.height = params.cellHeight ?? 24;
+    this.height = params.cellHeight ?? slot.filters.grid.look.sizes.listItemHeight;
     this.box = div('ag-virtual-list-container ag-filter-virtual-list-container', this.tree ? 'tree' : 'listbox');
     this.box.setAttribute('aria-label', say('ariaFilterList', 'Filter List'));
     if (this.tree) this.list.classList.add('ag-set-filter-tree-list');
@@ -373,9 +373,19 @@ export class SetForm implements FilterUi {
     if (this.excel && this.looked !== '') { this.search(''); this.show(slot.model); }
     if (slot.params.refreshValuesOnOpen && this.opened) values.reload();
     this.opened = true;
+    this.fit();
     this.arrange();
     if (!focus) return;
     if (this.mini) this.mini.input.focus(); else this.focus(0);
+  }
+  detached(): void { this.list.style.maxHeight = ''; }
+  /** In a popup the list ends where the grid does, wherever other filters have pushed it. */
+  private fit(): void {
+    const { list, slot, height } = this;
+    list.style.maxHeight = '';
+    if (!list.closest('.ag-popup-child') || list.getClientRects().length === 0) return;
+    const room = slot.filters.grid.view.root.getBoundingClientRect().bottom - 2 - list.getBoundingClientRect().top;
+    list.style.maxHeight = `${Math.max(height, room)}px`;
   }
   destroy(): void { this.lines.clear(); }
   /** Excel does not let anyone leave out everything. */

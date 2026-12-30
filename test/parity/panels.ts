@@ -1,12 +1,12 @@
 /** Random use of menus, the side bar with its panels, the column chooser and the drop zones, and of multi filters, on one grid and then the other, with real keys, clicks and drags. */
 import { press, type Side, type Step } from './edits';
-import { clickOn, compare, floatOf, frame, TELLS as FILTER_TELLS, wait, widgets } from './filters';
+import { clickOn, compare, floatOf, frame, inSight, TELLS as FILTER_TELLS, wait, widgets } from './filters';
 import { input } from './focus';
 import type { dice } from './layout';
 
 type Dice = ReturnType<typeof dice>;
 const shown = (e: Element | null | undefined): e is Element => e != null && !e.closest('.ag-hidden') && e.getClientRects().length > 0;
-const all = (sel: string, from: ParentNode = document) => [...from.querySelectorAll(sel)].filter(shown);
+const all = (sel: string, from: ParentNode = document) => [...from.querySelectorAll(sel)].filter((e) => shown(e) && inSight(e));
 const nth = <X,>(xs: X[], n: number): X | undefined => xs[n % Math.max(1, xs.length)];
 const signs = (el: Element | null | undefined) => (el ? all('.ag-icon', el).map((i) => i.className.replace(/ag-icon-?/g, '').trim()).join('+') : '');
 const text = (el: Element | null | undefined) => el?.textContent?.trim() ?? '';
@@ -80,7 +80,7 @@ function step(r: Dice): Step {
   if (kind < 16) return { name: `item ${n}`, run: () => clickOn(nth(entries(), n)) };
   if (kind < 21) { const key = r.pick(['ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Enter', 'Escape', 'Tab']); return { name: `key ${key}`, run: () => (document.activeElement?.closest('.ag-menu') && !(key === 'Enter' && SKIP.test(text(document.activeElement))) ? press(key) : undefined) }; }
   if (kind < 24) return { name: `side button ${n}`, run: ({ host }) => (open() ? undefined : clickOn(nth(all('.ag-side-button-button', host), n))) };
-  if (kind < 29) return { name: `tick ${n}`, run: () => clickOn(nth(all('.ag-column-select .ag-virtual-list-item .ag-checkbox-input-wrapper', top()), n)) };
+  if (kind < 29) return { name: `tick ${n}`, run: ({ api }) => { const el = nth(all('.ag-column-select .ag-virtual-list-item .ag-checkbox-input-wrapper', top()), n); return frozen(api) && el?.closest('.ag-column-select-column-group') ? undefined : clickOn(el); } };
   if (kind < 31) return { name: `twist ${n}`, run: () => clickOn(nth(all('.ag-column-select .ag-column-group-icons .ag-icon, .ag-filter-toolpanel-group-title-bar, .ag-filter-toolpanel-instance-header', top()), n)) };
   if (kind < 33) return { name: `list head ${n % 3}`, run: () => clickOn([...all('.ag-column-select-header-icon', top()), ...all('.ag-column-select-header-checkbox .ag-checkbox-input-wrapper', top()), ...all('.ag-filter-toolpanel-expand', top())][n % 3]) };
   if (kind < 34) { const what = r.pick(['', 'g', 'q', 'x', 'nope']); return { name: `find ${what}`, run: async () => { const at = nth(all('.ag-column-select-header-filter-wrapper input, .ag-filter-toolpanel-search-input input', top()), n) as HTMLInputElement | undefined; if (!at) return; await clickOn(at); if (document.activeElement !== at) return; at.value = what; at.dispatchEvent(new InputEvent('input', { bubbles: true })); await wait(500); } }; }
@@ -104,7 +104,7 @@ function step(r: Dice): Step {
 }
 const NAMES: Record<string, (e: any) => string> = Object.fromEntries(['columnVisible', 'columnPinned', 'columnRowGroupChanged', 'columnValueChanged', 'columnPivotChanged', 'columnPivotModeChanged', 'sortChanged', 'toolPanelVisibleChanged', 'columnMenuVisibleChanged', 'contextMenuVisibleChanged', 'filterChanged'].map((t) => [t, (e: any) => `${t} ${[e.visible, e.source, e.key, e.switchingToolPanel, e.switchingTab, e.column?.getColId?.(), e.columns?.map((c: any) => c.getColId()).join('+')].map((x) => x ?? '').join()}`]));
 
-/** AG Grid leaves the box of a group as if it could be changed where those in it cannot. */
+/** AG Grid leaves the box of a group so that it can be changed where those in it cannot, and then does change them. */
 const frozen = (api: any) => api.isPivotMode() && api.getGridOption('functionsReadOnly') === true;
 const box = (e: Element) => { const w = e.querySelector('.ag-checkbox-input-wrapper'); return !shown(w) ? '' : `${w.matches('.ag-indeterminate') ? '~' : w.matches('.ag-checked') ? 'x' : 'o'}${w.matches('.ag-disabled') ? '!' : ''}`; };
 function look({ api, host, events }: Side) {

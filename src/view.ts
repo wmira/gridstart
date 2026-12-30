@@ -15,6 +15,7 @@ import { DropPanels } from './droppanels';
 import { SideBar } from './sidebar';
 import { PagingPanel } from './pages';
 import { StatusBar } from './statusbar';
+import { Look } from './theme';
 import { Undo } from './undo';
 import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, CellRendererSelectorResult, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
 import { warnOnce } from './warn';
@@ -197,6 +198,7 @@ export class View<T = any> {
   private spare: Row<T>[] = [];
   private byNode = new Map<RowNode<T>, Row<T>>();
   private first = 0;
+
   private count = 0;
   private frame = 0;
   private painted = false;
@@ -219,7 +221,7 @@ export class View<T = any> {
     this.drops = new DropPanels(grid);
     root.setAttribute('grid-id', grid.id);
     if (grid.options.styleNonce) style.nonce = grid.options.styleNonce;
-    style.textContent = CSS;
+    style.textContent = grid.options.themeCssLayer ? `@layer ${grid.options.themeCssLayer}{${CSS}}` : CSS;
     overlay.setAttribute('role', 'status');
     scroller.append(header, this.sticky.top, pens.top, body, this.sticky.bottom, pens.bottom);
     this.main.append(this.focus.before, scroller, this.focus.after, overlay);
@@ -227,6 +229,8 @@ export class View<T = any> {
     middle.append(this.main, this.side.el);
     root.append(style, this.drops.el, middle, this.status.el, this.paging.el);
     host.append(root);
+    grid.look = new Look(root, host, () => grid.themeChanged());
+    grid.look.use(grid.options);
     const at = { left: 0 };
     scroller.addEventListener('scroll', () => {
       this.paint();
@@ -258,6 +262,7 @@ export class View<T = any> {
 
   destroy(): void {
     cancelAnimationFrame(this.frame);
+    this.grid.look.destroy();
     this.observer.disconnect();
     this.growing.disconnect();
     this.drag.stop();
@@ -272,9 +277,9 @@ export class View<T = any> {
   }
 
   /** The header with its bottom border, which comes on top of the height asked for. */
-  private get headerHeight(): number { const h = this.leafRowHeight + this.groupRowsHeight() + (this.floats ? this.floatRowHeight : 0); return h > 0 ? h + 1 : 0; }
+  private get headerHeight(): number { const h = this.leafRowHeight + this.groupRowsHeight() + (this.floats ? this.floatRowHeight : 0); return h > 0 ? h + this.grid.look.sizes.headerRowBorder : 0; }
   private get leafRowHeight(): number {
-    const { headerHeight = 48, pivotHeaderHeight } = this.grid.options;
+    const { headerHeight = this.grid.look.sizes.headerHeight, pivotHeaderHeight } = this.grid.options;
     return this.columns.reduce((h, c) => (c.colDef.autoHeaderHeight ? Math.max(h, this.needs.get(c) ?? 0) : h), this.grid.pivotMode ? pivotHeaderHeight ?? headerHeight : headerHeight);
   }
   /** How high the headers of columns and groups with `autoHeaderHeight` are to be, as last seen. */
@@ -297,9 +302,9 @@ export class View<T = any> {
     }
     return this.headerHeight !== before;
   }
-  private get floatRowHeight(): number { const { floatingFiltersHeight, headerHeight = 48 } = this.grid.options; return floatingFiltersHeight ?? headerHeight; }
+  private get floatRowHeight(): number { const { floatingFiltersHeight, headerHeight = this.grid.look.sizes.headerHeight } = this.grid.options; return floatingFiltersHeight ?? headerHeight; }
   private get groupRowHeight(): number {
-    const { headerHeight = 48, groupHeaderHeight, pivotGroupHeaderHeight } = this.grid.options;
+    const { headerHeight = this.grid.look.sizes.headerHeight, groupHeaderHeight, pivotGroupHeaderHeight } = this.grid.options;
     return (this.grid.pivotMode ? pivotGroupHeaderHeight : undefined) ?? groupHeaderHeight ?? headerHeight;
   }
   /** The width columns have to share. */
@@ -333,7 +338,7 @@ export class View<T = any> {
     this.seat();
   }
   /** A grid as high as its rows still has room for a few. */
-  private sizeBody(): void { this.body.style.minHeight = this.auto ? 'var(--ag-auto-height-min-body-height,150px)' : `calc(100% - ${this.headerHeight + this.penHeight('top') + this.penHeight('bottom')}px)`; }
+  private sizeBody(): void { this.body.style.minHeight = this.auto ? 'var(--ag-auto-height-min-body-height)' : `calc(100% - ${this.headerHeight + this.penHeight('top') + this.penHeight('bottom')}px)`; }
   private seat(): void {
     this.sticky.top.style.top = `${this.headerHeight + this.penHeight('top')}px`;
     this.sticky.bottom.style.bottom = `${this.penHeight('bottom')}px`;
@@ -658,7 +663,14 @@ export class View<T = any> {
         const mark = document.createElement('span');
         mark.className = 'ag-sort-indicator-container';
         mark.setAttribute('aria-hidden', 'true');
-        mark.textContent = `${sort === 'asc' ? '↑' : sort === 'desc' ? '↓' : '↕'}${sorted.length > 1 && sorted.includes(c) ? sorted.indexOf(c) + 1 : ''}`;
+        const sign = (name: string, what: Node | string) => {
+          const s = document.createElement('span');
+          s.className = `ag-sort-indicator-icon ag-sort-${name}`;
+          s.append(what);
+          mark.append(s);
+        };
+        if (sorted.length > 1 && sorted.includes(c)) sign('order', String(sorted.indexOf(c) + 1));
+        sign(sort === 'asc' ? 'ascending-icon' : sort === 'desc' ? 'descending-icon' : 'mixed-icon', icon(sort === 'mixed' ? 'none' : sort));
         label.append(mark);
       }
     }
@@ -730,7 +742,7 @@ export class View<T = any> {
 
   renderedNodes(): RowNode<T>[] {
     this.paint();
-    return [...this.fixed.top, ...this.fixed.bottom, ...this.rows.filter((r): r is Row<T> => r !== undefined && r.pos >= 0).sort((a, b) => a.pos - b.pos)].map((r) => r.node!);
+    return this.rows.filter((r): r is Row<T> => r !== undefined && r.pos >= 0).sort((a, b) => a.pos - b.pos).map((r) => r.node!);
   }
 
   /** Rows became groups or the other way round. */
@@ -1106,7 +1118,7 @@ export class View<T = any> {
   }
 
   /** Pinned rows and the line between them and the others. */
-  penHeight(where: 'top' | 'bottom'): number { const rows = this.grid.pinnedRows[where]; return rows.length > 0 ? rows.reduce((y, n) => y + n.rowHeight, 1) : 0; }
+  penHeight(where: 'top' | 'bottom'): number { const rows = this.grid.pinnedRows[where]; return rows.length > 0 ? rows.reduce((y, n) => y + n.rowHeight, this.grid.look.sizes.pinnedRowBorder) : 0; }
 
   private drawPinned(where: 'top' | 'bottom'): void {
     const nodes = this.grid.pinnedRows[where];
@@ -1311,7 +1323,7 @@ export class View<T = any> {
   private makeRoom(c: Cell<T>, node: RowNode<T>): void {
     const wrap = div('ag-cell-wrapper', 'presentation');
     // below their groups' checkboxes
-    if (c.col.auto && c.box !== null) wrap.style.paddingLeft = `${node.uiLevel * 24 + 24}px`;
+    if (c.col.auto && c.box !== null) wrap.style.paddingLeft = `calc(var(--ag-row-group-indent-size)*${node.uiLevel + 1})`;
     c.into.className = c.box ? 'ag-group-value' : 'ag-cell-value';
     c.group = '';
     if (c.box) wrap.append(c.box.el);
@@ -1346,6 +1358,8 @@ export class View<T = any> {
     if (c.text.data !== text) c.text.data = text;
   }
 
+  /** The lines of the checkboxes that can be clicked. */
+  private boxes = new WeakMap<Element, RowNode<T>>();
   private drawCheckbox(c: Cell<T>, into: HTMLElement, node: RowNode<T>, value: any, disabled: boolean = !c.col.isCellEditable(node)): void {
     this.dropComp(c);
     c.text = null;
@@ -1353,7 +1367,10 @@ export class View<T = any> {
     if (node.group && !c.col.auto && typeof value !== 'boolean' && node.aggData?.[c.col.colId] === undefined) { into.replaceChildren(); return; }
     // and only the names of groups may say it in words
     const on = typeof value === 'boolean' ? value : node.group && c.col.auto && value != null && value !== '' ? value === 'true' : undefined;
-    const box = document.createElement('input');
+    // the one that was clicked stays, and with it the focus
+    const last = into.firstElementChild as HTMLInputElement | null;
+    const kept = last !== null && this.boxes.get(last) === node && last.disabled === disabled && !disabled;
+    const box = kept ? last : document.createElement('input');
     box.type = 'checkbox';
     box.disabled = disabled;
     box.checked = on === true;
@@ -1362,7 +1379,9 @@ export class View<T = any> {
     box.tabIndex = -1;
     const state = on === undefined ? 'indeterminate' : on ? 'checked' : 'unchecked';
     box.setAttribute('aria-label', box.disabled ? c.col.title() : `Press SPACE to toggle cell value (${state})`);
+    if (kept) return;
     if (!box.disabled) {
+      this.boxes.set(box, node);
       // these are about the box alone
       for (const type of ['click', 'dblclick']) box.addEventListener(type, (e) => e.stopPropagation());
       box.addEventListener('change', () => this.editing.toggle(node, c.col, box.checked));
@@ -1490,7 +1509,7 @@ export class View<T = any> {
     const toggle = wrap.firstElementChild as HTMLButtonElement;
     const [value, counter] = [...wrap.children].slice(-2) as HTMLElement[];
     wrap.className = `ag-cell-wrapper${expandable ? ' ag-cell-expandable ag-row-group' : ''}${leaf ? ' ag-row-group-leaf-indent' : ''} ag-row-group-indent-${level}`;
-    wrap.style.paddingLeft = `${level * 24}px`;
+    wrap.style.paddingLeft = `calc(var(--ag-row-group-indent-size)*${level})`;
     toggle.className = `ag-group-toggle ${open ? 'ag-group-expanded' : 'ag-group-contracted'}`;
     toggle.style.display = whole || leaf || master ? '' : 'none';
     toggle.style.visibility = expandable ? '' : 'hidden';

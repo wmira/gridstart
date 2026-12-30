@@ -3,10 +3,6 @@ import type { Grid } from './grid';
 import type { RowNode } from './node';
 import { warnOnce } from './warn';
 
-/** What a row is taken to be high until `getRowHeight` is asked, which goes by the theme and not by `rowHeight`, as in AG Grid. */
-const GUESS = 42;
-/** The most that a line of text is high, whatever the row is: in a higher one it stays at the top. */
-const LINE = 39;
 
 /** Where the lines on display are: which there are, how high each is, and how far down on their page. */
 export class Places<T = any> {
@@ -33,11 +29,18 @@ export class Places<T = any> {
     // until then they stay as they are
     if (ask && this.varied) for (const n of this.grid.everyNode()) if (n.sized && !(n.detail && this.grid.details.autoHeight)) { if (this.asks && !n.detail) n.tall ??= this.grid.rowHeight; n.sized = false; }
   }
+  /** What a row is taken to be high until `getRowHeight` is asked, which goes by the theme and not by `rowHeight`, as in AG Grid. */
+  private get guess(): number { return this.grid.look.sizes.rowHeight; }
   private get asks(): boolean { return typeof this.grid.options.getRowHeight === 'function'; }
   /** How high a row is, as far as that is known. */
-  of(n: RowNode<T> | undefined): number { return Math.max(n?.content ?? 0, n?.tall ?? (n?.sized || !this.asks ? (n?.detail ? this.grid.details.height : this.grid.rowHeight) : GUESS)); }
-  /** The height of a line of text in a row. */
-  lineOf(n: RowNode<T>): number { return Math.min(LINE, this.asks ? (n.tall ?? GUESS) - 2 : this.grid.rowHeight); }
+  of(n: RowNode<T> | undefined): number { return Math.max(n?.content ?? 0, n?.tall ?? (n?.sized || !this.asks ? (n?.detail ? this.grid.details.height : this.grid.rowHeight) : this.guess)); }
+  /** The height of a line of text in a row. However high the row is, it is no higher than in one of the usual height, so it stays at the top. */
+  lineOf(n: RowNode<T>): number {
+    const { guess, grid } = this;
+    const { rowBorder } = grid.look.sizes;
+    if (grid.options.theme !== 'legacy') return Math.max(0, Math.min(guess, grid.options.rowHeight ?? guess) - rowBorder - 2);
+    return Math.min(guess - rowBorder - 2, this.asks ? (n.tall ?? guess) - 2 : grid.rowHeight);
+  }
   /** Rows are no longer as high as what is in them. */
   release(): void { for (const n of this.grid.everyNode()) n.content = 0; this.grid.heightsChanged(); }
   /** A row got a height of its own. */
@@ -65,7 +68,7 @@ export class Places<T = any> {
     if (this.tops === null || this.tops.length <= n) this.tops = new Float64Array(n + 1 + (n >> 2));
     const { tops } = this;
     const usual = grid.rowHeight;
-    const guess = this.asks ? GUESS : usual;
+    const guess = this.asks ? this.guess : usual;
     const lines = this.span(e, 0, n, true);
     let y = 0;
     for (let i = 0; i < n; i++) {

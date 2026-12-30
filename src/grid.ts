@@ -16,6 +16,7 @@ import { Menus } from './menu';
 import { View } from './view';
 import { EVENTS, type ApplyColumnStateParams, type ColDef, type ColKey, type ColumnState, type Comparator, type EventName, type FilterModel, type GridEvent, type GridListener, type GridOptions, type IAggFunc, type RowDataTransaction, type RowNodeTransaction, type SortDirection } from './types';
 import { Tree, type Place } from './tree';
+import type { Look } from './theme';
 import { warnOnce } from './warn';
 import { autoSize, fit, fitGrid, MIN_CENTRE, total } from './widths';
 
@@ -32,7 +33,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   masterDetail isRowMaster isMasterOpenByDefault masterDefaultExpanded keepDetailRows keepDetailRowsCount detailCellRenderer detailCellRendererParams detailRowHeight detailRowAutoHeight
   groupHideColumnsUntilExpanded groupAllowUnbalanced isFullWidthRow fullWidthCellRenderer fullWidthCellRendererParams suppressGroupChangesColumnVisibility aggFuncs suppressAggFuncInHeader pivotMode pivotDefaultExpanded pivotMaxGeneratedColumns
   pivotRowTotals pivotColumnGroupTotals suppressExpandablePivotGroups enableStrictPivotColumnOrder removePivotHeaderRowWhenSingleValueColumn
-  processPivotResultColDef processPivotResultColGroupDef hidePaddedHeaderRows rowHeight headerHeight groupHeaderHeight pivotHeaderHeight pivotGroupHeaderHeight suppressColumnVirtualisation rowBuffer domLayout loading
+  processPivotResultColDef processPivotResultColGroupDef hidePaddedHeaderRows theme rowHeight headerHeight groupHeaderHeight pivotHeaderHeight pivotGroupHeaderHeight suppressColumnVirtualisation rowBuffer domLayout loading
   rowSelection selectionColumnDef rowMultiSelectWithClick suppressRowClickSelection suppressRowDeselection groupSelectsChildren
   groupSelectsFiltered isRowSelectable enableCellTextSelection
   cellSelection enableRangeSelection suppressMultiRangeSelection enableRangeHandle enableFillHandle fillHandleDirection fillOperation suppressClearOnFillReduction
@@ -48,7 +49,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   suppressNoRowsOverlay suppressContextMenu allowContextMenuWithControlKey preventDefaultOnContextMenu getContextMenuItems getMainMenuItems getColumnMenuItems getColumnDropZoneMenuItems postProcessPopup
   sideBar rowGroupPanelShow pivotPanelShow rowGroupPanelSuppressSort pivotPanelSuppressSort allowDragFromColumnsToolPanel functionsReadOnly columnMenu suppressMenuHide
   treeData getDataPath treeDataChildrenField treeDataParentIdField treeDataDisplayType excludeChildrenWhenTreeDataFiltering isGroupOpenByDefault
-  getRowHeight groupLockGroupColumns suppressScrollOnNewData rowClass getRowClass rowClassRules rowStyle getRowStyle styleNonce`.split(/\s+/));
+  getRowHeight groupLockGroupColumns suppressScrollOnNewData rowClass getRowClass rowClassRules rowStyle getRowStyle styleNonce themeStyleContainer themeCssLayer loadThemeGoogleFonts`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
 const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug suppressRowHoverHighlight
   suppressAnimationFrame suppressChangeDetection
@@ -58,7 +59,7 @@ const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug 
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
   'groupSelectsChildren', 'groupSelectsFiltered', 'isRowSelectable'] as const;
 const HANDLERS = new Set(EVENTS.map((e) => `on${e[0].toUpperCase()}${e.slice(1)}`));
-const INITIAL = new Set(['serverSideInitialRowCount', 'maxBlocksInCache', 'maxConcurrentDatasourceRequests', 'blockLoadDebounceMillis', 'getChildCount', 'getServerSideGroupLevelParams', 'getDataPath', 'treeDataChildrenField', 'treeDataParentIdField', 'getRowId', 'paginateChildRows', 'gridId', 'rowModelType', 'components', 'styleNonce', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky', 'detailRowHeight', 'detailRowAutoHeight']);
+const INITIAL = new Set(['serverSideInitialRowCount', 'maxBlocksInCache', 'maxConcurrentDatasourceRequests', 'blockLoadDebounceMillis', 'getChildCount', 'getServerSideGroupLevelParams', 'getDataPath', 'treeDataChildrenField', 'treeDataParentIdField', 'getRowId', 'paginateChildRows', 'gridId', 'rowModelType', 'components', 'styleNonce', 'themeStyleContainer', 'themeCssLayer', 'loadThemeGoogleFonts', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky', 'detailRowHeight', 'detailRowAutoHeight']);
 /** Options that say how pivot result columns are made. */
 const PIVOT = ['pivotDefaultExpanded', 'pivotMaxGeneratedColumns', 'pivotRowTotals', 'pivotColumnGroupTotals', 'enableStrictPivotColumnOrder',
   'removePivotHeaderRowWhenSingleValueColumn', 'processPivotResultColDef', 'processPivotResultColGroupDef'] as const;
@@ -181,6 +182,8 @@ export class Grid<T = any> {
 
   /** How often rows have been filed. As long as it stays the same, so do groups and what the filter shows. */
   flushes = 0;
+  /** Its theme. */
+  look!: Look;
   readonly lines = new Places<T>(this);
   readonly pages: Pages<T>;
   readonly details = new Details<T>(this);
@@ -322,7 +325,9 @@ export class Grid<T = any> {
   }
 
   /** The height of rows that have none of their own. */
-  get rowHeight(): number { return this.options.rowHeight ?? 42; }
+  get rowHeight(): number { return this.options.rowHeight ?? this.look.sizes.rowHeight; }
+  /** Something that goes by the theme has another size. */
+  themeChanged(): void { this.lines.changed(true); this.modelUpdated(); this.view.optionsChanged(); }
   /** Rows got other heights, or with `ask` should be asked for them again. */
   heightsChanged(ask = false): void { this.lines.changed(ask); this.modelUpdated(); }
 
@@ -359,6 +364,7 @@ export class Grid<T = any> {
     // null and undefined say nothing about the rows; an empty array clears them
     if (this.options.rowData && any('rowData')) this.setRowData(this.options.rowData);
     for (const [k, where] of [['pinnedTopRowData', 'top'], ['pinnedBottomRowData', 'bottom']] as const) if (any(k)) { this.setPinnedRows(where); this.emit('pinnedRowDataChanged'); }
+    if (any('theme') && this.look.use(this.options)) this.themeChanged();
     if (any('rowHeight')) this.lines.changed(true);
     if (other('rowHeight') && this.lines.count > 0) this.modelUpdated();
     if (other('masterDetail')) { this.details.configure(); if (this.tree !== null) this.staged = true; this.modelUpdated(); }

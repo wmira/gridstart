@@ -3,6 +3,7 @@ import type { Column } from './columns';
 import type { GridApi } from './api';
 import type { ColumnGroup } from './groups';
 import type { RowNode } from './node';
+import type { Theme } from './theme';
 
 export type { Column, ColumnGroup, GridApi, RowNode };
 export type IRowNode<T = any> = RowNode<T>;
@@ -1229,4 +1230,12 @@ export interface GridOptions<T = any> extends Handlers<T> {
   getRowStyle?: (params: RowClassParams<T>) => CellStyle | undefined;
   getRowHeight?: (params: { node: RowNode<T>; data: T | undefined; api: GridApi<T>; context: any }) => number | null | undefined;
   styleNonce?: string;
+  /** How it looks: a theme object, or 'legacy' to go by the variables of a stylesheet in the page. */
+  theme?: Theme | 'legacy';
+  /** Where the styles of the theme go, if not in the head of the page or the shadow root. */
+  themeStyleContainer?: HTMLElement | (() => HTMLElement | undefined);
+  /** The CSS layer that all styles go in. */
+  themeCssLayer?: string;
+  /** Loads the fonts of the theme that are Google's from there. */
+  loadThemeGoogleFonts?: boolean;
 }
