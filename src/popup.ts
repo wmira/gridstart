@@ -1,3 +1,4 @@
+import type { Tooltips } from './tooltip';
 import type { Column } from './columns';
 import type { RowNode } from './node';
 import { div } from './view';
@@ -48,6 +49,8 @@ export function cycle(el: HTMLElement, e: KeyboardEvent, edge: (back: boolean) =
 /** What floats over the grid. It is next to the grid rather than in it, where it would be cut off. */
 export class Popups {
   private open: Popup[] = [];
+  /** The tooltips of the grid, for what is in here too. */
+  tips: Tooltips<any> | null = null;
 
   constructor(private root: HTMLElement, private told: (what: Told) => void = () => {}) {}
 
@@ -58,13 +61,16 @@ export class Popups {
     const p: Popup = { ...options, box };
     p.el.classList.add('ag-popup-child');
     box.append(p.el);
+    if (p.type !== 'tooltip') this.tips?.listen(box);
     this.root.parentElement!.append(box);
     if (this.open.length === 0) this.listen(true);
     this.open.push(p);
     this.place(p);
-    const { type, about, event = null, el, anchor } = options;
-    if (type) this.told({ type, column: about?.column, rowNode: about?.node, ePopup: el, eventSource: event ? null : anchor, mouseEvent: event });
+    this.tell(p);
     return () => this.close(p, null);
+  }
+  private tell({ type, about, event, el, anchor }: Popup): void {
+    if (type) this.told({ type, column: about?.column, rowNode: about?.node, ePopup: el, eventSource: event ? null : anchor, mouseEvent: event ?? null });
   }
 
   private close(p: Popup, e: Event | null): void {
@@ -81,7 +87,7 @@ export class Popups {
   /** What it belongs to was drawn anew. */
   move(el: HTMLElement, anchor: HTMLElement): void {
     const p = this.open.find((o) => o.el === el);
-    if (p) { p.anchor = anchor; this.place(p); }
+    if (p) { p.anchor = anchor; this.place(p); if (p.type === 'tooltip') this.tell(p); }
   }
 
   has(el: Node | null): boolean { return el !== null && this.open.some((p) => p.el.contains(el)); }
@@ -105,14 +111,14 @@ export class Popups {
     let top = at.top;
     if (point) { const p = point(); left = grid.left + p.x; top = grid.top + p.y; }
     if (place === 'beside') left = at.right - 2 + own.width > grid.right ? at.left - own.width : at.right - 2;
-    const x = within(left, grid.left, this.root.clientWidth, own.width);
+    const x = within(left, grid.left + this.root.clientLeft, this.root.clientWidth, own.width);
     if (place === 'under') {
       const below = grid.bottom - at.bottom;
       const above = at.top - grid.top;
       const needs = own.height + gap;
       top = below <= needs && (above > needs || above > below) ? at.top - gap - own.height : at.bottom + gap;
     }
-    const y = within(top, grid.top, this.root.clientHeight, own.height);
+    const y = within(top, grid.top + this.root.clientTop, this.root.clientHeight, own.height);
     // from wherever its nearest positioned ancestor puts it
     style.left = `${x - own.left}px`;
     style.top = `${y - own.top}px`;

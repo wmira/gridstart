@@ -128,6 +128,7 @@ export class DropZone<T = any> implements Zone<T> {
     x.classList.toggle('ag-hidden', this.fixed(c));
     x.addEventListener('click', (e) => { e.stopPropagation(); this.remove(c); });
     el.append(grab, text, signs, x);
+    grid.view.tips.named(el, () => c, kind === 'rowGroup' ? 'rowGroupColumnsList' : kind === 'pivot' ? 'pivotColumnsList' : 'valueColumnsList', () => name);
     const does = kind === 'aggregation' ? say('ariaDropZoneColumnValueItemDescription', 'Press ENTER to change the aggregation type') : this.sorts && c.isSortable() ? say('ariaDropZoneColumnGroupItemDescription', 'Press ENTER to sort') : null;
     const way = sort === 'asc' ? ` ${say('ariaDropZoneColumnComponentSortAscending', 'ascending')}` : sort === 'desc' ? ` ${say('ariaDropZoneColumnComponentSortDescending', 'descending')}` : '';
     el.setAttribute('aria-label', [kind === 'aggregation' ? `${agg}${say('ariaDropZoneColumnComponentAggFuncSeparator', ' of ')}${name}` : name + way, does, this.fixed(c) ? null : say('ariaDropZoneColumnComponentDescription', 'Press DELETE to remove')].filter(Boolean).join('. '));

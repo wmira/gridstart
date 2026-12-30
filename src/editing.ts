@@ -36,6 +36,8 @@ export interface Open<T = any> {
   params: ICellEditorParams<T>;
   popup: boolean;
   hide: (() => void) | null;
+  /** Ends the tooltip that says what is wrong with it. */
+  tip?: () => void;
 }
 interface At<T> { node?: RowNode<T>; col?: Column<T> }
 interface Start {
@@ -240,6 +242,7 @@ export class Editing<T = any> {
     const o: Open<T> = { node, col, edit, cell, editor, gui, params, popup: floats, hide: null };
     this.opens.set(edit, o);
     cell.edit = o;
+    this.view.tips.stale(cell.el);
     if (floats) {
       const wrap = document.createElement('div');
       wrap.className = 'ag-popup-editor';
@@ -257,6 +260,8 @@ export class Editing<T = any> {
     this.view.markWaiting(cell, node);
     this.markRow(node);
     editor.afterGuiAttached?.();
+    const about = editor.getValidationElement?.(true) ?? (floats ? null : cell.el);
+    if (about) o.tip = this.view.tips.attach(about, () => ({ value: this.view.tips.errors(node, col), location: 'cellEditor', def: col.colDef, about: { column: col, colDef: col.colDef, rowIndex: node.rowIndex!, node, data: node.data } }));
     this.validate();
     if (silent || edit.started || !edit.open) return;
     edit.started = true;
@@ -427,6 +432,7 @@ export class Editing<T = any> {
     const had = active !== null && (gui.contains(active) || cell.el.contains(active) || (o.popup && gui.parentElement!.contains(active)));
     this.opens.delete(edit);
     cell.edit = null;
+    o.tip?.();
     if (had) cell.el.focus({ preventScroll: true });
     o.hide?.();
     editor.destroy?.();
@@ -442,6 +448,7 @@ export class Editing<T = any> {
     this.sync(false);
     this.opens.delete(o.edit);
     cell.edit = null;
+    o.tip?.();
     o.hide?.();
     o.editor.destroy?.();
     cell.el.classList.remove('ag-cell-inline-editing', 'ag-cell-popup-editing', 'ag-cell-editing-error');
@@ -589,11 +596,10 @@ export class Editing<T = any> {
         if (wrong || el.hasAttribute('aria-invalid')) el.setAttribute('aria-invalid', String(wrong));
         if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.setCustomValidity(messages.join(' '));
         else el.classList.toggle('invalid', wrong);
-        // until there are tooltips of the grid's own
-        el.title = messages.join(' ');
       }
       cell.el.classList.toggle('ag-cell-editing-error', wrong);
     }
+    for (const row of new Set([...this.opens.values()].map((o) => o.cell.el.closest<HTMLElement>('.ag-row')))) if (row) this.view.tips.cellsOf(row);
     this.sync(false);
     const check = this.grid.options.getFullRowEditValidationErrors;
     if (this.fullRow && check) for (const [node, row] of this.edits) {
@@ -603,6 +609,11 @@ export class Editing<T = any> {
       if (messages.length > 0) this.badRows.set(node, messages);
     }
     for (const node of this.edits.keys()) this.markRow(node);
+  }
+  /** What is wrong with a cell, or else with its row. */
+  wrongs(node: RowNode<T>, col: Column<T>): string[] {
+    const own = [...this.bad.values()].find((b) => b.node === node && b.col === col)?.messages;
+    return own?.length ? own : this.badRows.get(node) ?? [];
   }
   errors(): ICellEditorValidationError[] {
     return [...this.bad.values()].map(({ node, col, messages }) => ({ column: col, rowIndex: node.rowIndex!, rowPinned: node.rowPinned, messages }));

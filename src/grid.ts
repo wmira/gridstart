@@ -13,6 +13,7 @@ import { Selection } from './selection';
 import { Server, ServerEngine, ServerNode } from './server';
 import { ServerSelection } from './serverselection';
 import { Menus } from './menu';
+import { tipsOf } from './tooltip';
 import { View } from './view';
 import { EVENTS, type ApplyColumnStateParams, type ColDef, type ColKey, type ColumnState, type Comparator, type EventName, type FilterModel, type GridEvent, type GridListener, type GridOptions, type IAggFunc, type RowDataTransaction, type RowNodeTransaction, type SortDirection } from './types';
 import { Tree, type Place } from './tree';
@@ -41,19 +42,20 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   suppressClipboardApi suppressLastEmptyLineOnPaste processCellForClipboard processHeaderForClipboard processGroupHeaderForClipboard
   processCellFromClipboard processDataFromClipboard sendToClipboard defaultCsvExportParams defaultExcelExportParams excelStyles readOnlyEdit statusBar
   editType singleClickEdit suppressClickEdit suppressStartEditOnTab stopEditingWhenCellsLoseFocus enterNavigatesVerticallyAfterEdit enableCellEditingOnBackspace
-  invalidEditValueMode getFullRowEditValidationErrors undoRedoCellEditing undoRedoCellEditingLimit
+  suppressTouch invalidEditValueMode getFullRowEditValidationErrors undoRedoCellEditing undoRedoCellEditingLimit
   pagination paginationPageSize paginationPageSizeSelector paginationAutoPageSize paginateChildRows suppressPaginationPanel paginationPanels paginationNumberFormatter
   pinnedTopRowData pinnedBottomRowData suppressMovableColumns suppressMoveWhenColumnDragging suppressDragLeaveHidesColumns
   colResizeDefault suppressAutoSize autoSizePadding skipHeaderOnAutoSize autoSizeStrategy processUnpinnedColumns
   navigateToNextCell tabToNextCell navigateToNextHeader tabToNextHeader suppressHeaderFocus suppressCellFocus enterNavigatesVertically
   suppressNoRowsOverlay suppressContextMenu allowContextMenuWithControlKey preventDefaultOnContextMenu getContextMenuItems getMainMenuItems getColumnMenuItems getColumnDropZoneMenuItems postProcessPopup
+  enableBrowserTooltips tooltipTrigger tooltipShowDelay tooltipSwitchShowDelay tooltipHideDelay tooltipMouseTrack tooltipShowMode tooltipInteraction
   sideBar rowGroupPanelShow pivotPanelShow rowGroupPanelSuppressSort pivotPanelSuppressSort allowDragFromColumnsToolPanel functionsReadOnly columnMenu suppressMenuHide
   treeData getDataPath treeDataChildrenField treeDataParentIdField treeDataDisplayType excludeChildrenWhenTreeDataFiltering isGroupOpenByDefault
   getRowHeight groupLockGroupColumns suppressScrollOnNewData rowClass getRowClass rowClassRules rowStyle getRowStyle styleNonce themeStyleContainer themeCssLayer loadThemeGoogleFonts`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
 const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug suppressRowHoverHighlight
   suppressAnimationFrame suppressChangeDetection
-  suppressPropertyNamesCheck suppressColumnMoveAnimation suppressRowTransform suppressTouch
+  suppressPropertyNamesCheck suppressColumnMoveAnimation suppressRowTransform
   suppressCsvExport suppressExcelExport suppressLoadingOverlay aggregateOnlyChangedColumns
   ensureDomOrder valueCache valueCacheNeverExpires`.split(/\s+/));
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
@@ -1219,7 +1221,7 @@ export class Grid<T = any> {
   get coupled(): boolean { return this.tree === null && !this.options.autoGroupColumnDef?.comparator; }
 
   private autoDef(by: Column<T> | null): ColDef<T> {
-    const def = { headerName: by === null ? this.say('group', 'Group') : by.name, ...mergeDef(this, this.options.autoGroupColumnDef ?? {}), showRowGroup: by === null ? true : by.colId };
+    const def = { headerName: by === null ? this.say('group', 'Group') : by.name, ...tipsOf(by?.colDef), ...mergeDef(this, this.options.autoGroupColumnDef ?? {}), showRowGroup: by === null ? true : by.colId };
     if (this.coupled) delete def.initialSort;
     return def;
   }

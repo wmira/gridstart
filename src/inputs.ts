@@ -169,6 +169,7 @@ export class Dropdown {
     wrap.setAttribute('aria-expanded', 'false');
     wrap.append(shown, mark);
     el.append(wrap);
+    popups.tips?.item(el, shown, () => shown.textContent!, 'select');
     list.addEventListener('mousedown', (e) => e.preventDefault());
     wrap.addEventListener('mousedown', (e) => { e.preventDefault(); wrap.focus(); if (this.hide) this.hide(); else this.open(); });
     wrap.addEventListener('focusout', () => this.close());
@@ -183,13 +184,14 @@ export class Dropdown {
       text.textContent = t;
       item.append(text);
       item.setAttribute('aria-selected', 'false');
+      this.popups.tips?.item(item, text, () => t, 'listItem');
       item.addEventListener('mouseover', () => this.light(i));
       item.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); this.pick(i, null); });
       return item;
     }));
   }
   get at(): number { return this.index; }
-  set at(i: number) { this.index = i; this.shown.textContent = this.texts[i] ?? ''; if (this.hide) this.light(i); }
+  set at(i: number) { this.index = i; this.shown.textContent = this.texts[i] ?? ''; this.popups.tips?.renew(this.el); if (this.hide) this.light(i); }
   get isOpen(): boolean { return this.hide !== null; }
   label(text: string): void { this.wrap.setAttribute('aria-label', text); }
   /** A text in front of it. */

@@ -108,6 +108,10 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
 - **Flashing cells**: `enableCellChangeFlash`, `flashCells`, `cellFlashDuration`, `cellFadeDuration`,
   `allowShowChangeAfterFilter`, `refreshCells` with `suppressFlash`, and the renderers `agAnimateShowChangeCellRenderer` and
   `agAnimateSlideCellRenderer`. What is copied lights up too.
+- **Tooltips**: on cells, headers, group rows, rejected edits, menus, set filters, the columns panel and drop zones, with
+  `tooltip`, `tooltipField`, `tooltipValueGetter`, `headerTooltip`, `headerTooltipValueGetter`, `setTooltip` for
+  renderers, `tooltipComponent` and its selector, the delays, `tooltipTrigger`, `tooltipMouseTrack`,
+  `tooltipShowMode`, `tooltipInteraction` and `enableBrowserTooltips`.
 - **Column groups**: nested `children` in the column definitions, `columnGroupShow`, `openByDefault`, group state.
 - **Wide grids**: only columns in view have cells, unless `suppressColumnVirtualisation` is set.
 - **Events**: the ones listed in `src/types.ts`, delivered later and in AG Grid's order.
@@ -119,8 +123,8 @@ Unsupported options and column properties log one warning each, so a page says w
 `enableFilterHandlers` and with it the new filters panel, pictures in the headers and footers of Excel sheets, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
-animation, row dragging, the infinite and viewport row models, string expressions, tooltips on
-cells, header components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, a published build. How well it
+animation, row dragging, the infinite and viewport row models, string expressions, header
+components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, a published build. How well it
 works with a screen reader has not been checked.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
@@ -263,6 +267,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/server.ts`, `src/serverselection.ts` | Rows that a server has: blocks, requests, transactions, and which of them are selected |
 | `src/groupedit.ts` | Shares a new total out among the rows it is made of |
 | `src/editing.ts`, `src/editors.ts`, `src/popup.ts`, `src/undo.ts` | Edits and batches, the editors, what floats over the grid, and undo |
+| `src/tooltip.ts`, `src/flash.ts` | Tooltips, and cells that light up |
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
 | `test/engine.ts` | Random edits against a naive model |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
@@ -270,7 +275,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
-`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys` or `edits` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entLayouts`, `entTotals`, `entCustomTotals`, `entSticky`, `entGroupEdits`, `entSelection`, `entRanges`, `entEdits`, `entFilters`, `entPanels`, `entMulti`, `entPages`, `entDetails`, `entExports`, `entExcel`, `entTrees` or `entServer`, and `ONLY=17` for one run.
+`node test/parity/run.mjs 17` replays one random run, `fixed`, `groups`, `pivots`, `selection`, `selectGroups`, `layout`, `sizes`, `keys`, `edits`, `flashes` or `tooltips` one suite, and `FROM=101` picks other seeds. `enterprise.mjs` takes `entGroups`, `entPivots`, `entLayouts`, `entTotals`, `entCustomTotals`, `entSticky`, `entGroupEdits`, `entSelection`, `entRanges`, `entEdits`, `entFilters`, `entPanels`, `entMulti`, `entPages`, `entDetails`, `entExports`, `entExcel`, `entTrees`, `entFlashes`, `entTooltips` or `entServer`, and `ONLY=17` for one run.
 
 ## Benchmark
 

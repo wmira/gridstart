@@ -53,12 +53,14 @@ export class MenuList<T = any> {
 
   private add(def: MenuItemDef<T>): void {
     const item: Item<T> = { el: null!, def, comp: null, sub: null, shut: null };
+    const { tips } = this.grid.view;
+    let says = def.tooltip;
     let usual: boolean | { suppressTooltip?: boolean; suppressClick?: boolean; suppressMouseDown?: boolean; suppressMouseOver?: boolean; suppressKeyboardSelect?: boolean; suppressTabIndex?: boolean; suppressAria?: boolean; suppressRootStyles?: boolean; suppressFocus?: boolean } = true;
     if (def.menuItem) {
       const comp = item.comp = this.component(def.menuItem);
       if (!comp) return;
       comp.init?.({ ...def, ...def.menuItemParams, api: this.grid.api, context: this.grid.options.context, level: this.level, isAnotherSubMenuOpen: () => this.items.some((i) => i !== item && i.sub !== null),
-        openSubMenu: (activate?: boolean) => this.open(item, activate === true), closeSubMenu: () => item.shut?.(), closeMenu: () => this.done(), updateTooltip: (t?: string) => { item.el.title = t ?? ''; }, onItemActivated: () => this.activate(item) } as any);
+        openSubMenu: (activate?: boolean) => this.open(item, activate === true), closeSubMenu: () => item.shut?.(), closeMenu: () => this.done(), updateTooltip: (t?: string) => { says = t; tips.renew(item.el); }, onItemActivated: () => this.activate(item) } as any);
       item.el = comp.getGui();
       usual = comp.configureDefaults?.() ?? false;
     } else item.el = this.draw(def);
@@ -68,7 +70,7 @@ export class MenuList<T = any> {
       if (!less.suppressRootStyles) el.classList.add('ag-menu-option');
       if (def.disabled && !less.suppressRootStyles) el.classList.add('ag-menu-option-disabled');
       if (def.cssClasses) el.classList.add(...def.cssClasses);
-      if (def.tooltip && !less.suppressTooltip) el.title = def.tooltip;
+      if (!less.suppressTooltip) tips.attach(el, () => ({ value: says, location: 'menu' }));
       if (!less.suppressTabIndex) el.tabIndex = -1;
       if (!less.suppressAria) {
         el.setAttribute('role', def.menuItemRole ?? (def.checked === undefined ? 'menuitem' : 'menuitemcheckbox'));

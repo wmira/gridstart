@@ -31,6 +31,8 @@ export class Details<T = any> {
   /** Closed ones kept for the next time, the longest closed first. */
   private kept = new Set<DetailNode<T>>();
   readonly infos = new Map<string, DetailGridInfo>();
+  /** Where the tooltips go that renderers of details ask for. */
+  private tips = new WeakMap<DetailNode<T>, (value: any, shows?: () => boolean) => void>();
 
   constructor(private grid: Grid<T>) {}
 
@@ -130,7 +132,8 @@ export class Details<T = any> {
   drawn(): IterableIterator<DetailNode<T>> { return this.mounts.keys(); }
 
   /** Has the detail of a row fill an element. */
-  draw(node: DetailNode<T>, into: HTMLElement, row: HTMLElement): void {
+  draw(node: DetailNode<T>, into: HTMLElement, row: HTMLElement, tip: (value: any, shows?: () => boolean) => void): void {
+    this.tips.set(node, tip);
     let m = this.mounts.get(node);
     this.kept.delete(node);
     if (!m || (m.version !== node.version && !this.refresh(m, row))) {
@@ -148,7 +151,7 @@ export class Details<T = any> {
     const { api, options: { context, detailCellRendererParams: extra } } = this.grid;
     const base = {
       api, context, data: node.data, node, value: null, valueFormatted: null, pinned: null, fullWidth: true, eGridCell: row, eParentOfValue: row,
-      addRenderedRowListener: (type: string, f: () => void) => row.addEventListener(type, f), registerRowDragger: () => {}, setTooltip: () => {},
+      addRenderedRowListener: (type: string, f: () => void) => row.addEventListener(type, f), registerRowDragger: () => {}, setTooltip: (value: any, shows?: () => boolean) => this.tips.get(node)?.(value, shows),
     };
     return Object.assign(base, typeof extra === 'function' ? extra(base) : extra);
   }

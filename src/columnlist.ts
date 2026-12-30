@@ -207,6 +207,7 @@ export class ColumnList<T = any> implements Zone<T> {
     const draws = select?.component ?? params.columnLabelRenderer;
     if (draws) label.append(this.own(draws, { ...about(), displayName: line.name, source: this.source, ...(select?.params ?? params.columnLabelRendererParams) }));
     this.ticks.set(el, tick);
+    if (line.column || line.group) this.grid.view.tips.named(el, () => of().column ?? of().group!, line.column ? 'columnToolPanelColumn' : 'columnToolPanelColumnGroup', () => of().name, label);
     return el;
   }
   /** The label as the page draws it. */

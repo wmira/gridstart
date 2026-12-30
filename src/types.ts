@@ -55,6 +55,24 @@ export interface GroupRowValueSetterOptions<T = any> extends Omit<GroupRowValueS
 }
 export type EditableCallback<T = any> = (params: ValueParams<T>) => boolean;
 export interface CellClassParams<T = any, V = any> extends ValueParams<T> { value: V; rowIndex: number }
+export type TooltipLocation = 'cell' | 'cellEditor' | 'fullWidthRow' | 'header' | 'headerGroup' | 'listItem' | 'menu' | 'setFilterValue' | (string & {});
+export interface ITooltipParams<T = any, V = any> extends GridCommon<T> {
+  /** What shows it. */
+  location: TooltipLocation;
+  /** The value of the cell or the name of the header, and for a component what the tooltip says. */
+  value?: V | null;
+  valueFormatted?: string | null;
+  colDef?: ColDef<T> | ColGroupDef<T> | null;
+  column?: Column<T> | ColumnGroup<T>;
+  rowIndex?: number;
+  node?: RowNode<T>;
+  data?: T;
+  hideTooltipCallback?: () => void;
+}
+/** True says the value as it is shown, false nothing. */
+export type TooltipDefinition<T = any, V = any> = boolean | string | ((params: ITooltipParams<T, V>) => any);
+export interface ITooltipComp<T = any> { init?(params: ITooltipParams<T>): void | Promise<void>; getGui(): HTMLElement; destroy?(): void }
+
 export interface FlashCellsParams<T = any> {
   rowNodes?: RowNode<T>[];
   columns?: (string | Column<T>)[];
@@ -74,6 +92,8 @@ export interface ICellRendererParams<T = any, V = any> extends GridCommon<T> {
   setValue(value: V): void;
   formatValue(value: V): string;
   refreshCell(): void;
+  /** Gives the cell a tooltip that goes before the one of its column, and may say when it shows. */
+  setTooltip(value: any, shouldDisplayTooltip?: () => boolean): void;
   [extra: string]: any;
 }
 export interface ICellRendererComp<T = any> {
@@ -162,7 +182,15 @@ export interface ColDef<T = any, V = any> {
   headerName?: string;
   headerValueGetter?: (params: HeaderValueGetterParams<T>) => string;
   headerClass?: string | string[] | ((params: any) => string | string[] | undefined);
-  headerTooltip?: string;
+  headerTooltip?: TooltipDefinition<T, V>;
+  headerTooltipValueGetter?: (params: ITooltipParams<T, V>) => any;
+  tooltip?: TooltipDefinition<T, V>;
+  tooltipField?: string;
+  tooltipValueGetter?: (params: ITooltipParams<T, V>) => any;
+  /** A class of your own, or the name of one in `components`. */
+  tooltipComponent?: any;
+  tooltipComponentParams?: any;
+  tooltipComponentSelector?: (params: ITooltipParams<T, V>) => { component?: any; params?: any } | undefined;
   context?: any;
 
   valueGetter?: (params: ValueGetterParams<T>) => V;
@@ -335,7 +363,9 @@ export interface ColGroupDef<T = any> {
   toolPanelClass?: ToolPanelClass<T>;
   children: (ColDef<T> | ColGroupDef<T>)[];
   headerClass?: string | string[] | ((params: any) => string | string[] | undefined);
-  headerTooltip?: string;
+  headerTooltip?: TooltipDefinition<T>;
+  tooltipComponent?: any;
+  tooltipComponentParams?: any;
   autoHeaderHeight?: boolean;
   wrapHeaderText?: boolean;
   openByDefault?: boolean;
@@ -891,7 +921,7 @@ export const EVENTS = [
   'newColumnsLoaded', 'displayedColumnsChanged', 'columnMoved', 'columnVisible', 'columnPinned', 'columnResized', 'columnHeaderClicked', 'columnHeaderContextMenu',
   'dragStarted', 'dragStopped', 'dragCancelled', 'cellFocused', 'cellFocusCleared', 'headerFocused', 'cellKeyDown',
   'cellClicked', 'cellDoubleClicked', 'cellContextMenu', 'cellValueChanged', 'cellEditRequest', 'rowClicked', 'rowDoubleClicked',
-  'cellSelectionChanged', 'rangeSelectionChanged', 'cellSelectionDeleteStart', 'cellSelectionDeleteEnd', 'rangeDeleteStart', 'rangeDeleteEnd',
+  'tooltipShow', 'tooltipHide', 'cellSelectionChanged', 'rangeSelectionChanged', 'cellSelectionDeleteStart', 'cellSelectionDeleteEnd', 'rangeDeleteStart', 'rangeDeleteEnd',
   'fillStart', 'fillEnd', 'cutStart', 'cutEnd', 'pasteStart', 'pasteEnd',
   'cellEditingStarted', 'cellEditingStopped', 'rowEditingStarted', 'rowEditingStopped', 'rowValueChanged',
   'batchEditingStarted', 'batchEditingStopped', 'bulkEditingStarted', 'bulkEditingStopped', 'undoStarted', 'undoEnded', 'redoStarted', 'redoEnded',
@@ -921,6 +951,18 @@ export interface GridOptions<T = any> extends Handlers<T> {
   components?: Record<string, any>;
   context?: any;
   gridId?: string;
+  /** `title` attributes instead of tooltips of the grid's own. */
+  enableBrowserTooltips?: boolean;
+  tooltipTrigger?: 'hover' | 'focus';
+  /** In milliseconds: 2000 before one shows, 200 after another one, and 10,000 until it hides. */
+  tooltipShowDelay?: number;
+  tooltipSwitchShowDelay?: number;
+  tooltipHideDelay?: number;
+  tooltipMouseTrack?: boolean;
+  tooltipShowMode?: 'standard' | 'whenTruncated';
+  /** Keeps one open while the mouse or the focus is in it. */
+  tooltipInteraction?: boolean;
+  suppressTouch?: boolean;
 
   rowData?: T[] | null;
   getRowId?: (params: GridCommon<T> & { data: T; level: number; parentKeys?: string[]; rowPinned?: 'top' | 'bottom' }) => string;

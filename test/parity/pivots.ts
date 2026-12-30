@@ -372,7 +372,7 @@ async function details(): Promise<string | null> {
   api.applyColumnState({ state: [{ colId: c2.getColId(), sort: 'desc' }] });
   is('sorted', [0, 1].map((i) => api.getDisplayedRowAtIndex(i)!.key), ['US', 'NO']);
   await heard();
-  host.querySelector<HTMLElement>(`.ag-header-cell[col-id="${CSS.escape(c2.getColId())}"]`)!.click();
+  host.querySelector<HTMLElement>(`.ag-header-cell[col-id="${CSS.escape(c2.getColId())}"] .ag-header-cell-label`)!.click();
   is('next sort', [c2.getSort() ?? null, await heard()], [null, 'sortChanged,modelUpdated']);
   const state = api.getColumnState();
   is('state', [state.length, state.find((s) => s.colId === 'year')!.pivotIndex, state.find((s) => s.colId === 'gold')!.pivot, state.find((s) => s.colId === c2.getColId())!.width], [6 + 1 + 9, 1, false, 133]);

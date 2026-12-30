@@ -19,6 +19,7 @@ import { StatusBar } from './statusbar';
 import { Look } from './theme';
 import { Undo } from './undo';
 import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, CellRendererSelectorResult, FlashCellsParams, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
+import { Tooltips } from './tooltip';
 import { warnOnce } from './warn';
 import { flexColumns } from './widths';
 
@@ -48,6 +49,8 @@ export interface Cell<T = any> {
   comp: ICellRendererComp<T> | null;
   /** What a formatter made of the value, where something else shows it. */
   said?: string;
+  /** What its renderer wants for a tooltip. */
+  tip?: { value: any; shows?: () => boolean } | null;
   /** What made that. */
   by: any;
   /** What a group cell shows, to leave it alone while that stays the same. */
@@ -98,9 +101,17 @@ export interface Row<T = any> {
   /** What is in it in place of cells, when one renderer has all of the row. */
   wide: Cell<T> | null;
   level: number;
+  /** Where it was when its `title`s were written. */
+  told: number;
 }
 
 /** A header on display. */
+/** Whether something happened between the paddings at an element's sides. */
+const inside = (el: HTMLElement, { clientX }: MouseEvent): boolean => {
+  const { left, right } = el.getBoundingClientRect(), { paddingLeft, paddingRight } = getComputedStyle(el);
+  return clientX >= left + parseFloat(paddingLeft) && clientX < right - parseFloat(paddingRight);
+};
+
 export interface Head<T = any> {
   el: HTMLElement;
   /** The header row it belongs to; one that reaches up into others belongs to the lowest. */
@@ -172,6 +183,7 @@ export class View<T = any> {
   get popups(): Popups { return this.editing.popups; }
   readonly undo: Undo<T>;
   readonly flash: Flash;
+  readonly tips: Tooltips<T>;
   /** Rows whose data was replaced by other data, which is no change to light up for, and whether nothing is because it was filtered. */
   readonly replaced = new Set<RowNode<T>>();
   filtered = false;
@@ -225,6 +237,7 @@ export class View<T = any> {
     this.clipboard = new Clipboard(grid, this);
     this.editing = new Editing(grid, this);
     this.undo = new Undo(grid);
+    this.tips = this.popups.tips = new Tooltips(grid, this);
     this.status = new StatusBar(grid, this);
     this.paging = new PagingPanel(grid, grid.pages);
     this.side = new SideBar(grid);
@@ -245,6 +258,7 @@ export class View<T = any> {
     scroller.addEventListener('scroll', () => {
       this.paint();
       this.popups.follow();
+      this.tips.scrolled();
       const { scrollLeft: left, scrollTop: top } = scroller;
       grid.emit('bodyScroll', { left, top, direction: left !== at.left ? 'horizontal' : 'vertical' });
       at.left = left;
@@ -278,6 +292,7 @@ export class View<T = any> {
     this.drag.stop();
     this.ranges.destroy();
     this.flash.destroy();
+    this.tips.destroy();
     this.editing.destroy();
     this.status.destroy();
     this.paging.destroy();
@@ -530,6 +545,7 @@ export class View<T = any> {
     this.focus.hush(() => settle(header, [...rows, leaf.el, ...(this.floats ? [this.drawFloats(rows.length + 1)] : [])]));
     grid.filters.redrawn();
     grid.menus.redrawn();
+    this.tips.heads();
     this.markHeader();
     this.ranges.markHeads();
     // the headers are other elements now
@@ -570,10 +586,9 @@ export class View<T = any> {
     return el;
   }
 
-  private headerCell(className: string, id: string, first: Column<T>, last: Column<T>, width: number, own: ColDef<T>['headerClass'] | ColGroupDef<T>['headerClass'], params: object, tooltip?: string): HTMLDivElement {
+  private headerCell(className: string, id: string, first: Column<T>, last: Column<T>, width: number, own: ColDef<T>['headerClass'] | ColGroupDef<T>['headerClass'], params: object): HTMLDivElement {
     const el = div(className, 'columnheader');
     this.dressHeader(el, className, id, first, last, width, own, { ...params, floatingFilter: false });
-    if (tooltip) el.title = tooltip;
     return el;
   }
   private dressHeader(el: HTMLElement, className: string, id: string, first: Column<T>, last: Column<T>, width: number, own: ColDef<T>['headerClass'] | ColGroupDef<T>['headerClass'], params: object): void {
@@ -611,7 +626,7 @@ export class View<T = any> {
     const { grid } = this;
     const { def } = g;
     const params = { api: grid.api, context: grid.options.context, columnGroup: g, colDef: def };
-    const el = this.headerCell('ag-header-group-cell ag-header-group-cell-with-group', `${g.groupId}_${part}`, columns[0], columns[columns.length - 1], columns.reduce((w, c) => w + c.width, 0), def.headerClass, params, def.headerTooltip);
+    const el = this.headerCell('ag-header-group-cell ag-header-group-cell-with-group', `${g.groupId}_${part}`, columns[0], columns[columns.length - 1], columns.reduce((w, c) => w + c.width, 0), def.headerClass, params);
     el.setAttribute('aria-colspan', String(columns.length));
     const label = div('ag-header-group-cell-label', 'presentation');
     const text = document.createElement('span');
@@ -643,7 +658,7 @@ export class View<T = any> {
   /** `up` is how many group rows the header reaches into, for want of a group there. */
   private columnHeader(c: Column<T>, up: number, sorted: Column<T>[], level: number): HTMLElement {
     const { grid } = this;
-    const el = this.headerCell('ag-header-cell', c.colId, c, c, c.width, c.colDef.headerClass, c.params(null), c.colDef.headerTooltip);
+    const el = this.headerCell('ag-header-cell', c.colId, c, c, c.width, c.colDef.headerClass, c.params(null));
     if (up > 0) {
       el.classList.add('ag-header-span-height');
       const over = this.groupRowsHeight(this.groupRows.length - up);
@@ -702,7 +717,9 @@ export class View<T = any> {
     const press = (e: MouseEvent) => {
       const { alwaysMultiSort, suppressMultiSort, multiSortKey } = grid.options;
       const add = !suppressMultiSort && (alwaysMultiSort === true || (multiSortKey === 'ctrl' ? e.ctrlKey || e.metaKey : e.shiftKey));
-      if (selects(e)) this.ranges.columns([c], e);
+      // the space around what is in a header is for moving it only
+      if (e.target === el && !inside(el, e)) { /* nothing but the event */ }
+      else if (selects(e)) this.ranges.columns([c], e);
       else grid.clickSort(c, add);
       grid.emit('columnHeaderClicked', { column: c });
     };
@@ -877,7 +894,7 @@ export class View<T = any> {
     this.markHeader();
     grid.details.sweep();
     // out of the page, so nobody finds a row that is not there
-    for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); if (this.flash.any) for (const c of r.cells) this.flash.drop(c); }
+    for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); this.tips.left(r.el); if (this.flash.any) for (const c of r.cells) this.flash.drop(c); }
     this.keepFocused();
     this.editing.follow();
     focus.follow();
@@ -1047,10 +1064,12 @@ export class View<T = any> {
       // which groups a row names depends on rows and groups around it
       if (this.renames) for (const c of r.cells) if (c.col.showsGroups) this.drawCell(c, n, r.pos, false, true);
       this.markRow(r);
+      if (this.tips.browser && r.told !== r.pos) this.tips.titleRow(r);
       return;
     }
     const full = fresh || r.version === -1 || this.replaced.has(n);
     const quiet = full || (this.filtered && !this.grid.options.allowShowChangeAfterFilter);
+    if (fresh) this.tips.left(r.el);
     if (fresh && this.flash.any) for (const c of r.cells) this.flash.drop(c);
     const changed = r.version !== version;
     r.version = version;
@@ -1064,6 +1083,7 @@ export class View<T = any> {
     }
     r.mark = -1;
     this.markRow(r);
+    if (this.tips.browser) this.tips.titleRow(r);
   }
 
   private get renames(): boolean {
@@ -1093,13 +1113,13 @@ export class View<T = any> {
   private drawWide(r: Row<T>, c: Cell<T>, n: RowNode<T>, remake: boolean): void {
     const { grid } = this;
     if (n.stub) { this.drawLoading(c, n, remake); return; }
-    if (n.detail) { this.dropComp(c); grid.details.draw(n as DetailNode<T>, c.into, r.el); return; }
+    if (n.detail) { this.dropComp(c); grid.details.draw(n as DetailNode<T>, c.into, r.el, (tip, shows) => this.tip(c, tip, shows)); return; }
     const { api, options: o } = grid;
     const group = n.group && !n.footer && grid.groupRows;
     const extra = group ? o.groupRowRendererParams : o.fullWidthCellRendererParams;
     const params: any = {
       api, context: o.context, fullWidth: true, data: n.data, node: n, value: group ? n.groupValue ?? null : n.key, valueFormatted: group ? grid.titleOf(n) : n.key,
-      eGridCell: r.el, eParentOfValue: r.el, pinned: null,
+      eGridCell: r.el, eParentOfValue: r.el, pinned: null, setTooltip: (tip: any, shows?: () => boolean) => this.tip(c, tip, shows),
     };
     Object.assign(params, typeof extra === 'function' ? extra(params) : extra);
     const renderer = this.rendererOf(group ? o.groupRowRenderer : o.fullWidthCellRenderer);
@@ -1193,7 +1213,7 @@ export class View<T = any> {
   private newRow(): Row<T> {
     const el = div('ag-row', 'row');
     el.tabIndex = -1;
-    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, y: -1, z: '', aria: 0, ends: 0, height: 0, line: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false, wide: null, level: NaN };
+    const r: Row<T> = { el, left: null, right: null, cells: [], node: null, version: -1, mark: -1, pos: -1, y: -1, z: '', aria: 0, ends: 0, height: 0, line: 0, classes: [], rules: new Set(), styles: [], fresh: false, shade: -1, shadedAt: -1, shaded: false, edited: false, wide: null, level: NaN, told: NaN };
     this.fitCells(r);
     return r;
   }
@@ -1343,6 +1363,7 @@ export class View<T = any> {
       if (auto) this.drawGroup(c, node, shown, this.groupParams(c, node, value, picked), force && remake);
       else this.drawValue(c, node, value, force && remake, picked);
       if (c.text === null && (d.valueFormatter !== undefined || d.equals !== undefined)) c.said = col.format(value, node);
+      if (this.tips.browser) this.tips.titleCell(this.rowFor(node)!, c); else this.tips.stale(el);
     }
     if (!changed && !d.cellClassRules && typeof d.cellClass !== 'function' && typeof d.cellStyle !== 'function') return;
     if (!d.cellClass && !d.cellClassRules && !d.cellStyle) return;
@@ -1429,15 +1450,28 @@ export class View<T = any> {
     return (renderer === undefined ? col.auto && !col.colDef.cellRendererSelector : renderer === 'agGroupCellRenderer');
   }
 
+  /** What a renderer wants for a tooltip of its cell or row. */
+  tip(c: Cell<T>, value: any, shows?: () => boolean): void {
+    c.tip = value == null ? null : { value, shows };
+    const el = c.el.closest<HTMLElement>('.ag-cell,.ag-row') ?? c.el;
+    this.tips.stale(el);
+    const r = this.tips.browser ? this.rowOf(el) : undefined;
+    if (r && !r.wide) this.tips.titleCell(r, c);
+  }
+  /** What a formatter makes of what a cell shows. */
+  saidOf(node: RowNode<T>, col: Column<T>, value: any): string | null {
+    const { grid } = this;
+    const shown = col.showsGroups ? grid.shownIn(node, col) : null;
+    return shown !== null && (node.group || !col.ownValues) ? shown.node.footer ? grid.titleOf(shown.node) : grid.nameOf(shown.node) : col.formatted(value, node);
+  }
   private rendererParams(c: Cell<T>, node: RowNode<T>, value: any): ICellRendererParams<T> {
     const { col, el, into } = c;
     const { grid } = this;
-    const shown = col.showsGroups ? grid.shownIn(node, col) : null;
     const extra = col.colDef.cellRendererParams;
     const params: ICellRendererParams<T> = {
-      ...col.params(node), node, value, valueFormatted: shown !== null && (node.group || !col.ownValues) ? shown.node.footer ? grid.titleOf(shown.node) : grid.nameOf(shown.node) : col.formatted(value, node), eGridCell: el, eParentOfValue: into, pinned: col.pinned,
+      ...col.params(node), node, value, valueFormatted: this.saidOf(node, col, value), eGridCell: el, eParentOfValue: into, pinned: col.pinned,
       getValue: () => col.value(node), setValue: (v) => { grid.editCell(node, col, v); }, formatValue: (v) => col.format(v, node),
-      refreshCell: () => this.refreshCells([node], [col], true),
+      refreshCell: () => this.refreshCells([node], [col], true), setTooltip: (tip, shows) => this.tip(c, tip, shows),
     };
     return Object.assign(params, typeof extra === 'function' ? extra(params) : extra);
   }
@@ -1464,6 +1498,7 @@ export class View<T = any> {
   private dropComp(c: Cell<T>): void {
     c.comp?.destroy?.();
     c.comp = null;
+    if (c.tip) this.tip(c, null);
   }
 
   markWaiting(c: Cell<T>, node: RowNode<T>): void {

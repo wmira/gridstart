@@ -21,7 +21,8 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
   headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes pinned initialPinned lockPinned lockPosition lockVisible resizable
   suppressMovable suppressAutoSize suppressNavigable suppressKeyboardEvent suppressHeaderKeyboardEvent
-  autoHeight wrapText autoHeaderHeight wrapHeaderText enableCellChangeFlash`.split(/\s+/));
+  autoHeight wrapText autoHeaderHeight wrapHeaderText enableCellChangeFlash
+  headerTooltipValueGetter tooltip tooltipField tooltipValueGetter tooltipComponent tooltipComponentParams tooltipComponentSelector`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
 const COL_QUIET = new Set(`chartDataType unSortIcon pivotTotalColumnIds`.split(/\s+/));
 
@@ -453,7 +454,7 @@ export function mergeDef<T>(grid: Grid<T>, d: ColDef<T>): ColDef<T> {
 }
 const RIGHT: ColDef = { cellClass: 'ag-right-aligned-cell', headerClass: 'ag-right-aligned-header' };
 
-const GROUP_KEYS = new Set(['headerName', 'groupId', 'children', 'headerClass', 'headerTooltip', 'autoHeaderHeight', 'wrapHeaderText', 'openByDefault', 'columnGroupShow', 'pivotKeys', 'marryChildren', 'suppressHeaderContextMenu', 'mainMenuItems', 'columnMenuItems', 'headerValueGetter', 'suppressColumnsToolPanel', 'suppressFiltersToolPanel', 'toolPanelClass']);
+const GROUP_KEYS = new Set(['headerName', 'groupId', 'children', 'headerClass', 'headerTooltip', 'tooltipComponent', 'tooltipComponentParams', 'autoHeaderHeight', 'wrapHeaderText', 'openByDefault', 'columnGroupShow', 'pivotKeys', 'marryChildren', 'suppressHeaderContextMenu', 'mainMenuItems', 'columnMenuItems', 'headerValueGetter', 'suppressColumnsToolPanel', 'suppressFiltersToolPanel', 'toolPanelClass']);
 
 /** Columns and groups for new definitions, keeping the state of those that were there before. */
 export function buildColumns<T>(grid: Grid<T>, defs: (ColDef<T> | ColGroupDef<T>)[], before: Column<T>[], groupsBefore: Map<string, ColumnGroup<T>>): { columns: Column<T>[]; groups: Map<string, ColumnGroup<T>> } {

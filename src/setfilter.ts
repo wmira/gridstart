@@ -579,6 +579,8 @@ export class SetForm implements FilterUi {
     box.append(tick.el);
     el.append(box);
     el.tabIndex = -1;
+    const { col, params } = this.slot, { tips } = col.grid.view;
+    if (params.showTooltips) tips.attach(el, () => { const { text } = at(); return { value: text, location: 'setFilterValue', def: col.colDef, about: { column: col, colDef: col.colDef, valueFormatted: text }, shows: () => !tips.cuts || [box, tick.el, tick.text].some((x) => x.clientWidth < x.scrollWidth) }; });
     el.addEventListener('click', (e) => {
       if (e.target === tick.input || twist?.contains(e.target as Node)) return;
       e.stopPropagation();
@@ -610,7 +612,7 @@ export class SetForm implements FilterUi {
     const shown = `${item.text}\n${label}`;
     if (line.shown === shown) return;
     line.shown = shown;
-    if (slot.params.showTooltips) el.title = item.text;
+    slot.col.grid.view.tips.renew(el);
     const drawn = this.draw(item);
     tick.text.replaceChildren(drawn);
     if (label) { const x = document.createElement('span'); x.className = 'ag-set-filter-item-missing-label'; x.textContent = ` ${label}`; tick.text.append(x); }

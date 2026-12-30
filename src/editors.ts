@@ -85,7 +85,7 @@ abstract class InputEditor implements ICellEditorComp {
     this.show(String(this.start() ?? ''));
     this.seed = this.input.value;
   }
-  getValidationElement(): HTMLElement { return this.input; }
+  getValidationElement(tooltip?: boolean): HTMLElement { return tooltip && !(this instanceof LargeTextEditor) ? this.params.eGridCell : this.input; }
   getValidationErrors(): string[] | null { return errorsOf(this.params, () => (this.untouched ? this.params.value : this.read()), this.check()); }
   protected parsed(text: string): any { return blank(text) && blank(this.params.value) ? this.params.value : this.params.parseValue(text); }
   protected wrapped(kind: string, input: HTMLInputElement): void {
