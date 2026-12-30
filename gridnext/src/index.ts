@@ -820,7 +820,13 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     if (data.length === 0) return;
     if (data.length > 20_000) {
       const lists: Lists = {};
-      names.forEach((name, i) => { if (name in data[0]) lists[name] = kinds[i] === 'text' ? data.map((r) => r[name] ?? null) : Float64Array.from(data, (r) => number(r[name])); });
+      names.forEach((name, i) => {
+        if (!(name in data[0])) return;
+        if (kinds[i] === 'text') { lists[name] = data.map((r) => r[name] ?? null); return; }
+        // several times faster than Float64Array.from with a function
+        const list = lists[name] = new Float64Array(data.length);
+        for (let k = 0; k < list.length; k++) { const v = data[k][name]; list[k] = typeof v === 'number' ? v : number(v); }
+      });
       ask({ do: 'put', lists }, Object.values(lists).flatMap((l) => (l instanceof Float64Array ? [l.buffer as ArrayBuffer] : [])));
       return;
     }

@@ -167,6 +167,8 @@ export class Core {
   /** 1 for columns that decide where a row goes or what a total is. */
   private used: Uint8Array;
   private cap = 0;
+  /** Rows from this number on were never used, so nothing is in them. */
+  private blank = 0;
   private order = 0;
   state: State = START;
   private marks: (number | null)[] = [];
@@ -238,7 +240,7 @@ export class Core {
     if (this.keys.rows.size >= this.cap) this.room(Math.max(1024, this.cap >> 1));
     const row = this.engine.addRow(this.order++);
     this.keys.name(row, key);
-    for (const c of this.columns) c.set(row, null);
+    if (row < this.blank) for (const c of this.columns) c.set(row, null); else this.blank = row + 1;
     if (this.tree) this.enter(row);
     return row;
   }
