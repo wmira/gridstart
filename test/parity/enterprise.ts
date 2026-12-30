@@ -215,9 +215,11 @@ async function run(seed: number, steps: number, pivot: boolean, layouts = false,
     const [a, b] = sides.map(look);
     // with several options at once AG Grid may update its model once more before it filters again
     if (totals) for (const x of [a, b]) x.events = x.events.filter((e: string, i: number) => e !== 'modelUpdated' || x.events[i + 1] !== 'filterChanged');
-    // while there are no keys to make columns of, AG Grid's row totals keep the names they had with other pivot columns
+    // while there are no keys to make columns of, AG Grid's row totals keep the names and the sort they had with other pivot columns
     if (b.results?.length && b.results.every((id: string) => id.startsWith('PivotRowTotal_')) && a.results?.length === b.results.length) {
       const named = a.results.map((id: string, i: number) => [id, b.results[i]]);
+      const old = new Set(named.filter(([x, y]: string[]) => x !== y).map(([x]: string[]) => x));
+      a.state = a.state.map((s: string) => { const cells = s.split(' '); if (old.has(cells[0])) cells[3] = cells[4] = 'null'; return cells.join(' '); });
       for (const k of Object.keys(a)) if (k !== 'events') a[k] = JSON.parse(named.reduce((s: string, [x, y]: string[]) => s.replaceAll(x, y), JSON.stringify(a[k]) ?? 'null'));
     }
     const was = before;
