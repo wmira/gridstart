@@ -28,7 +28,7 @@ ${icon}
 <link rel="stylesheet" href="coverage.css">
 <header>
   <div class="top">
-    <h1><a href="./">gridstart</a></h1>
+    <div class="names"><h1><a href="./">gridstart</a></h1> <a href="next.html">gridnext</a></div>
     <p>Test coverage</p>
     <a href="${REPO}">Source on GitHub</a>
   </div>
