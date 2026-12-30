@@ -263,7 +263,9 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     painter.line = { uses: uses.map((n) => names.indexOf(n)), back: look(back), color: look(color) } as LineLook;
   }
 
-  const source: Source = options.worker !== undefined && typeof options.worker === 'object' && 'postMessage' in options.worker ? options.worker : new Worker(options.worker as string | URL | undefined ?? new URL('./worker.js', import.meta.url), { type: 'module' }) as unknown as Source;
+  const source: Source = options.worker !== undefined && typeof options.worker === 'object' && 'postMessage' in options.worker ? options.worker
+    // written out in full, as that is how bundlers find the file
+    : (options.worker === undefined ? new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }) : new Worker(options.worker as string | URL, { type: 'module' })) as unknown as Source;
   let asked = 0, got: Extract<Answer, { frame: any }> | null = null, fresh = false, over = false, viewed = '', planned = 0, later = 0;
   let inWidth = 0, inHeight = 0, scale = 1, top = 0, left = 0, stale = true, spot: Spot = columns.spot(0, 0), sticky: number[] = [], pickedCount = 0;
   const waiting: { asked: number; done(): void }[] = [], answers = new Map<number, { done(x: any): void; fail(e: Error): void }>();

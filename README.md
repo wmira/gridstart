@@ -129,6 +129,15 @@ Unsupported options and column properties log one warning each, so a page says w
   `dndSource`. With `refreshAfterGroupEdit`, rows can be dragged to other groups, and in trees into other rows; closed
   ones open after `rowDragInsertDelay`.
 
+## Packages
+
+Neither grid is on npm yet. `npm run build` makes a package of each in `dist/gridstart` and `dist/gridnext`: ES modules with their
+types, readable and in `min/` smaller, and with nothing else to install. It needs `bun` and `tsc` on the PATH. Install them from there with
+`npm install <folder>`, or copy the files to a server and import them by address.
+
+gridstart runs under `default-src 'none'; script-src 'self'; style-src 'nonce-…'; img-src data:` with the same nonce in the option
+`styleNonce`. Its icons are pictures in the styles, which is what `data:` is for.
+
 ## Not there yet
 
 `enableFilterHandlers` and with it the new filters panel, pictures in the headers and footers of Excel sheets, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
@@ -261,6 +270,8 @@ node test/parity/enterprise.mjs   # against Enterprise, see below; skips itself 
 npm run coverage     # which code all of these run, into coverage.json, which the demo's coverage page shows
 npm run test:next    # gridnext
 npm run typecheck
+npm run build        # both packages, into dist/
+npm run test:package # builds them, then installs, compiles against and runs them like another project
 npm run demo         # the demo page, at the address it prints
 npm run live         # the grid with a running feed, at the address it prints
 npm run bench        # under a minute; --only, --rates, --reps and --ms narrow or repeat it
@@ -295,6 +306,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
 | `src/rowdrag.ts` | Dragging rows, within a grid, to another one and to the page |
 | `test/engine.ts` | Random edits against a naive model |
+| `test/package.mjs` | The built packages, installed in an empty project and run under a strict security policy |
 | `test/pinned.mjs` | Pinned cells stay in place in every frame while scrolling, without a layer for each row |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
 | `gridnext/` | The second grid, with [its own description](gridnext/README.md) |

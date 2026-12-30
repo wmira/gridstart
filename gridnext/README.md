@@ -24,8 +24,10 @@ const grid = createGrid(document.getElementById('grid')!, {
 feed.onBatch((rows) => grid.update(rows));
 ```
 
-There is no package yet: build `src/index.ts` for the page and `src/worker.ts` as `worker.js` beside it, or say where
-the worker is with `worker`. The element needs a height.
+It is not on npm yet. `npm run build` in the project makes a package of it in `dist/gridnext`, to install from there or to copy
+to a server: `index.js`, `worker.js`, `serve.js`, their types, and the same files smaller in `min/`. The grid looks for `worker.js`
+beside its own script. If your bundler puts the script somewhere else, copy `worker.js` along or give its address as `worker`.
+The element needs a height.
 
 ## Which one to take
 
@@ -121,7 +123,8 @@ createGrid(host, { worker: rows, … });
 
 ## Security policies
 
-It runs under `default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'`: it adds no style elements and makes no code from text.
+It runs under `default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'`: it adds no style elements and makes no code from
+text. The worker has to come from the page's own site.
 
 ## What it does not do
 

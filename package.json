@@ -1,13 +1,16 @@
 {
   "name": "gridstart",
+  "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {
+    "build": "node scripts/build.mjs",
     "typecheck": "bash scripts/typecheck.sh",
     "test": "bun test/engine.ts && node test/pinned.mjs && node test/parity/run.mjs",
     "test:next": "node gridnext/test/all.mjs",
+    "test:package": "node scripts/build.mjs && node test/package.mjs",
     "coverage": "node scripts/coverage.mjs",
     "demo": "node demo/build.mjs --serve",
     "live": "node bench/server.mjs",

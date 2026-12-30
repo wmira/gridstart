@@ -156,7 +156,7 @@ export class Column<T = any> {
 
   params(node: RowNode<T> | null) {
     const { api, options } = this.grid;
-    return { api, context: options.context, node, data: node?.data as any, column: this, colDef: this.colDef };
+    return { api, context: options.context, node, data: node?.data as any, column: this as Column<T>, colDef: this.colDef };
   }
 
   /** The value a row holds in this column, whatever is on display. */
