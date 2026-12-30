@@ -1,6 +1,6 @@
 /** Builds the demo page into demo/dist, and with --serve [port] shows it on localhost. */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../scripts/chrome.mjs';
 
@@ -13,9 +13,18 @@ const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'ut
 const sources = Object.fromEntries(readdirSync(at('demo/examples/')).filter((f) => f !== 'page.ts').map((f) => [f.slice(0, -3), readFileSync(at(`demo/examples/${f}`), 'utf8')]));
 
 mkdirSync(at('demo/dist/'), { recursive: true });
-const built = spawnSync(process.platform === 'win32' ? 'bun.exe' : 'bun', ['build', './demo/main.ts', '--target', 'browser', '--minify', '--outfile', './demo/dist/demo.js', '--define', `FILES=${JSON.stringify(files)}`, '--define', `SOURCES=${JSON.stringify(sources)}`], { cwd: fileURLToPath(root), encoding: 'utf8' });
-if (built.status !== 0) { console.error(built.stderr || built.error); process.exit(1); }
-for (const f of ['index.html', 'demo.css']) copyFileSync(at(`demo/${f}`), at(`demo/dist/${f}`));
+// what the page is told about the project goes in a file: a command line has no room for it
+mkdirSync(at('demo/made/'), { recursive: true });
+writeFileSync(at('demo/made/data.js'), `globalThis.FILES = ${JSON.stringify(files)};\nglobalThis.SOURCES = ${JSON.stringify(sources)};\n`);
+writeFileSync(at('demo/made/page.js'), "import './data.js';\nimport '../main.ts';\n");
+function bundle(from, to, ...more) {
+  const built = spawnSync(process.platform === 'win32' ? 'bun.exe' : 'bun', ['build', from, '--target', 'browser', '--minify', '--outfile', to, ...more], { cwd: fileURLToPath(root), encoding: 'utf8' });
+  if (built.status !== 0) { console.error(built.stderr || built.error); process.exit(1); }
+}
+bundle('./demo/made/page.js', './demo/dist/demo.js');
+// a plain script: the frame it runs in is shut off, and may not load modules everywhere
+bundle('./demo/frame.ts', './demo/dist/frame.js', '--format', 'iife');
+for (const f of ['index.html', 'demo.css', 'frame.html']) copyFileSync(at(`demo/${f}`), at(`demo/dist/${f}`));
 // what the race is against, as it was published, with its licence
 const rival = 'node_modules/ag-grid-community/';
 copyFileSync(at(`${rival}dist/ag-grid-community.min.js`), at('demo/dist/ag-grid-community.min.js'));
@@ -27,6 +36,8 @@ if (i > 0) {
   const { origin } = await serve({
     '/': ['text/html', at('demo/dist/index.html')],
     '/demo.css': ['text/css', at('demo/dist/demo.css')],
+    '/frame.html': ['text/html', at('demo/dist/frame.html')],
+    '/frame.js': ['text/javascript', at('demo/dist/frame.js')],
     '/demo.js': ['text/javascript', at('demo/dist/demo.js')],
     '/ag-grid-community.min.js': ['text/javascript', at('demo/dist/ag-grid-community.min.js')],
     '/ag-grid-community.LICENSE.txt': ['text/plain', at('demo/dist/ag-grid-community.LICENSE.txt')],

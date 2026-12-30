@@ -3,7 +3,7 @@
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
 features AG Grid keeps for Enterprise. TypeScript, no dependencies, 198 KB gzipped.
 
-**[Try the demo](https://wmira.github.io/gridstart/)**: 100,000 live rows, pivots, trees, editing, rows from a server.
+**[Try the demo](https://wmira.github.io/gridstart/)**: 100,000 live rows, a race against AG Grid Community, a million-row pivot, and a place to paste your own grid options and see whether they work.
 
 ```ts
 import { createGrid } from 'gridstart';
