@@ -1,6 +1,6 @@
 /**
  * gridnext next to gridstart in a private headless Chrome, one at a time.
- *   node gridnext/bench/run.mjs [grid:rows:columns:normal|4k,...]
+ *   node gridnext/bench/run.mjs [grid:rows:columns:normal|4k:html columns,...]
  */
 import { spawnSync } from 'node:child_process';
 import { launch, serve, sleep } from '../../scripts/chrome.mjs';
@@ -18,12 +18,12 @@ const p95 = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const jobs = (process.argv[2] ?? 'gridstart:100000:50:normal,gridnext:100000:50:normal,gridstart:100000:50:4k,gridnext:100000:50:4k').split(',').map((j) => j.split(':'));
 const chrome = await launch();
 try {
-  for (const [grid, rows, cols, size] of jobs) {
-    const [w, h, width] = sizes[size], tab = await chrome.open(`${server.origin}/${size}?grid=${grid}&rows=${rows}&cols=${cols}&w=${width}`);
+  for (const [grid, rows, cols, size, own = '0'] of jobs) {
+    const [w, h, width] = sizes[size], tab = await chrome.open(`${server.origin}/${size}?grid=${grid}&rows=${rows}&cols=${cols}&w=${width}&html=${own}`);
     await tab.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
     // a million rows take longer than `tab.ready` waits
     for (let i = 0; i < 600 && !(await tab.evaluate('!!globalThis.ready')); i++) await sleep(100);
-    console.log(`\n${grid}, ${Number(rows).toLocaleString('en')} rows, ${cols} columns, ${size}: made and shown in ${f(await tab.evaluate('loaded'), 0)} ms`);
+    console.log(`\n${grid}, ${Number(rows).toLocaleString('en')} rows, ${cols} columns, ${own} of them HTML cells, ${size}: made and shown in ${f(await tab.evaluate('loaded'), 0)} ms`);
     await sleep(500);
     for (const [rate, mode] of [[50000, 'still'], [50000, 'down'], [50000, 'side'], [0, 'down']]) {
       if (mode === 'side' && cols * width <= w) continue;

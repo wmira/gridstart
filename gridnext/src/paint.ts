@@ -3,11 +3,11 @@ import type { Frame } from './core';
 
 export interface Theme {
   font: string; headFont: string; rowHeight: number; headHeight: number; padding: number;
-  back: string; text: string; line: string; head: string; headText: string; group: string;
+  back: string; text: string; line: string; head: string; headText: string; group: string; focus: string;
 }
 export const LIGHT: Theme = {
   font: '13px system-ui, sans-serif', headFont: '600 13px system-ui, sans-serif', rowHeight: 28, headHeight: 34, padding: 10,
-  back: '#ffffff', text: '#1d2329', line: '#e6e9ec', head: '#f3f5f7', headText: '#1d2329', group: '#f8f9fb',
+  back: '#ffffff', text: '#1d2329', line: '#e6e9ec', head: '#f3f5f7', headText: '#1d2329', group: '#f8f9fb', focus: '#1f6feb',
 };
 
 export interface PaintColumn {
@@ -15,6 +15,8 @@ export interface PaintColumn {
   format(value: any): string;
   /** The color of a value's text, or nothing for the usual one. */
   color?(value: any): string | undefined;
+  /** The page shows its values itself. */
+  html?: boolean;
 }
 export interface Scene {
   frame: Frame | null;
@@ -124,7 +126,7 @@ export class Painter {
           pen.fillRect(x[c], t.y, column.width, rowHeight - 1);
         }
         const v = t.values[c], label = t.group !== null && c === shown[0];
-        if (!label && (v === undefined || v === null || v !== v)) continue;
+        if (!label && (column.html || v === undefined || v === null || v !== v)) continue;
         this.cells++;
         pen.fillStyle = (!label && column.color?.(v)) || theme.text;
         this.write(label ? t.group! : column.format(v), x[c] + (label ? t.indent : 0), t.y + rowHeight / 2, column.width - (label ? t.indent : 0), column.right && !label);

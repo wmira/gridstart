@@ -38,7 +38,7 @@ for (let run = 0; run < 25; run++) {
   const isGroup = (line: number) => run % 3 === 0 && line % 7 === 0;
   const frame = (first: number, count: number): Frame => {
     const n = Math.max(0, Math.min(count, total - first)), some = [0, 1, 2, 3, 4, 5, 6], numbers = new Float64Array(n * 7).fill(NaN);
-    const f: Frame = { first, total, columns: some, lines: Int32Array.from({ length: n }, (_, i) => first + i), numbers, texts: { 0: [] }, groups: {} };
+    const f: Frame = { first, total, columns: some, lines: Int32Array.from({ length: n }, (_, i) => first + i), keys: [], chosen: -1, numbers, texts: { 0: [] }, groups: {} };
     for (let i = 0; i < n; i++) {
       const line = first + i;
       if (isGroup(line)) f.groups[i] = { key: `G${data[line][1]}`, level: line % 2, size: data[line][2], open: data[line][3] > 5 };

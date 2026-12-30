@@ -12,7 +12,7 @@ export type Lists = Record<string, ArrayLike<any>>;
 export interface Test { min?: number; max?: number; has?: string[]; contains?: string }
 export interface State { sort: string[]; group: string[]; filter: Record<string, Test>; open: number }
 /** Single values: `rows` and `columns` say where each goes, as places in `keys` and among the columns. */
-export interface Cells { keys: string[]; rows: Uint32Array; columns: Uint16Array; numbers: Float64Array; texts: (string | null)[] }
+export interface Cells { keys: string[]; rows: Uint32Array; columns: Uint16Array; numbers: Float64Array; texts: (string | null)[]; /** Leaves out rows that are not there. */ known?: boolean }
 export interface View { first: number; count: number; columns: number[] }
 
 export interface GroupLine { key: string; level: number; size: number; open: boolean }
@@ -24,6 +24,10 @@ export interface Frame {
   columns: number[];
   /** Which row each line shows, or a number below 0 for a group. */
   lines: Int32Array;
+  /** The key of each line's row, or null for a group. */
+  keys: (string | null)[];
+  /** The line that has the chosen row or group, wherever it went, or -1. */
+  chosen: number;
   /** By line and then by column. NaN is no value, and stands for text too. */
   numbers: Float64Array;
   /** The same for text columns, by number of the column. */
@@ -83,6 +87,8 @@ export class Core {
   private cap = 0;
   private order = 0;
   private state: State = { sort: [], group: [], filter: {}, open: 0 };
+  /** The chosen row, or group as a number below 0. */
+  private chosen: number | null = null;
 
   constructor(private readonly specs: ColumnSpec[], private readonly key: string) {
     this.columns = specs.map((c) => (c.name === key ? this.keys : c.kind === 'number' ? new Numbers() : new Texts()));
@@ -135,9 +141,10 @@ export class Core {
     }
   }
   change(cells: Cells): void {
-    const rows = cells.keys.map((key) => this.rowFor(key));
+    const rows = cells.keys.map((key) => (cells.known ? this.keys.rows.get(key) ?? -1 : this.rowFor(key)));
     for (let i = 0; i < cells.rows.length; i++) {
       const c = cells.columns[i], row = rows[cells.rows[i]];
+      if (row < 0) continue;
       if (this.columns[c].set(row, this.specs[c].kind === 'number' ? cells.numbers[i] : cells.texts[i]) && this.used[c] === 1) this.engine.touchRow(row);
     }
   }
@@ -146,6 +153,7 @@ export class Core {
       const row = this.keys.rows.get(key);
       if (row === undefined) continue;
       this.engine.removeRow(row);
+      if (row === this.chosen) this.chosen = null;
       this.keys.drop(row);
     }
   }
@@ -165,6 +173,7 @@ export class Core {
     for (const i of [...groups, ...tests.map((t) => t.i), ...sorts.map((s) => s.i), ...(groups.length > 0 ? this.totals : [])]) this.used[i] = 1;
     if (news.group !== undefined || news.open !== undefined || old.group !== state.group) {
       const aggs = groups.length === 0 ? [] : this.totals.map((i): AggSpec => ({ kind: this.specs[i].total!, value: value(i) }));
+      if (this.chosen !== null && this.chosen < 0) this.chosen = null;
       engine.setGroups(groups.map((i) => { const get = value(i); return { value: get, key: (v: any) => (v === null ? '' : String(v)) }; }), aggs, state.open, true);
     }
     if (news.filter !== undefined) engine.setFilter(tests.length === 0 ? null : (row) => tests.every((t) => t.pass(row)));
@@ -180,6 +189,21 @@ export class Core {
   /** Opens a group that `look` showed, or closes it. */
   toggle(line: number): void {
     if (line < 0 && nodeOf(line) < this.engine.nodeCount) this.engine.setOpen(nodeOf(line), !this.engine.isOpen(nodeOf(line)));
+  }
+
+  /** Follows what is in a line: either what the page saw there, or whatever is there now. */
+  choose(what: { line: number } | { at: number } | null): void {
+    if (what === null) this.chosen = null;
+    else if ('line' in what) this.chosen = what.line;
+    else {
+      if (this.engine.pending) this.engine.flush();
+      this.chosen = this.engine.window(Math.max(0, Math.min(what.at, this.engine.displayed - 1)), 1)[0] ?? null;
+    }
+  }
+
+  /** Rows by their keys, with null for those that are not there. */
+  read(keys: string[]): (Record<string, any> | null)[] {
+    return keys.map((key) => { const row = this.keys.rows.get(key); return row === undefined ? null : Object.fromEntries(this.specs.map((c, i) => [c.name, this.columns[i].get(row)])); });
   }
 
   look(view: View): Frame {
@@ -202,6 +226,9 @@ export class Core {
         }
       } else texts[c] = Array.from(lines, (line) => (line >= 0 ? (column.get(line) as string | null) : null));
     });
-    return { first, total, columns: view.columns, lines, numbers, texts, groups };
+    const keys = Array.from(lines, (line) => (line >= 0 ? this.keys.get(line) : null));
+    // grouped anew, the group may be no more
+    const chosen = this.chosen === null || (this.chosen < 0 && nodeOf(this.chosen) >= engine.nodeCount) ? -1 : engine.positionOf(this.chosen);
+    return { first, total, columns: view.columns, lines, keys, chosen, numbers, texts, groups };
   }
 }

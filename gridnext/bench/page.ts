@@ -2,6 +2,8 @@
 import * as gridstart from '../../src/index';
 import { createGrid, type Column, type Grid } from '../src/index';
 
+const HTML = Number(new URLSearchParams(location.search).get('html') ?? 0);
+const badge = (el: HTMLElement, v: number) => { const b = (el.firstChild as HTMLElement | null) ?? el.appendChild(document.createElement('b')); b.textContent = money(v); b.style.color = v > 500 ? 'green' : 'crimson'; };
 const q = new URLSearchParams(location.search), COLS = Number(q.get('cols')), ROWS = Number(q.get('rows')), W = Number(q.get('w')), next = q.get('grid') === 'gridnext';
 let seed = 7;
 const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
@@ -15,14 +17,14 @@ if (next) {
   const data: Record<string, any> = { id: Array.from({ length: ROWS }, (_, r) => `S${r}`), sector: Array.from({ length: ROWS }, (_, r) => `Sector ${r % 11}`) };
   for (const n of names) data[n] = Float64Array.from({ length: ROWS }, () => rnd() * 1000);
   const columns: Record<string, Column> = { id: { type: 'text', width: W, pinned: true }, sector: { type: 'text', width: W } };
-  names.forEach((n, i) => { columns[n] = { type: 'number', width: W, format: money, ...(i < TOTALS ? { total: 'sum' } : {}) }; });
+  names.forEach((n, i) => { columns[n] = { type: 'number', width: W, format: money, edit: true, ...(i < HTML ? { cell: badge } : {}), ...(i < TOTALS ? { total: 'sum' } : {}) }; });
   grid = createGrid(host, { key: 'id', columns, data, sort: '-n0', worker: '/worker.js', drawn: (d) => { blank += d.blank; first = d.first; if (d.took !== lastTook) worked += lastTook = d.took; } });
   void grid.settled().then(ready);
 } else {
   rows = Array.from({ length: ROWS }, (_, r) => { const o: any = { id: `S${r}`, sector: `Sector ${r % 11}` }; for (const n of names) o[n] = rnd() * 1000; return o; });
   api = gridstart.createGrid(host, {
     rowData: rows, getRowId: (p: any) => p.data.id, rowHeight: 28, headerHeight: 34, defaultColDef: { width: W, sortable: true },
-    columnDefs: [{ field: 'id', pinned: 'left' }, { field: 'sector' }, ...names.map((field, i) => ({ field, valueFormatter: (p: any) => (p.value == null ? '' : money(p.value)), ...(i === 0 ? { sort: 'desc' } : {}), ...(i < TOTALS ? { aggFunc: 'sum' } : {}) }))] as any,
+    columnDefs: [{ field: 'id', pinned: 'left' }, { field: 'sector' }, ...names.map((field, i) => ({ field, valueFormatter: (p: any) => (p.value == null ? '' : money(p.value)), ...(i < HTML ? { cellRenderer: (p: any) => { const el = document.createElement('span'); if (p.value != null) badge(el, p.value); return el; } } : {}), ...(i === 0 ? { sort: 'desc' } : {}), ...(i < TOTALS ? { aggFunc: 'sum' } : {}) }))] as any,
   });
   void frame().then(frame).then(ready);
 }
