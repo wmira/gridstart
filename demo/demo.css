@@ -53,6 +53,8 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 1
 #grid { --ag-value-change-value-highlight-background-color: #d9e3f1 }
 #grid .up { --ag-value-change-value-highlight-background-color: #bfe3cf }
 #grid .down { --ag-value-change-value-highlight-background-color: #f8cdca }
+#grid .gridnext { border: 1px solid var(--line) }
+.order { padding: 10px 16px 16px 56px; height: 100% }
 #head { flex: none }
 #head:not(:empty) { margin-bottom: 12px }
 /* a lane for each grid in the race */

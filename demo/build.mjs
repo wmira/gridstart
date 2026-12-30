@@ -12,21 +12,25 @@ const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'ut
   const bytes = readFileSync(at(path));
   return { path, bytes: bytes.length, lines: bytes.includes(0) ? 0 : bytes.toString('utf8').split('\n').length - 1 };
 });
-const sources = Object.fromEntries(readdirSync(at('demo/examples/')).filter((f) => f !== 'page.ts').map((f) => [f.slice(0, -3), readFileSync(at(`demo/examples/${f}`), 'utf8')]));
+const sources = Object.fromEntries(['examples', 'next'].flatMap((d) => readdirSync(at(`demo/${d}/`)).filter((f) => f !== 'page.ts').map((f) => [`${d}/${f.slice(0, -3)}`, readFileSync(at(`demo/${d}/${f}`), 'utf8')])));
 
 mkdirSync(at('demo/dist/'), { recursive: true });
 // what the page is told about the project goes in a file: a command line has no room for it
 mkdirSync(at('demo/made/'), { recursive: true });
 writeFileSync(at('demo/made/data.js'), `globalThis.FILES = ${JSON.stringify(files)};\nglobalThis.SOURCES = ${JSON.stringify(sources)};\n`);
-writeFileSync(at('demo/made/page.js'), "import './data.js';\nimport '../main.ts';\n");
+for (const [page, main] of [['page', 'main'], ['next', 'next']]) writeFileSync(at(`demo/made/${page}.js`), `import './data.js';\nimport '../${main}.ts';\n`);
 function bundle(from, to, ...more) {
   const built = spawnSync(process.platform === 'win32' ? 'bun.exe' : 'bun', ['build', from, '--target', 'browser', '--minify', '--outfile', to, ...more], { cwd: fileURLToPath(root), encoding: 'utf8' });
   if (built.status !== 0) { console.error(built.stderr || built.error); process.exit(1); }
 }
 bundle('./demo/made/page.js', './demo/dist/demo.js');
+bundle('./demo/made/next.js', './demo/dist/next.js');
+// gridnext's worker, and one with a function of the page's own
+bundle('./gridnext/src/worker.ts', './demo/dist/worker.js');
+bundle('./demo/next/year.ts', './demo/dist/year.js');
 // a plain script: the frame it runs in is shut off, and may not load modules everywhere
 bundle('./demo/frame.ts', './demo/dist/frame.js', '--format', 'iife');
-for (const f of ['index.html', 'demo.css', 'frame.html', 'coverage.css']) copyFileSync(at(`demo/${f}`), at(`demo/dist/${f}`));
+for (const f of ['index.html', 'next.html', 'demo.css', 'frame.html', 'coverage.css']) copyFileSync(at(`demo/${f}`), at(`demo/dist/${f}`));
 const icon = readFileSync(at('demo/index.html'), 'utf8').match(/^<link rel="icon".*$/m)[0];
 writeFileSync(at('demo/dist/coverage.html'), coveragePage(JSON.parse(readFileSync(at('coverage.json'), 'utf8')), icon));
 // what the race is against, as it was published, with its licence
@@ -34,7 +38,7 @@ const rival = 'node_modules/ag-grid-community/';
 copyFileSync(at(`${rival}dist/ag-grid-community.min.js`), at('demo/dist/ag-grid-community.min.js'));
 copyFileSync(at(`${rival}LICENSE.txt`), at('demo/dist/ag-grid-community.LICENSE.txt'));
 // browsers keep files for a while: a file that changed gets another address, so that an old one never goes with a new page
-for (const [page, ...used] of [['index.html', 'demo.css', 'demo.js'], ['coverage.html', 'demo.css', 'coverage.css'], ['frame.html', 'frame.js']]) {
+for (const [page, ...used] of [['next.js', './worker.js', './year.js'], ['index.html', 'demo.css', 'demo.js'], ['next.html', 'demo.css', 'next.js'], ['coverage.html', 'demo.css', 'coverage.css'], ['frame.html', 'frame.js']]) {
   let html = readFileSync(at(`demo/dist/${page}`), 'utf8');
   for (const f of used) {
     if (!html.includes(`"${f}"`)) throw new Error(`${page} does not use ${f}`);
@@ -48,6 +52,8 @@ const i = process.argv.indexOf('--serve');
 if (i > 0) {
   const { origin } = await serve({
     '/': ['text/html', at('demo/dist/index.html')],
+    '/next.html': ['text/html', at('demo/dist/next.html')],
+    ...Object.fromEntries(['next', 'worker', 'year'].map((f) => [`/${f}.js`, ['text/javascript', at(`demo/dist/${f}.js`)]])),
     '/coverage.html': ['text/html', at('demo/dist/coverage.html')],
     '/coverage.css': ['text/css', at('demo/dist/coverage.css')],
     '/demo.css': ['text/css', at('demo/dist/demo.css')],

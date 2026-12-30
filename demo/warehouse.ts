@@ -1,4 +1,5 @@
 /** A server that isn't one: it has 200,000 parcels, answers after a moment, and sends one block of rows at a time. */
+import type { Query, Page as Answer, Test } from '../gridnext/src/index';
 import type { IServerSideGetRowsRequest } from '../src/index';
 
 const N = 200_000;
@@ -18,13 +19,13 @@ const COLUMNS: Record<string, (i: number) => string | number> = {
 const row = (i: number) => Object.fromEntries(Object.entries(COLUMNS).map(([k, f]) => [k, f(i)]));
 
 /** What a database would do with the request. */
-export function query(q: IServerSideGetRowsRequest): { rows: any[]; count: number } {
+export function query(q: Pick<IServerSideGetRowsRequest, 'rowGroupCols' | 'groupKeys' | 'sortModel' | 'startRow' | 'endRow'> & { filterModel?: unknown }): { rows: any[]; count: number } {
   const groups = q.rowGroupCols.map((c) => COLUMNS[c.id]);
   const model = Object.entries((q.filterModel ?? {}) as Record<string, any>);
   let hits: number[] = [];
   for (let i = 0; i < N; i++) {
     if (!q.groupKeys.every((k, g) => groups[g](i) === k)) continue;
-    if (!model.every(([id, f]) => (f.filterType === 'set' ? f.values.includes(COLUMNS[id](i)) : String(COLUMNS[id](i)).toLowerCase().includes(String(f.filter ?? '').toLowerCase())))) continue;
+    if (!model.every(([id, f]) => (f.fits ? f.fits(String(COLUMNS[id](i))) : f.filterType === 'set' ? f.values.includes(COLUMNS[id](i)) : String(COLUMNS[id](i)).toLowerCase().includes(String(f.filter ?? '').toLowerCase())))) continue;
     hits.push(i);
   }
   const level = q.groupKeys.length;
@@ -45,4 +46,18 @@ export function query(q: IServerSideGetRowsRequest): { rows: any[]; count: numbe
   }
   if (sort) { const by = COLUMNS[sort.colId]; const keys = new Map(hits.map((i) => [i, by(i)])); hits = hits.sort((a, b) => order(keys.get(a), keys.get(b)) || a - b); }
   return { rows: hits.slice(q.startRow, q.endRow).map(row), count: hits.length };
+}
+
+/** Whether a text passes a filter of gridnext, whatever is in it. */
+const fits = (t: Test, v: string): boolean => {
+  const text = v.toLowerCase(), is = (x: string | undefined, how: 'includes' | 'startsWith' | 'endsWith') => x === undefined || text[how](x.toLowerCase());
+  return (!t.has || t.has.some((x) => String(x).toLowerCase() === text)) && (!t.lacks || !t.lacks.includes(v)) && is(t.contains, 'includes') && is(t.starts, 'startsWith') && is(t.ends, 'endsWith') && t.blank !== true && (!t.not || !fits(t.not, v)) && (!t.any || t.any.some((x) => fits(x, v)));
+};
+
+/** The same for a question of gridnext. */
+export function parcels({ first, count, sort, filter, group, path }: Query): Answer {
+  const columns = (names: string[]) => names.map((id) => ({ id })) as IServerSideGetRowsRequest['rowGroupCols'];
+  const filterModel = Object.fromEntries(Object.entries(filter).map(([id, t]) => [id, { fits: (v: string) => fits(t, v) }]));
+  const { rows, count: total } = query({ rowGroupCols: columns(group), groupKeys: path, filterModel, sortModel: sort.map((s) => ({ colId: s.replace(/^-/, ''), sort: s.startsWith('-') ? 'desc' : 'asc' })), startRow: first, endRow: first + count });
+  return { rows, total, ...(path.length < group.length ? { sizes: rows.map((r) => r.parcels) } : {}) };
 }

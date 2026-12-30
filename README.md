@@ -6,6 +6,9 @@ features AG Grid keeps for Enterprise. TypeScript, no dependencies, 225 KB gzipp
 **[Try the demo](https://wmira.github.io/gridstart/)**: 100,000 live rows, the Binance exchange as it trades, a race against AG Grid Community, a million-row pivot, and a place to paste your own grid options and see whether they work.
 **[Test coverage](https://wmira.github.io/gridstart/coverage.html)**, file by file.
 
+For new pages that need no AG Grid API there is **[gridnext](gridnext/README.md)**, a second grid on the same engine. It keeps the rows in a
+worker and draws on a canvas, which leaves the page far more time. [Try it here](https://wmira.github.io/gridstart/next.html).
+
 ```ts
 import { createGrid } from 'gridstart';
 
@@ -254,6 +257,7 @@ npm install
 npm test             # engine, then page code in headless Chrome; a few minutes
 node test/parity/enterprise.mjs   # against Enterprise, see below; skips itself without it
 npm run coverage     # which code all of these run, into coverage.json, which the demo's coverage page shows
+npm run test:next    # gridnext
 npm run typecheck
 npm run demo         # the demo page, at the address it prints
 npm run live         # the grid with a running feed, at the address it prints
@@ -291,7 +295,8 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `test/engine.ts` | Random edits against a naive model |
 | `test/pinned.mjs` | Pinned cells stay in place in every frame while scrolling, without a layer for each row |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
-| `demo/` | The demo page. Each file in `demo/examples` is one of its tabs |
+| `gridnext/` | The second grid, with [its own description](gridnext/README.md) |
+| `demo/` | The demo pages. Each file in `demo/examples` is a tab of gridstart's, and in `demo/next` of gridnext's |
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
