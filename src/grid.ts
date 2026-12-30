@@ -769,6 +769,7 @@ export class Grid<T = any> {
       this.nextId = this.nextOrder = 0;
       this.plant();
       if (this.tree?.form === 'children') data = this.tree.flatten(data, this.childrenOf!);
+      engine.reserve(Math.max(0, data.length - engine.vacant));
       this.source = data.map((d) => this.addRow(d, this.nextOrder++).row);
       engine.invalidate();
       // the groups of other rows are other groups, open or closed as they come

@@ -1,7 +1,7 @@
 # gridstart
 
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
-features AG Grid keeps for Enterprise. TypeScript, no dependencies, 198 KB gzipped.
+features AG Grid keeps for Enterprise. TypeScript, no dependencies, 225 KB gzipped.
 
 **[Try the demo](https://wmira.github.io/gridstart/)**: 100,000 live rows, a race against AG Grid Community, a million-row pivot, and a place to paste your own grid options and see whether they work.
 **[Test coverage](https://wmira.github.io/gridstart/coverage.html)**, file by file.
@@ -331,10 +331,10 @@ What the grids keep in memory next to the page's own rows of 10 columns, after a
 | | 100,000 rows | 1,000,000 rows |
 |---|---|---|
 | AG Grid Community | 25 MB | 216 MB |
-| gridstart | 19 MB | 162 MB |
-| gridstart, two group levels with 6 totals | 25 MB | 206 MB |
+| gridstart | 11 MB | 88 MB |
+| gridstart, two group levels with 6 totals | 15 MB | 131 MB |
 
-Sorting, filtering, scrolling and ticking add little to that, and `destroy()` gives it back.
+Sorting by a column adds about 17 MB per million rows in gridstart. Filtering and scrolling add little, and `destroy()` gives it all back.
 
 ## License
 

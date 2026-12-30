@@ -18,6 +18,8 @@
 /** Rows per index block, and how full a rebuild packs them. */
 const B = 512;
 const FILL = 256;
+/** How many rows a block starts out with, which leaves some room for more. */
+const PACKED = 448;
 const MERGE_BELOW = 64;
 
 const STAY = 1;
@@ -107,7 +109,9 @@ export const footOf = (node: number): number => FOOT - node;
 /** The group that a header or total line is of. */
 export const nodeOf = (line: number): number => (line <= FOOT ? FOOT : -1) - line;
 
+/** `keys` is empty as long as there are none. */
 interface Block { rows: Int32Array; keys: Float64Array; n: number }
+const NONE = new Float64Array(0);
 
 /** Ascending; missing values first. */
 export function compareValues(a: any, b: any): number {
@@ -398,8 +402,8 @@ export class Engine {
   private nRows = 0;
   private live = new Uint8Array(0);
   private inIndex = new Uint8Array(0);
-  private key = new Float64Array(0);
-  private ord = new Float64Array(0);
+  /** Whole numbers for as long as they will do. */
+  private ord: Int32Array | Float64Array = new Int32Array(0);
   /** The bucket a row is in: its leaf group, or while pivoting its cell. */
   private rowLeaf = new Uint32Array(0);
   /** Whether a row counts as one of its group's, which it does even when the filter hides it. */
@@ -410,6 +414,8 @@ export class Engine {
   private dirty: number[] = [];
   private nMoving = 0;
 
+  /** Whether rows sort by a number made of their first sort value. */
+  private keyed = false;
   private blocks: Block[] = [];
   private pool: Block[] = [];
 
@@ -489,24 +495,33 @@ export class Engine {
   addRow(order: number): number {
     this.whole?.addRow(order);
     const row = this.freeRows.pop() ?? this.top++;
-    if (row >= this.cap) {
-      const cap = (this.cap = Math.max(1024, this.cap * 2));
-      this.live = grown(this.live, cap);
-      this.inIndex = grown(this.inIndex, cap);
-      this.key = grown(this.key, cap);
-      this.ord = grown(this.ord, cap);
-      this.rowLeaf = grown(this.rowLeaf, cap);
-      this.member = grown(this.member, cap);
-      this.headOf = grown(this.headOf, cap);
-      this.dirtyFlag = grown(this.dirtyFlag, cap);
-      this.rowVersion = grown(this.rowVersion, cap);
-      this.filedAgg = this.filedAgg.map((xs) => grown(xs, cap));
-    }
+    if (row >= this.cap) this.widen(Math.max(1024, this.cap * 2));
     this.live[row] = 1;
-    this.ord[row] = order;
+    this.rank(row, order);
     this.nRows++;
     this.touchRow(row);
     return row;
+  }
+
+  private widen(cap: number): void {
+    this.cap = cap;
+    this.live = grown(this.live, cap);
+    this.inIndex = grown(this.inIndex, cap);
+    this.ord = grown(this.ord, cap);
+    this.rowLeaf = grown(this.rowLeaf, cap);
+    this.member = grown(this.member, cap);
+    if (this.tree !== null) this.headOf = grown(this.headOf, cap);
+    this.dirtyFlag = grown(this.dirtyFlag, cap);
+    this.rowVersion = grown(this.rowVersion, cap);
+    this.filedAgg = this.filedAgg.map((xs) => grown(xs, cap));
+  }
+  /** How many numbers of rows that are gone wait to be used again. */
+  get vacant(): number { return this.freeRows.length; }
+  /** Makes room for so many more rows at once. */
+  reserve(n: number): void {
+    this.whole?.reserve(n);
+    const cap = this.top + n;
+    if (cap > this.cap) this.widen(cap + (cap >> 5) + 64);
   }
 
   removeRow(row: number): void {
@@ -670,12 +685,16 @@ export class Engine {
   }
 
   orderOf(row: number): number { return this.ord[row]; }
+  private rank(row: number, order: number): void {
+    if ((order | 0) !== order && this.ord instanceof Int32Array) this.ord = Float64Array.from(this.ord);
+    this.ord[row] = order;
+  }
 
   /** Moves a row in source order. */
   setOrder(row: number, order: number): void {
     this.whole?.setOrder(row, order);
     if (this.ord[row] === order) return;
-    this.ord[row] = order;
+    this.rank(row, order);
     this.stale = true;
   }
 
@@ -723,6 +742,7 @@ export class Engine {
   setTree(tree: TreeSpec | null): void {
     this.whole?.setTree(tree);
     this.tree = tree;
+    if (tree !== null && this.headOf.length < this.cap) this.headOf = grown(this.headOf, this.cap);
     this.staleTree = this.stale = true;
   }
 
@@ -758,7 +778,6 @@ export class Engine {
     all.freeRows = this.freeRows.slice();
     all.live = this.live.slice();
     all.ord = this.ord.slice();
-    all.key = new Float64Array(cap);
     all.rowLeaf = new Uint32Array(cap);
     all.rowVersion = new Uint32Array(cap);
     all.inIndex = new Uint8Array(cap);
@@ -914,7 +933,7 @@ export class Engine {
   }
 
   private refile(): void {
-    const { dirtyFlag, live, inIndex, rowLeaf, member, key, filed, filedAgg, rowSorts: sorts, aggs } = this;
+    const { dirtyFlag, live, inIndex, rowLeaf, member, filed, filedAgg, rowSorts: sorts, aggs } = this;
     for (const row of this.inTurn(this.dirty)) {
       const stay = dirtyFlag[row] === STAY;
       dirtyFlag[row] = 0;
@@ -971,9 +990,8 @@ export class Engine {
         if (this.stale) return;
         if (was && !stays) this.leave(old, row);
         for (let j = 0; j < sorts.length; j++) filed[j][row] = sorts[j].value(row);
-        key[row] = this.primary(row);
         rowLeaf[row] = leaf;
-        this.insert(leaf, key[row], row);
+        this.insert(leaf, this.primary(row), row);
         inIndex[row] = 1;
       }
       if (stays) this.retotal(leaf, row);
@@ -1048,7 +1066,8 @@ export class Engine {
   /** A group stays the way it is without its row, unless that lives on somewhere else. */
   private unhead(row: number, on = true): void {
     const node = this.headOf[row];
-    if (node === 0) return;
+    // outside of trees there are none at all
+    if (!node) return;
     this.headOf[row] = 0;
     this.switched.push(row);
     if (node >= this.nNodes || this.owner[node] !== row + 1) return;
@@ -1071,7 +1090,7 @@ export class Engine {
   /** The group made of a place, or 0. */
   nodeAt(place: TreePlace): number { return this.nodeBy.get(place.name) ?? 0; }
   /** The group that a row is at the head of, or 0. */
-  headAt(row: number): number { return this.headOf[row]; }
+  headAt(row: number): number { return this.headOf[row] ?? 0; }
   placeAt(node: number): TreePlace | null { return this.placeOf[node] ?? null; }
 
   /** Changed rows with the new ones last, which is how groups come to be in one go. */
@@ -1095,8 +1114,11 @@ export class Engine {
 
   /** Everything from scratch: first load, a new sort, filter or grouping, or most rows changed. */
   private rebuild(): void {
-    const { live, inIndex, key, rowLeaf, ord, aggs, dirtyFlag, dirty } = this;
+    const { live, inIndex, rowLeaf, ord, aggs, dirtyFlag, dirty } = this;
     const sorts = (this.rowSorts = this.rowsHidden ? [] : this.sorts);
+    const keyed = sorts.length > 0 && sorts[0].compare === null;
+    if (keyed !== this.keyed) { this.keyed = keyed; this.blocks.length = this.pool.length = 0; }
+    const key = keyed ? new Float64Array(this.top) : NONE;
     this.nodes.setAggs(aggs);
     this.cells.setAggs(aggs);
     if (this.staleTree) this.resetTree();
@@ -1165,16 +1187,17 @@ export class Engine {
       inIndex[row] = pass ? 1 : 0;
       rowLeaf[row] = leaf;
       if (!pass) continue;
-      key[row] = this.primary(row);
+      if (keyed) key[row] = this.primary(row);
       rows[m++] = row;
     }
     this.naming = true;
-    if (this.nameless > 0 && !recount) for (const xs of [news, all]) for (const row of xs) if (live[row] === 1 && this.headOf[row] === 0) this.name(this.groupOf(rowLeaf[row]));
+    if (this.nameless > 0 && !recount) for (const xs of [news, all]) for (const row of xs) if (live[row] === 1 && !this.headOf[row]) this.name(this.groupOf(rowLeaf[row]));
     this.recountMembers(all);
     let sorted = rows.subarray(0, m);
     if (sorts.length === 0) sorted = this.byBucket(sorted);
+    else if (!keyed) sorted.sort((a, b) => rowLeaf[a] - rowLeaf[b] || this.tie(a, b) || ord[a] - ord[b]);
     else sorted.sort((a, b) => rowLeaf[a] - rowLeaf[b] || (key[a] < key[b] ? -1 : key[a] > key[b] ? 1 : this.tie(a, b) || ord[a] - ord[b]));
-    this.pack(sorted);
+    this.pack(sorted, key);
     this.totalUp(sorted);
   }
 
@@ -1190,10 +1213,7 @@ export class Engine {
   }
 
   /** The first sort value as a number, 0 when only a comparator can order it. */
-  private primary(row: number): number {
-    const s = this.rowSorts[0];
-    return s === undefined || s.compare !== null ? 0 : s.dir * keyOf(this.filed[0][row]);
-  }
+  private primary(row: number): number { return this.keyed ? this.rowSorts[0].dir * keyOf(this.filed[0][row]) : 0; }
 
   /** Which of two rows the sorting puts first, also where a filter hides one. */
   compareRows(a: number, b: number): number {
@@ -1220,20 +1240,20 @@ export class Engine {
   // ── blocked sorted list ──────────────────────────────────────────────────────────────────────
 
   private block(): Block {
-    const b = this.pool.pop() ?? { rows: new Int32Array(B), keys: new Float64Array(B), n: 0 };
+    const b = this.pool.pop() ?? { rows: new Int32Array(B), keys: this.keyed ? new Float64Array(B) : NONE, n: 0 };
     b.n = 0;
     return b;
   }
 
-  private pack(sorted: Int32Array): void {
+  private pack(sorted: Int32Array, key: Float64Array): void {
     this.pool.push(...this.blocks.splice(0));
-    for (let i = 0; i < sorted.length; i += FILL) {
+    for (let i = 0; i < sorted.length; i += PACKED) {
       const b = this.block();
-      b.n = Math.min(FILL, sorted.length - i);
+      b.n = Math.min(PACKED, sorted.length - i);
       for (let j = 0; j < b.n; j++) {
         const row = sorted[i + j];
         b.rows[j] = row;
-        b.keys[j] = this.key[row];
+        if (this.keyed) b.keys[j] = key[row];
       }
       this.blocks.push(b);
     }
@@ -1245,8 +1265,10 @@ export class Engine {
     const r = b.rows[j];
     const g = this.rowLeaf[r];
     if (g !== leaf) return g < leaf;
-    const mk = b.keys[j];
-    if (mk !== k) return mk < k;
+    if (this.keyed) {
+      const mk = b.keys[j];
+      if (mk !== k) return mk < k;
+    }
     if (r === row) return true;
     const t = this.tie(r, row);
     return t !== 0 ? t < 0 : this.ord[r] < this.ord[row];
@@ -1265,7 +1287,7 @@ export class Engine {
   }
 
   /** How many entries of the block are at or before the place. */
-  private rank(b: Block, leaf: number, k: number, row: number): number {
+  private rankIn(b: Block, leaf: number, k: number, row: number): number {
     let lo = 0;
     let hi = b.n;
     while (lo < hi) {
@@ -1285,28 +1307,27 @@ export class Engine {
       o = this.findBlock(leaf, k, row);
     }
     const b = blocks[o];
-    const at = this.rank(b, leaf, k, row);
+    const at = this.rankIn(b, leaf, k, row);
     b.rows.copyWithin(at + 1, at, b.n);
-    b.keys.copyWithin(at + 1, at, b.n);
     b.rows[at] = row;
-    b.keys[at] = k;
+    if (this.keyed) { b.keys.copyWithin(at + 1, at, b.n); b.keys[at] = k; }
     b.n++;
   }
 
   /** Takes a row out of the index. If it is not where its values say, asks for a rebuild instead. */
   private unfile(row: number): void {
     const leaf = this.rowLeaf[row];
-    const k = this.key[row];
+    const k = this.primary(row);
     const { blocks } = this;
     const o = blocks.length > 0 ? this.findBlock(leaf, k, row) : -1;
-    const at = o < 0 ? -1 : this.rank(blocks[o], leaf, k, row) - 1;
+    const at = o < 0 ? -1 : this.rankIn(blocks[o], leaf, k, row) - 1;
     if (at < 0 || blocks[o].rows[at] !== row) {
       this.stale = true;
       return;
     }
     const b = blocks[o];
     b.rows.copyWithin(at, at + 1, b.n);
-    b.keys.copyWithin(at, at + 1, b.n);
+    if (this.keyed) b.keys.copyWithin(at, at + 1, b.n);
     b.n--;
     if (b.n < MERGE_BELOW) this.shrink(o);
   }
@@ -1324,7 +1345,7 @@ export class Engine {
     const c = blocks[left + 1];
     if (a.n + c.n > FILL) return;
     a.rows.set(c.rows.subarray(0, c.n), a.n);
-    a.keys.set(c.keys.subarray(0, c.n), a.n);
+    if (this.keyed) a.keys.set(c.keys.subarray(0, c.n), a.n);
     a.n += c.n;
     this.pool.push(...blocks.splice(left + 1, 1));
   }
@@ -1334,7 +1355,7 @@ export class Engine {
     const c = this.block();
     const half = B >>> 1;
     c.rows.set(b.rows.subarray(half));
-    c.keys.set(b.keys.subarray(half));
+    if (this.keyed) c.keys.set(b.keys.subarray(half));
     c.n = B - half;
     b.n = half;
     this.blocks.splice(o + 1, 0, c);
@@ -2384,11 +2405,15 @@ export class Engine {
     if (id >= 0) {
       if (this.inIndex[id] !== 1) return -1;
       node = this.rowLeaf[id];
-      const k = this.key[id];
-      const o = this.findBlock(node, k, id);
+      const k = this.primary(id);
+      let o = this.findBlock(node, k, id);
       const { blocks, rowLeaf } = this;
-      at = this.rank(blocks[o], node, k, id) - 1;
-      if (blocks[o].rows[at] !== id) at = blocks[o].rows.indexOf(id);
+      at = this.rankIn(blocks[o], node, k, id) - 1;
+      // a date may have been changed itself since it was sorted
+      if (blocks[o].rows[at] !== id) {
+        o = blocks.findIndex((b) => (at = b.rows.subarray(0, b.n).indexOf(id)) >= 0);
+        if (o < 0) return -1;
+      }
       for (let i = o - 1; i >= 0; i--) {
         const b = blocks[i];
         if (rowLeaf[b.rows[0]] === node) at += b.n;

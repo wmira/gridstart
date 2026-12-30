@@ -4,31 +4,57 @@ import type { Grid } from './grid';
 import type { DataValueFrom, DetailGridInfo, SelectionSource } from './types';
 import { warnOnce } from './warn';
 
+const GROUP = 1, MASTER = 2, DESTROYED = 4, STUB = 8, FAILED = 16, SIZED = 32;
+interface More<T> { detailNode: RowNode<T> | undefined; detailGridInfo: DetailGridInfo | null; tall: number | null; content: number }
+
 /** A row, or a group of rows. The grid keeps one object per row for as long as the row exists. */
 export class RowNode<T = any> {
-  readonly rowPinned: 'top' | 'bottom' | null = null;
+  // There may be millions of these, so what most rows have no use for is kept apart and what is true or false shares a number.
+  private bits: number;
+  private more: More<T> | null = null;
+
+  private flag(bit: number, on: boolean): void { this.bits = on ? this.bits | bit : this.bits & ~bit; }
+  get rowPinned(): 'top' | 'bottom' | null { return null; }
+  get detail(): boolean { return false; }
+  get group(): boolean { return (this.bits & GROUP) !== 0; }
+  set group(on: boolean) { this.flag(GROUP, on); }
   /** Whether it can be opened to show its detail, which is then a row of its own below it. */
-  master = false;
-  readonly detail: boolean = false;
-  /** That row, once there is one. */
-  detailNode: RowNode<T> | undefined = undefined;
-  /** For a detail: the grid in it. */
-  detailGridInfo: DetailGridInfo | null = null;
-  destroyed = false;
+  get master(): boolean { return (this.bits & MASTER) !== 0; }
+  set master(on: boolean) { this.flag(MASTER, on); }
+  get destroyed(): boolean { return (this.bits & DESTROYED) !== 0; }
+  set destroyed(on: boolean) { this.flag(DESTROYED, on); }
   /** Whether it only stands in for a row that a server has yet to send, and whether that went wrong. */
-  stub = false;
-  failedLoad = false;
+  get stub(): boolean { return (this.bits & STUB) !== 0; }
+  set stub(on: boolean) { this.flag(STUB, on); }
+  get failedLoad(): boolean { return (this.bits & FAILED) !== 0; }
+  set failedLoad(on: boolean) { this.flag(FAILED, on); }
+  /** The row below that shows its detail, once there is one. */
+  get detailNode(): RowNode<T> | undefined { return this.more?.detailNode; }
+  set detailNode(node: RowNode<T> | undefined) { this.keep('detailNode', node); }
+  /** For a detail: the grid in it. */
+  get detailGridInfo(): DetailGridInfo | null { return this.more === null ? null : this.more.detailGridInfo; }
+  set detailGridInfo(info: DetailGridInfo | null) { this.keep('detailGridInfo', info); }
   /** Whether a server made it, groups with their totals too. */
   get served(): boolean { return false; }
   /** Its own height, null for the usual one. */
-  tall: number | null = null;
+  get tall(): number | null { return this.more === null ? null : this.more.tall; }
+  set tall(height: number | null) { this.keep('tall', height); }
   /** Whether that is known, rather than taken to be so until it comes into view. */
-  sized = false;
+  get sized(): boolean { return (this.bits & SIZED) !== 0; }
+  set sized(on: boolean) { this.flag(SIZED, on); }
   /** What its cells in columns with `autoHeight` need, as last seen. */
-  content = 0;
+  get content(): number { return this.more === null ? 0 : this.more.content; }
+  set content(height: number) { this.keep('content', height); }
+  private keep<K extends keyof More<T>>(key: K, value: More<T>[K]): void {
+    if (this.more === null) {
+      if (value === (key === 'content' ? 0 : key === 'detailNode' ? undefined : null)) return;
+      this.more = { detailNode: undefined, detailGridInfo: null, tall: null, content: 0 };
+    }
+    this.more[key] = value;
+  }
 
   /** `line` is the engine's number of a row, of a group's header or of its total row; the root's header is -1. */
-  constructor(readonly grid: Grid<T>, readonly id: string, public data: T | undefined, public line: number, public group: boolean) { this.row = group ? -1 : line; }
+  constructor(readonly grid: Grid<T>, readonly id: string, public data: T | undefined, public line: number, group: boolean) { this.bits = group ? GROUP : 0; this.row = group ? -1 : line; }
 
   /** The engine's number of the row whose data it has, which in a tree may be the head of a group, or -1. */
   readonly row: number;
@@ -159,7 +185,7 @@ export class RowNode<T = any> {
 
 /** The row below an open master row. It has the same data. */
 export class DetailNode<T = any> extends RowNode<T> {
-  override readonly detail = true;
+  override get detail(): boolean { return true; }
   /** Goes up when the data is replaced. */
   version = 0;
 
@@ -180,7 +206,9 @@ export class PinnedNode<T = any> extends RowNode<T> {
   /** Goes up when its data changes. */
   version = 0;
 
-  constructor(grid: Grid<T>, id: string, data: T | undefined, override readonly rowPinned: 'top' | 'bottom', line = NaN) { super(grid, id, data, line, line < 0); }
+  constructor(grid: Grid<T>, id: string, data: T | undefined, private readonly side: 'top' | 'bottom', line = NaN) { super(grid, id, data, line, line < 0); }
+
+  override get rowPinned(): 'top' | 'bottom' { return this.side; }
 
   override get served(): boolean { return this.group && this.grid.server !== null; }
   override get rowIndex(): number | null { return this.destroyed ? null : this.at; }
