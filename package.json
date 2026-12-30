@@ -1,6 +1,7 @@
 {
   "name": "gridstart",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {

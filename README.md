@@ -291,3 +291,8 @@ How long the page is blocked by a pivot into 20 columns by 3 values, one run of 
 | New filter | 47 ms | 360 ms |
 | 1,000 changed rows | 2.6 ms | 3.2 ms |
 | Sort by a result column | 2.3 ms | 2.2 ms |
+
+## License
+
+[MIT](LICENSE). AG Grid is not part of this. The tests and the benchmark install it, and its Enterprise edition has a
+license of its own.
