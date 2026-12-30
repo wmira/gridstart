@@ -232,6 +232,8 @@ export class View<T = any> {
   private frame = 0;
   private painted = false;
   private laidOut = -1;
+  /** Until when the pinned cells are sticky, as a timer, or 0 while they are not. */
+  private holding = 0;
   private seen = '';
   private size = '';
   private observer: ResizeObserver;
@@ -266,6 +268,7 @@ export class View<T = any> {
     grid.look.use(grid.options);
     const at = { left: 0 };
     scroller.addEventListener('scroll', () => {
+      if (scroller.scrollLeft !== at.left) this.loosen();
       this.paint();
       this.popups.follow();
       this.tips.scrolled();
@@ -273,6 +276,9 @@ export class View<T = any> {
       grid.emit('bodyScroll', { left, top, direction: left !== at.left ? 'horizontal' : 'vertical' });
       at.left = left;
     }, { passive: true });
+    // the browser scrolls before it tells: these say a little earlier that it will go sideways
+    scroller.addEventListener('wheel', (e) => { if (e.deltaX !== 0 || e.shiftKey) this.loosen(); }, { passive: true });
+    scroller.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' || (e.target === scroller && e.offsetY >= scroller.clientHeight)) this.loosen(); }, { passive: true });
     for (const el of this.areas) {
       el.addEventListener('click', (e) => this.clicked(e, 'Clicked'));
       el.addEventListener('dblclick', (e) => this.clicked(e, 'DoubleClicked'));
@@ -284,6 +290,7 @@ export class View<T = any> {
         grid.narrowPinned();
         grid.reflex();
       }
+      if (this.holding === 0) this.hold();
       this.schedule();
       const size = `${root.clientWidth} ${root.clientHeight}`;
       if (size === this.size) return;
@@ -296,6 +303,7 @@ export class View<T = any> {
 
   destroy(): void {
     cancelAnimationFrame(this.frame);
+    clearTimeout(this.holding);
     this.grid.look.destroy();
     this.observer.disconnect();
     this.growing.disconnect();
@@ -515,7 +523,25 @@ export class View<T = any> {
     for (const el of [header, ...this.areas]) el.style.width = width;
     root.style.setProperty('--gs-left', `${this.widths.left}px`);
     this.padScroll();
+    if (this.holding === 0) this.hold();
     this.ranges.follow();
+  }
+  /**
+   * Keeps the pinned cells of the rows where they are without making them sticky. Where columns go out of view, browsers
+   * draw every sticky cell as a layer of its own, and see to all of them in each frame, even while the rows only go up and down.
+   */
+  private hold(): void {
+    const { body, scroller, widths } = this, x = scroller.scrollLeft;
+    this.holding = 0;
+    body.style.setProperty('--gs-from', `${x}px`);
+    body.style.setProperty('--gs-to', `${Math.max(0, widths.left + widths.centre + widths.right - scroller.clientWidth) - x}px`);
+    body.classList.add('gridstart-held');
+  }
+  /** Has them sticky for as long as the rows go sideways, which the browser does by itself. */
+  private loosen(): void {
+    clearTimeout(this.holding);
+    this.body.classList.remove('gridstart-held');
+    this.holding = window.setTimeout(() => this.hold(), 200);
   }
   /** Tells the browser what covers the rows, for when it scrolls to something itself. */
   private padScroll(): void {

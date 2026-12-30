@@ -104,6 +104,8 @@ export const CSS = `
 .gridstart.gridstart :is(.ag-grid-pinned-left-cells,.ag-grid-pinned-right-cells){display:block;position:sticky;z-index:1;flex:none;height:100%;min-width:0;background:inherit;--gs-left:0px}
 .gridstart.gridstart .ag-grid-pinned-left-cells{left:0}
 .gridstart.gridstart .ag-grid-pinned-right-cells{right:0;margin-left:auto}
+.gridstart.gridstart .gridstart-held>.ag-row>:is(.ag-grid-pinned-left-cells,.ag-full-width-anchor){position:relative;left:var(--gs-from)}
+.gridstart.gridstart .gridstart-held>.ag-row>.ag-grid-pinned-right-cells{position:relative;right:var(--gs-to)}
 .gridstart.gridstart :is(.ag-grid-pinned-left-cells,.ag-grid-pinned-right-cells)::before{content:"";position:absolute;inset:0;width:auto;height:auto;z-index:-2;background-color:var(--gs-bg)}
 .gridstart.gridstart :is(.ag-grid-pinned-left-cells,.ag-grid-pinned-right-cells)::after{content:"";position:absolute;inset:0;width:auto;height:auto;z-index:-1;background:inherit}
 .gridstart.gridstart .ag-header-cell-resize{display:block;position:absolute;top:0;right:-3px;z-index:2;width:8px;height:100%;cursor:ew-resize;touch-action:none}
