@@ -252,12 +252,20 @@ Compared with Enterprise:
 ```
 npm install
 npm test             # engine, then page code in headless Chrome; a few minutes
-node test/parity/enterprise.mjs   # against Enterprise; needs AG_GRID_LICENSE in .env, and skips itself without
+node test/parity/enterprise.mjs   # against Enterprise, see below; skips itself without it
 npm run coverage     # which code all of these run, into coverage.json, which the demo's coverage page shows
 npm run typecheck
 npm run demo         # the demo page, at the address it prints
 npm run live         # the grid with a running feed, at the address it prints
 npm run bench        # under a minute; --only, --rates, --reps and --ms narrow or repeat it
+```
+
+AG Grid Enterprise has a commercial license, so it is not among the dependencies. The comparison with it takes a license
+key, of a trial too, as `AG_GRID_LICENSE` in `.env`, and the package, which any later `npm install` or `npm ci` takes
+out again:
+
+```
+npm install --no-save ag-grid-enterprise@36.3.0
 ```
 
 Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global `tsc` for the typecheck.

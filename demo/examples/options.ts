@@ -10,7 +10,7 @@ const START = `const gridOptions = {
     { field: 'age', filter: 'agNumberColumnFilter', aggFunc: 'avg',
       valueFormatter: (p) => p.value == null ? '' : Number(p.value).toFixed(0) },
     { field: 'salary', editable: true, aggFunc: 'sum', enableCellChangeFlash: true },
-    { field: 'start', tooltipField: 'name' },
+    { field: 'start', tooltipField: 'name', spanRows: true },
   ],
   defaultColDef: { flex: 1, sortable: true, floatingFilter: true },
   groupDefaultExpanded: 1,
