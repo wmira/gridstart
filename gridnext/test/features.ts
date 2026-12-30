@@ -1,5 +1,5 @@
 /** Details, pages, selection, pivots, trees, searching and the rest of what the core does, each compared with a simple way to do it. SEED=n tries others. */
-import { Core, pivotName, type ColumnSpec, type Frame, type State, type Test } from '../src/core';
+import { Core, pivotName, type ColumnSpec, type Frame, type State } from '../src/core';
 import { isDetail, isFoot } from '../../src/engine';
 
 let seed = Number(process.env.SEED ?? 1) * 15485863;
@@ -185,6 +185,57 @@ for (let run = 0; run < 80; run++) {
     const f = core.look({ ...all, columns: [0, 2] });
     is('a tree', [...f.lines].map((_, i) => `${f.groups[i].level}${f.groups[i].key}`), should);
     is('its rows', f.keys.map((_, i) => num(f, i, 2)), f.keys.map((key) => prices.get(key!)));
+  }
+}
+
+// groups: tests of their totals, groups of one, rows without a value, opening by level, and sharing a total out
+for (let run = 0; run < 80; run++) {
+  const rows = Array.from({ length: 2 + pick(60) }, (_, i) => make(i)), core = filled(rows), key = (r: Row) => r.kind ?? '';
+  const kinds = [...Map.groupBy(rows, key)], sum = (rs: Row[]) => (rs.some((r) => r.price !== null) ? rs.reduce((n, r) => n + (r.price ?? 0), 0) : null);
+  const heads = (f: Frame) => [...f.lines].flatMap((id, i) => (id < 0 ? [f.groups[i].key] : [])).sort();
+  core.set({ group: ['kind'], totals: { price: 'sum' }, open: 0, having: { price: { min: 100 } } });
+  is('only groups with such a total', heads(core.look({ ...all, columns: [3] })), kinds.filter(([, rs]) => (sum(rs) ?? -1) >= 100).map(([k]) => k).sort());
+  core.set({ having: {}, skipSingle: true });
+  is('no groups of one', heads(core.look({ ...all, columns: [3] })), kinds.filter(([, rs]) => rs.length > 1).map(([k]) => k).sort());
+  core.set({ skipSingle: false, skipBlank: true });
+  const loose = core.look({ ...all, columns: [3] });
+  is('nor of rows without a value', [heads(loose), loose.keys.filter((k) => k !== null).sort()], [kinds.map(([k]) => k).filter((k) => k !== '').sort(), rows.filter((r) => r.kind === null).map((r) => r.id).sort()]);
+  core.set({ skipBlank: false, group: ['kind', 'desk'], open: 0 });
+  core.unfold(1);
+  const deep = core.look({ ...all, columns: [3] });
+  is('open to one level', deep.total, kinds.length + kinds.reduce((n, [, rs]) => n + new Set(rs.map((r) => r.desk)).size, 0));
+  core.unfold(true);
+  is('all open', core.look({ ...all, columns: [3] }).total, deep.total + rows.length);
+  is('the lines of rows', core.lines([rows[0].id, 'nobody']).map((l) => l < 0 ? null : core.look({ first: l, count: 1, columns: [0] }).keys[0]), [rows[0].id, null]);
+  // the parts have to come to the new total
+  for (const how of ['ratio', 'even', 'add', 'set'] as const) for (const total of ['sum', 'avg'] as const) {
+    core.set({ totals: { price: total }, group: ['kind'], open: 0 });
+    const f = core.look({ ...all, columns: [3] }), at = pick(f.lines.length), rs = kinds.find(([k]) => k === f.groups[at].key)![1];
+    if (total === 'avg' && rs.some((r) => r.price === null)) continue;
+    const s = core.spread(f.lines[at], 3, 60, how), n = s.values.reduce((m, v) => m + v, 0);
+    is('all rows of the group', [...s.keys].sort(), rs.map((r) => r.id).sort());
+    if (how === 'set' ? s.values.some((v) => v !== 60) : !near(n, total === 'sum' ? 60 : 60 * rs.length)) fail('a shared total', { how, total, n, s });
+  }
+  // from one line to another
+  core.set({ group: [], select: 'many' });
+  const ids = core.look({ ...all, columns: [0] }), a = pick(rows.length), b = pick(rows.length);
+  core.pick({ line: ids.lines[a], how: 'only' });
+  core.pick({ line: ids.lines[b], how: 'to' });
+  is('selected up to a line', core.selected().sort(), rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((r) => r.id).sort());
+}
+
+// trees by the way to each row
+for (let run = 0; run < 60; run++) {
+  const core = new Core([{ name: 'id', kind: 'text' }, { name: 'way', kind: 'text' }, { name: 'size', kind: 'number' }], 'id'), files = new Map<string, { way: string; size: number }>();
+  core.set({ tree: { path: 'way', by: '/' }, open: 99, totals: { size: 'sum' } });
+  for (let k = 0; k < 4; k++) {
+    for (let n = 1 + pick(8); n > 0; n--) { const way = Array.from({ length: 1 + pick(3) }, () => 'abc'[pick(3)]).join('/') + `/f${files.size}`; files.set(`F${files.size}`, { way, size: pick(100) }); }
+    core.put({ id: [...files.keys()], way: [...files.values()].map((x) => x.way), size: [...files.values()].map((x) => x.size) });
+    const f = core.look({ ...all, columns: [2] }), at: string[] = [], got = new Map<string, number | null>();
+    for (let i = 0; i < f.lines.length; i++) { const g = f.groups[i]; at.length = g.level; at.push(g.key); got.set(at.join('/'), num(f, i, 2)); }
+    const should = new Map<string, number>();
+    for (const x of files.values()) x.way.split('/').forEach((_, i, parts) => { const p = parts.slice(0, i + 1).join('/'); should.set(p, (should.get(p) ?? 0) + x.size); });
+    is('a tree of files', [...got].sort(), [...should].sort());
   }
 }
 console.log(`gridnext features: ${checks} checks ok`);

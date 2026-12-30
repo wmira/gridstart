@@ -16,7 +16,7 @@ const t0 = performance.now();
 if (next) {
   const data: Record<string, any> = { id: Array.from({ length: ROWS }, (_, r) => `S${r}`), sector: Array.from({ length: ROWS }, (_, r) => `Sector ${r % 11}`) };
   for (const n of names) data[n] = Float64Array.from({ length: ROWS }, () => rnd() * 1000);
-  const columns: Record<string, Column> = { id: { type: 'text', width: W, pinned: true }, sector: { type: 'text', width: W } };
+  const columns: Record<string, Column> = { id: { type: 'text', width: W, pin: 'left' }, sector: { type: 'text', width: W } };
   names.forEach((n, i) => { columns[n] = { type: 'number', width: W, format: money, edit: true, ...(i < HTML ? { cell: badge } : {}), ...(i < TOTALS ? { total: 'sum' } : {}) }; });
   grid = createGrid(host, { key: 'id', columns, data, sort: '-n0', worker: '/worker.js', drawn: (d) => { blank += d.blank; first = d.first; if (d.took !== lastTook) worked += lastTook = d.took; } });
   void grid.settled().then(ready);

@@ -43,7 +43,7 @@ export class Head {
   levels = 0;
 
   constructor(private readonly w: HeadWork, private readonly finding: boolean) {
-    this.el.setAttribute('role', 'presentation');
+    this.el.setAttribute('role', 'row');
     this.parts.forEach((p, i) => { p.append(this.inner[i]); this.el.append(p); });
     this.mark.hidden = true;
     this.mark.style.position = 'absolute';
@@ -54,17 +54,24 @@ export class Head {
   get height(): number { const { headHeight } = this.w.theme(); return this.levels * Math.round(headHeight * 0.85) + headHeight + (this.finding ? headHeight : 0); }
   private columnOf(t: EventTarget | null): number { for (const [c, el] of this.titles) if (el.contains(t as Node)) return c; for (const [c, el] of this.finds) if (el === t) return c; return -1; }
 
-  /** Everything where it belongs. */
-  draw(spot: Spot): void {
+  /** Everything where it belongs. With `scrolled`, only that is new since the last time. */
+  draw(spot: Spot, scrolled = false): void {
     const { w } = this, { columns } = w, theme = w.theme(), { headHeight } = theme, over = Math.round(headHeight * 0.85);
     this.spot = spot;
+    // further than columns are made ahead, so that most frames only move what is there
+    const seen = columns.inView(spot, 300);
+    if (scrolled && columns.inView(spot, 1).every((c) => this.titles.has(c))) {
+      this.inner[0].style.transform = `translateX(${-spot.left0}px)`;
+      this.names(spot);
+      return;
+    }
     this.levels = columns.shown.reduce((n, c) => Math.max(n, columns.at(c).under.length), 0);
     const height = `${this.height}px`;
     if (this.el.style.height !== height) this.el.style.height = height;
     const split = [[spot.left, Math.max(0, spot.right - spot.left)], [0, spot.left], [spot.right, spot.width - spot.right]];
     this.parts.forEach((p, i) => { p.style.left = `${split[i][0]}px`; p.style.width = `${split[i][1]}px`; });
     this.inner[0].style.transform = `translateX(${-spot.left0}px)`;
-    const top = this.levels * over, sort = w.sort(), seen = columns.inView(spot, 100), start = (c: number) => { const { side } = columns.at(c); return spot.x[c] - (side === null ? spot.left - spot.left0 : side === 'left' ? 0 : spot.right); };
+    const top = this.levels * over, sort = w.sort(), start = (c: number) => { const { side } = columns.at(c); return spot.x[c] - (side === null ? spot.left - spot.left0 : side === 'left' ? 0 : spot.right); };
     const part = (side: Side) => this.inner[side === null ? 0 : side === 'left' ? 1 : 2];
     const busy = this.columnOf(document.activeElement);
     for (const [c, el] of this.titles) if (!seen.includes(c) && c !== busy) { el.remove(); this.titles.delete(c); this.sizers.get(c)?.remove(); this.sizers.delete(c); this.finds.get(c)?.parentElement!.remove(); this.finds.delete(c); }
@@ -98,14 +105,12 @@ export class Head {
         let j = i, wide = 0;
         while (j < columns.shown.length) { const d = columns.at(columns.shown[j]); if (d.side !== side || d.under.slice(0, level + 1).join('\n') !== id) break; wide += d.width; j++; }
         const x = start(c), key = `${level}|${columns.shown[i]}|${id}`;
-        if (side !== null || (x + wide > spot.left0 - 100 && x < spot.left0 + spot.width + 100)) {
+        if (side !== null || (x + wide > spot.left0 - 300 && x < spot.left0 + spot.width + 300)) {
           const el = this.overs.get(key) ?? this.overHead(way, columns.order.filter((n) => columns.at(n).under.slice(0, way.length).join('\n') === id));
           if (el.parentElement !== part(side)) part(side).append(el);
           const can = columns.order.some((n) => columns.at(n).when !== undefined && columns.at(n).under.join('\n') === id), shut = columns.closed.has(id);
           text(el.children[0], way[level]);
-          // its name stays in view as long as it does
-          const name = el.children[0] as HTMLElement, cut = side === null ? `${Math.max(0, Math.min(spot.left0 - x, wide - 60))}px` : '0px';
-          if (name.style.marginLeft !== cut) name.style.marginLeft = cut;
+          if (side === null) this.wide.set(el, [x, wide]); else this.wide.delete(el);
           text(el.children[1], can ? (shut ? '▸' : '▾') : '');
           if (can) el.setAttribute('aria-expanded', String(!shut));
           at(el, x, level * over, wide, over);
@@ -116,6 +121,16 @@ export class Head {
     }
     for (const [key, el] of this.overs) if (overs.get(key) !== el) el.remove();
     this.overs = overs;
+    this.names(spot);
+  }
+  /** Headers over columns that scroll, with where they are and how wide. */
+  private readonly wide = new WeakMap<HTMLElement, [number, number]>();
+  /** Keeps their names in view as long as they are. */
+  private names(spot: Spot): void {
+    for (const el of this.overs.values()) {
+      const at = this.wide.get(el), name = el.children[0] as HTMLElement, cut = at ? `${Math.max(0, Math.min(spot.left0 - at[0], at[1] - 60))}px` : '';
+      if (name.style.marginLeft !== cut) name.style.marginLeft = cut;
+    }
   }
 
   private title(c: number): HTMLElement {

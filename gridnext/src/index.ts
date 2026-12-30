@@ -420,7 +420,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     top = Math.round(top * scale) / scale;
     const was = left;
     place1();
-    if (was !== left) head.draw(spot);
+    if (was !== left) head.draw(spot, true);
     look();
     const frame = got?.frame ?? null, now = performance.now();
     painter.draw({ frame, top, spot, height: bodyHeight(), scale, now });

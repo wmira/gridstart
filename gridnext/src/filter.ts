@@ -25,7 +25,8 @@ export function readTest(text: string, kind: Kind): Test | null | undefined {
   if (kind === 'bool') { const on = /^(yes|true|1|✓)$/i.test(rest) ? true : /^(no|false|0)$/i.test(rest) ? false : null; return on === null ? undefined : { has: [sign.startsWith('!') ? !on : on] }; }
   if (kind === 'text') {
     if (sign === '=') return { has: [rest] };
-    if (sign.startsWith('!')) return { not: rest.startsWith('=') ? { has: [rest.slice(1)] } : readTest(rest, kind)! };
+    if (sign === '!=') return { not: { has: [rest] } };
+    if (sign === '!') return { not: readTest(rest, kind)! };
     if (sign !== '') return { contains: text };
     return rest.length > 1 && rest.endsWith('*') ? { starts: rest.slice(0, -1) } : rest.length > 1 && rest.startsWith('*') ? { ends: rest.slice(1) } : { contains: rest };
   }

@@ -315,7 +315,13 @@ export function remote(options: RemoteOptions): Source & { /** Loads again what 
   const source: Source & { refresh(): void } = {
     onmessage: null,
     terminate() { over = true; forget(true); },
-    refresh() { forget(false); changed(); },
+    refresh() {
+      // what failed may be out of view by now, and still counts for where the lines are
+      const failed = [...stores.values()].flatMap((s) => [...s.blocks].flatMap(([n, b]) => (b.failed > 0 ? [[s, n * size] as const] : [])));
+      forget(false);
+      for (const [s, i] of failed) void need(s, i);
+      changed();
+    },
     postMessage(m) {
       if (over) return;
       try {
@@ -334,7 +340,7 @@ export function remote(options: RemoteOptions): Source & { /** Loads again what 
           case 'view': ({ view } = m); break;
           case 'toggle': {
             const e = entries.get(m.line);
-            if (e?.group) { const id = JSON.stringify(wayOf(e)); if (isOpen(e)) { open.delete(id); shut.add(id); } else { open.add(id); shut.delete(id); } }
+            if (e?.group) { const id = JSON.stringify(wayOf(e)); if (isOpen(e)) { open.delete(id); shut.add(id); } else { open.add(id); shut.delete(id); void need(store(wayOf(e)), 0); } }
             break;
           }
           case 'unfold': for (const e of entries.values()) if (e.group) { const id = JSON.stringify(wayOf(e)), on = typeof m.open === 'number' ? e.store.level < m.open : m.open; (on ? open : shut).add(id); (on ? shut : open).delete(id); } break;
