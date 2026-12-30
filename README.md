@@ -4,6 +4,7 @@ Early work on an open-source, AG Grid compatible data grid. Live updates come fi
 features AG Grid keeps for Enterprise. TypeScript, no dependencies, 198 KB gzipped.
 
 **[Try the demo](https://wmira.github.io/gridstart/)**: 100,000 live rows, a race against AG Grid Community, a million-row pivot, and a place to paste your own grid options and see whether they work.
+**[Test coverage](https://wmira.github.io/gridstart/coverage.html)**, file by file.
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -113,11 +114,13 @@ Unsupported options and column properties log one warning each, so a page says w
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
 animation, flashing cells, row dragging, the infinite and viewport row models, string expressions, tooltips on
 cells, header components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, row heights
-from the theme, framework wrappers, a published build. How well it
+from the theme, a published build. How well it
 works with a screen reader has not been checked.
 
 Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
 their rows stay in memory until the grouping changes, and so do pivot keys until the pivot columns change.
+
+Wrappers for React, Angular, Vue and other frameworks are not planned. It is plain JavaScript and TypeScript.
 
 ## Different on purpose
 
@@ -230,6 +233,7 @@ Compared with Enterprise:
 npm install
 npm test             # engine, then page code in headless Chrome; a few minutes
 node test/parity/enterprise.mjs   # against Enterprise; needs AG_GRID_LICENSE in .env, and skips itself without
+npm run coverage     # which code all of these run, into coverage.json, which the demo's coverage page shows
 npm run typecheck
 npm run demo         # the demo page, at the address it prints
 npm run live         # the grid with a running feed, at the address it prints

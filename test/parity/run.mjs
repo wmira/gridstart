@@ -5,7 +5,7 @@ import { launch, serve } from '../../scripts/chrome.mjs';
 
 const root = new URL('../../', import.meta.url);
 const out = new URL('test/parity/dist/page.js', root);
-execFileSync('bun', ['build', './test/parity/page.ts', '--target', 'browser', '--outfile', 'test/parity/dist/page.js'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
+execFileSync('bun', ['build', './test/parity/page.ts', '--target', 'browser', '--outfile', 'test/parity/dist/page.js', ...(process.env.COVERAGE ? ['--sourcemap=inline'] : [])], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
 const css = ['ag-grid.css', 'ag-theme-alpine.css'].map((f) => readFileSync(new URL(`node_modules/ag-grid-community/styles/${f}`, root))).join('\n');
 const page = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/ag.css"><body><script type="module" src="/page.js"></script>';
 const server = await serve({ '/': ['text/html', () => page], '/page.js': ['text/javascript', out], '/ag.css': ['text/css', () => css] });

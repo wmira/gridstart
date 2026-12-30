@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { keep } from './coverage.mjs';
 
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -35,6 +36,8 @@ export async function launch() {
   const asked = new Map();
   control.onmessage = ({ data }) => { const m = JSON.parse(data); asked.get(m.id)?.(m); asked.delete(m.id); };
   let calls = 0;
+  /** With COVERAGE=<folder>, what is to be asked of each tab before it goes. */
+  const counted = new Set();
   const browser = async (method, params) => {
     const m = await new Promise((ok) => { asked.set(++calls, ok); control.send(JSON.stringify({ id: calls, method, params })); });
     if (m.error) throw new Error(`${method}: ${m.error.message}`);
@@ -42,8 +45,9 @@ export async function launch() {
   };
 
   async function open(url) {
+    // counting has to start before the page does, and from the same site, or Chrome changes processes in between
     // a window of its own, because a tab behind another one gets hardly any frames
-    const { targetId } = await browser('Target.createTarget', { url, newWindow: true, width: 1600, height: 1000 });
+    const { targetId } = await browser('Target.createTarget', { url: process.env.COVERAGE ? new URL('/nothing', url).href : url, newWindow: true, width: 1600, height: 1000 });
     const ws = new WebSocket(`${devtools.replace('http', 'ws')}/devtools/page/${targetId}`);
     await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
     let next = 0;
@@ -70,6 +74,19 @@ export async function launch() {
     const takeInput = async () => { await send('Emulation.setFocusEmulationEnabled', { enabled: true }); await send('Runtime.addBinding', { name: 'askInput' }); };
     await send('Runtime.enable');
     await send('Performance.enable');
+    let count = async () => {};
+    if (process.env.COVERAGE) {
+      await send('Profiler.enable');
+      await send('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+      count = async () => {
+        counted.delete(count);
+        const { result } = (await send('Profiler.takePreciseCoverage')).result;
+        for (const s of result) if (s.url.endsWith('/page.js')) keep(process.env.COVERAGE, await (await fetch(s.url)).text(), s.functions);
+      };
+      counted.add(count);
+      await send('Page.navigate', { url });
+      await sleep(300);
+    }
     const metrics = async () => Object.fromEntries((await send('Performance.getMetrics')).result.metrics.map((m) => [m.name, m.value]));
     const ready = async (what) => {
       for (let i = 0; !(await evaluate(`!!globalThis.${what}`)); i++) {
@@ -77,11 +94,12 @@ export async function launch() {
         await sleep(50);
       }
     };
-    const close = async () => { ws.close(); await browser('Target.closeTarget', { targetId }); };
+    const close = async () => { await count(); ws.close(); await browser('Target.closeTarget', { targetId }); };
     return { evaluate, metrics, ready, close, send, takeInput, errors, logs };
   }
 
   async function close() {
+    for (const count of [...counted]) await count();
     control.close();
     chrome.kill();
     await sleep(300);
