@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../scripts/chrome.mjs';
+import { coveragePage } from './coverage.mjs';
 
 const root = new URL('..', import.meta.url), at = (p) => new URL(p, root);
 
@@ -24,7 +25,9 @@ function bundle(from, to, ...more) {
 bundle('./demo/made/page.js', './demo/dist/demo.js');
 // a plain script: the frame it runs in is shut off, and may not load modules everywhere
 bundle('./demo/frame.ts', './demo/dist/frame.js', '--format', 'iife');
-for (const f of ['index.html', 'demo.css', 'frame.html']) copyFileSync(at(`demo/${f}`), at(`demo/dist/${f}`));
+for (const f of ['index.html', 'demo.css', 'frame.html', 'coverage.css']) copyFileSync(at(`demo/${f}`), at(`demo/dist/${f}`));
+const icon = readFileSync(at('demo/index.html'), 'utf8').match(/^<link rel="icon".*$/m)[0];
+writeFileSync(at('demo/dist/coverage.html'), coveragePage(JSON.parse(readFileSync(at('coverage.json'), 'utf8')), icon));
 // what the race is against, as it was published, with its licence
 const rival = 'node_modules/ag-grid-community/';
 copyFileSync(at(`${rival}dist/ag-grid-community.min.js`), at('demo/dist/ag-grid-community.min.js'));
@@ -35,6 +38,8 @@ const i = process.argv.indexOf('--serve');
 if (i > 0) {
   const { origin } = await serve({
     '/': ['text/html', at('demo/dist/index.html')],
+    '/coverage.html': ['text/html', at('demo/dist/coverage.html')],
+    '/coverage.css': ['text/css', at('demo/dist/coverage.css')],
     '/demo.css': ['text/css', at('demo/dist/demo.css')],
     '/frame.html': ['text/html', at('demo/dist/frame.html')],
     '/frame.js': ['text/javascript', at('demo/dist/frame.js')],

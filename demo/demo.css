@@ -15,7 +15,9 @@ header :focus-visible, #feed :focus-visible { outline-color: #fff }
 header { flex: none; background: var(--asphalt); color: var(--paint) }
 .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; padding: 14px 24px 12px }
 h1 { font: 600 30px/1 var(--sign); letter-spacing: -.01em }
-.top a { margin-left: auto; color: inherit; text-underline-offset: 3px }
+.top nav, .top > a { margin-left: auto }
+.top nav { display: flex; gap: 18px }
+.top a { color: inherit; text-underline-offset: 3px }
 
 .tabs { display: flex; padding: 0 12px; overflow-x: auto; scrollbar-width: none }
 .tabs button { flex: none; height: 42px; padding: 0 12px; border: 0; background: none; color: var(--worn); font-size: 15px; white-space: nowrap; cursor: pointer }

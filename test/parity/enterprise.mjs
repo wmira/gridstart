@@ -9,7 +9,7 @@ const key = process.env.AG_GRID_LICENSE;
 if (!key || !existsSync(new URL('node_modules/ag-grid-enterprise', root))) { console.log('enterprise: left out, it needs ag-grid-enterprise and AG_GRID_LICENSE in .env'); process.exit(0); }
 const hide = (s) => String(s).split(key).join('<licence>');
 const out = new URL('test/parity/dist/enterprise.js', root);
-execFileSync('bun', ['build', './test/parity/enterprise.ts', '--target', 'browser', '--outfile', 'test/parity/dist/enterprise.js'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
+execFileSync('bun', ['build', './test/parity/enterprise.ts', '--target', 'browser', '--outfile', 'test/parity/dist/enterprise.js', ...(process.env.COVERAGE ? ['--sourcemap=inline'] : [])], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
 const css = ['ag-grid.css', 'ag-theme-alpine.css'].map((f) => readFileSync(new URL(`node_modules/ag-grid-community/styles/${f}`, root))).join('\n');
 const page = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/ag.css"><body class="ag-theme-alpine"><script type="module" src="/page.js"></script>';
 const server = await serve({ '/': ['text/html', () => page], '/page.js': ['text/javascript', out], '/ag.css': ['text/css', () => css] });
