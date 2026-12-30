@@ -289,6 +289,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
 | `src/rowdrag.ts` | Dragging rows, within a grid, to another one and to the page |
 | `test/engine.ts` | Random edits against a naive model |
+| `test/pinned.mjs` | Pinned cells stay in place in every frame while scrolling, without a layer for each row |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
 | `demo/` | The demo page. Each file in `demo/examples` is one of its tabs |
 | `bench/` | The ticking page and its runner |

@@ -6,7 +6,7 @@
   "exports": "./src/index.ts",
   "scripts": {
     "typecheck": "bash scripts/typecheck.sh",
-    "test": "bun test/engine.ts && node test/parity/run.mjs",
+    "test": "bun test/engine.ts && node test/pinned.mjs && node test/parity/run.mjs",
     "coverage": "node scripts/coverage.mjs",
     "demo": "node demo/build.mjs --serve",
     "live": "node bench/server.mjs",
