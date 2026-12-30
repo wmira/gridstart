@@ -437,4 +437,15 @@ export const CSS = `
 :where(.gridstart .ag-paging-panel .ag-input-field-input:focus){border:var(--ag-input-focus-border);box-shadow:var(--ag-input-focus-shadow);background:var(--ag-input-focus-background-color);color:var(--ag-input-focus-text-color)}
 :where(.gridstart,.gridstart-popup) :where(.ag-input-field-search .ag-input-field-input){padding-inline-start:calc(var(--ag-spacing)*2 + var(--ag-icon-size))}
 :where(.gridstart,.gridstart-popup) :where(.ag-input-field-input-with-clear-button){padding-inline-end:calc(var(--ag-spacing)*2 + var(--ag-icon-size))}
+:where(.gridstart .ag-cell-data-changed-animation,.gridstart .ag-cell-highlight-animation){background-color:transparent}
+.gridstart.gridstart .ag-cell-data-changed{background-color:var(--ag-value-change-value-highlight-background-color)!important}
+.gridstart.gridstart .ag-cell-highlight{background-color:var(--ag-range-selection-highlight-color)!important}
+:where(.gridstart .ag-value-change-delta){padding:0 2px}
+:where(.gridstart .ag-value-change-delta-up){color:var(--ag-value-change-delta-up-color)}
+:where(.gridstart .ag-value-change-delta-down){color:var(--ag-value-change-delta-down-color)}
+:where(.gridstart .ag-value-change-value){padding:0 1px;border-radius:1px;transition:background-color 1s}
+:where(.gridstart .ag-value-change-value-highlight){background-color:var(--ag-value-change-value-highlight-background-color);transition-duration:.1s}
+:where(.gridstart .ag-value-slide-out){opacity:1;margin-inline-end:5px;transition:opacity 3s linear,margin-inline-end 3s linear}
+:where(.gridstart .ag-value-slide-out-end){opacity:0;margin-inline-end:10px}
+@media (forced-colors:active){.gridstart.gridstart :is(.ag-cell-data-changed,.ag-cell-highlight,.ag-value-change-value-highlight){background-color:Mark!important;color:MarkText}}
 ${ICON_CSS}`;

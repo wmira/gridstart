@@ -13,6 +13,7 @@ import { setFilters } from './setfilters';
 import { customTotals } from './customtotals';
 import { groupEdits } from './groupedit';
 import { multiFilters, panels } from './panels';
+import { flashes } from './flashes';
 import { sticky } from './sticky';
 import { pages } from './pages';
 import { details } from './details';
@@ -296,6 +297,7 @@ Object.assign(globalThis, {
   entTrees: (from: number) => trees(LIBS, from, (globalThis as any).ONLY ? 1 : 15, 30),
   entDetails: (from: number) => details(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 30),
   entPages: (from: number) => pages(LIBS, from, (globalThis as any).ONLY ? 1 : 8, 40, true),
+  entFlashes: (from: number) => flashes(LIBS, from, (globalThis as any).ONLY ? 1 : 16, 16, true),
   entSticky: (from: number) => sticky(LIBS, from, (globalThis as any).ONLY ? 1 : 12, 40),
   // before any grid, and never written into the bundle
   license(key: string) { LicenseManager.setLicenseKey(key); ag.ModuleRegistry.registerModules([ag.AllCommunityModule, AllEnterpriseModule]); },

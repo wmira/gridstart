@@ -105,6 +105,9 @@ seen to do when it runs. No Enterprise source is used or read, and none may be.
   `createTheme` and `createPart`, the parts for colours, icons, buttons, inputs, tabs and checkboxes, and modes by
   `data-ag-theme-mode`. Row, header and list heights follow the theme, also when it changes. `theme: 'legacy'` goes by
   the older stylesheets, and `--ag-…` variables set by the page count for more than either.
+- **Flashing cells**: `enableCellChangeFlash`, `flashCells`, `cellFlashDuration`, `cellFadeDuration`,
+  `allowShowChangeAfterFilter`, `refreshCells` with `suppressFlash`, and the renderers `agAnimateShowChangeCellRenderer` and
+  `agAnimateSlideCellRenderer`. What is copied lights up too.
 - **Column groups**: nested `children` in the column definitions, `columnGroupShow`, `openByDefault`, group state.
 - **Wide grids**: only columns in view have cells, unless `suppressColumnVirtualisation` is set.
 - **Events**: the ones listed in `src/types.ts`, delivered later and in AG Grid's order.
@@ -116,7 +119,7 @@ Unsupported options and column properties log one warning each, so a page says w
 `enableFilterHandlers` and with it the new filters panel, pictures in the headers and footers of Excel sheets, the rich select editor, formulas, `autoSizeStrategy` with `continuous`,
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
-animation, flashing cells, row dragging, the infinite and viewport row models, string expressions, tooltips on
+animation, row dragging, the infinite and viewport row models, string expressions, tooltips on
 cells, header components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, a published build. How well it
 works with a screen reader has not been checked.
 

@@ -141,7 +141,7 @@ export class RowNode<T = any> {
   setSelected(newValue: boolean, clearSelection = false, source: SelectionSource = 'api'): void { this.grid.selection.set([this], newValue, source, clearSelection); }
 
   /** Replaces the data. The row keeps its place until the grid next sorts and filters. */
-  setData(data: T): void { this.grid.editRow(this, data); }
+  setData(data: T): void { this.grid.view.replaced.add(this); this.grid.editRow(this, data); }
   updateData(data: T): void { this.grid.editRow(this, data); }
   /** The value in a column, with what is in an editor (`edit`) or waits in a batch (`batch`) or without. Totals that are objects come as such by default. */
   getDataValue(colKey: string | Column<T>, from: DataValueFrom = 'data'): any {

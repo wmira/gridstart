@@ -21,7 +21,7 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   checkboxSelection headerCheckboxSelection headerCheckboxSelectionFilteredOnly
   headerCheckboxSelectionCurrentPageOnly showDisabledCheckboxes pinned initialPinned lockPinned lockPosition lockVisible resizable
   suppressMovable suppressAutoSize suppressNavigable suppressKeyboardEvent suppressHeaderKeyboardEvent
-  autoHeight wrapText autoHeaderHeight wrapHeaderText`.split(/\s+/));
+  autoHeight wrapText autoHeaderHeight wrapHeaderText enableCellChangeFlash`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
 const COL_QUIET = new Set(`chartDataType unSortIcon pivotTotalColumnIds`.split(/\s+/));
 
@@ -371,6 +371,7 @@ export class Column<T = any> {
   isPivotActive(): boolean { return this.pivot; }
   isPrimary(): boolean { return this.pivotKeys === null; }
   /** Whether the group column has something to show in rows too. */
+  get valueless(): boolean { return this.colDef.field === undefined && this.colDef.valueGetter === undefined && !this.showsGroups; }
   get ownValues(): boolean { return this.colDef.field !== undefined || this.colDef.valueGetter !== undefined; }
   /** Whether it is a group column that the grid made. */
   get auto(): boolean { return this.colId.startsWith(AUTO_COLUMN) && this.userDef === null; }

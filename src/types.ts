@@ -55,6 +55,12 @@ export interface GroupRowValueSetterOptions<T = any> extends Omit<GroupRowValueS
 }
 export type EditableCallback<T = any> = (params: ValueParams<T>) => boolean;
 export interface CellClassParams<T = any, V = any> extends ValueParams<T> { value: V; rowIndex: number }
+export interface FlashCellsParams<T = any> {
+  rowNodes?: RowNode<T>[];
+  columns?: (string | Column<T>)[];
+  flashDuration?: number;
+  fadeDuration?: number;
+}
 export interface ICellRendererParams<T = any, V = any> extends GridCommon<T> {
   value: V;
   valueFormatted: string | null;
@@ -178,6 +184,8 @@ export interface ColDef<T = any, V = any> {
   cellEditorPopupPosition?: 'over' | 'under';
   singleClickEdit?: boolean;
   suppressPaste?: boolean | EditableCallback<T>;
+  /** Lights up cells for a moment when their value changes. */
+  enableCellChangeFlash?: boolean;
   /** No fill handle on its cells. */
   suppressFillHandle?: boolean;
   /** False copies the values as they are. */
@@ -1219,6 +1227,11 @@ export interface GridOptions<T = any> extends Handlers<T> {
   pivotHeaderHeight?: number;
   pivotGroupHeaderHeight?: number;
   rowBuffer?: number;
+  /** How long a cell that changed stays lit, and how long it takes to fade after that, in ms: 500 and 1000. */
+  cellFlashDuration?: number;
+  cellFadeDuration?: number;
+  /** Light up cells too that only changed because the rows were filtered. */
+  allowShowChangeAfterFilter?: boolean;
   domLayout?: 'normal' | 'autoHeight';
   loading?: boolean;
   suppressNoRowsOverlay?: boolean;

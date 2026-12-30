@@ -33,7 +33,7 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   masterDetail isRowMaster isMasterOpenByDefault masterDefaultExpanded keepDetailRows keepDetailRowsCount detailCellRenderer detailCellRendererParams detailRowHeight detailRowAutoHeight
   groupHideColumnsUntilExpanded groupAllowUnbalanced isFullWidthRow fullWidthCellRenderer fullWidthCellRendererParams suppressGroupChangesColumnVisibility aggFuncs suppressAggFuncInHeader pivotMode pivotDefaultExpanded pivotMaxGeneratedColumns
   pivotRowTotals pivotColumnGroupTotals suppressExpandablePivotGroups enableStrictPivotColumnOrder removePivotHeaderRowWhenSingleValueColumn
-  processPivotResultColDef processPivotResultColGroupDef hidePaddedHeaderRows theme rowHeight headerHeight groupHeaderHeight pivotHeaderHeight pivotGroupHeaderHeight suppressColumnVirtualisation rowBuffer domLayout loading
+  processPivotResultColDef processPivotResultColGroupDef hidePaddedHeaderRows theme cellFlashDuration cellFadeDuration allowShowChangeAfterFilter rowHeight headerHeight groupHeaderHeight pivotHeaderHeight pivotGroupHeaderHeight suppressColumnVirtualisation rowBuffer domLayout loading
   rowSelection selectionColumnDef rowMultiSelectWithClick suppressRowClickSelection suppressRowDeselection groupSelectsChildren
   groupSelectsFiltered isRowSelectable enableCellTextSelection
   cellSelection enableRangeSelection suppressMultiRangeSelection enableRangeHandle enableFillHandle fillHandleDirection fillOperation suppressClearOnFillReduction
@@ -58,6 +58,8 @@ const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug 
   ensureDomOrder valueCache valueCacheNeverExpires`.split(/\s+/));
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
   'groupSelectsChildren', 'groupSelectsFiltered', 'isRowSelectable'] as const;
+/** Options that leave rows looking as they do as long as their data stays the same. */
+const CALM = new Set<string>(['rowData', 'pinnedTopRowData', 'pinnedBottomRowData', 'quickFilterText', 'loading', 'cellFlashDuration', 'cellFadeDuration', 'asyncTransactionWaitMillis', 'rowBuffer']);
 const HANDLERS = new Set(EVENTS.map((e) => `on${e[0].toUpperCase()}${e.slice(1)}`));
 const INITIAL = new Set(['serverSideInitialRowCount', 'maxBlocksInCache', 'maxConcurrentDatasourceRequests', 'blockLoadDebounceMillis', 'getChildCount', 'getServerSideGroupLevelParams', 'getDataPath', 'treeDataChildrenField', 'treeDataParentIdField', 'getRowId', 'paginateChildRows', 'gridId', 'rowModelType', 'components', 'styleNonce', 'themeStyleContainer', 'themeCssLayer', 'loadThemeGoogleFonts', 'aggFuncs', 'suppressExpandablePivotGroups', 'undoRedoCellEditing', 'undoRedoCellEditingLimit', 'suppressGroupRowsSticky', 'detailRowHeight', 'detailRowAutoHeight']);
 /** Options that say how pivot result columns are made. */
@@ -378,7 +380,7 @@ export class Grid<T = any> {
     if (any('statusBar')) this.view.status.configure();
     if (any('sideBar')) this.view.side.configure();
     if (any('editType')) this.view.editing.stop(undefined, { cancel: true, source: 'api' });
-    this.view.optionsChanged();
+    this.view.optionsChanged(keys.some((k) => !CALM.has(k) && !HANDLERS.has(k)));
   }
 
   destroy(): void {
@@ -1718,7 +1720,7 @@ export class Grid<T = any> {
       if (married(order, this.activeGroups)) this.setOrder(order);
       else warnOnce('applyColumnState: this order would part columns of a group with marryChildren');
     }
-    this.relayout();
+    this.relayout([]);
     const now = this.ordered();
     const displaced = was.filter((c, i) => c !== now[i]);
     this.emit('displayedColumnsChanged', { source });
@@ -1808,6 +1810,7 @@ export class Grid<T = any> {
     this.staged = true;
     this.filters.announce(source === 'columnFilter' ? columns[0] : undefined, extra);
     this.emit('filterChanged', { columns, source, ...extra });
+    this.view.filtered = true;
     this.view.headerChanged();
     this.modelUpdated();
   }

@@ -131,6 +131,7 @@ export class Clipboard<T = any> {
       row += p.nodes.length;
       return text;
     }).join('\n');
+    this.view.copied(parts);
     if (sendToClipboard) sendToClipboard({ data, api, context });
     else this.write(data);
   }

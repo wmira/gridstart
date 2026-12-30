@@ -1,5 +1,6 @@
 import { Clipboard } from './clipboard';
 import { Drag } from './drag';
+import { changeRenderers, Flash } from './flash';
 import { Focus } from './focus';
 import { Column, sameValue } from './columns';
 import { CSS } from './css';
@@ -17,7 +18,7 @@ import { PagingPanel } from './pages';
 import { StatusBar } from './statusbar';
 import { Look } from './theme';
 import { Undo } from './undo';
-import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, CellRendererSelectorResult, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
+import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, CellRendererSelectorResult, FlashCellsParams, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
 import { warnOnce } from './warn';
 import { flexColumns } from './widths';
 
@@ -26,7 +27,7 @@ const BUILT_IN = new Set(['agGroupCellRenderer', 'agTextCellRenderer']);
 const CHECKBOX = (): void => {};
 
 /** How far outside the view columns still get cells, so that small scrolls need none. */
-const SPARE_WIDTH = 240;
+const SPARE_WIDTH = 200;
 
 /** A checkbox for selecting: the part of the page and the input in it. */
 interface Box { el: HTMLElement; input: HTMLInputElement }
@@ -45,6 +46,8 @@ export interface Cell<T = any> {
   /** What the cell currently holds: plain text, a renderer's output, or a built-in widget. */
   text: Text | null;
   comp: ICellRendererComp<T> | null;
+  /** What a formatter made of the value, where something else shows it. */
+  said?: string;
   /** What made that. */
   by: any;
   /** What a group cell shows, to leave it alone while that stays the same. */
@@ -168,6 +171,11 @@ export class View<T = any> {
   readonly editing: Editing<T>;
   get popups(): Popups { return this.editing.popups; }
   readonly undo: Undo<T>;
+  readonly flash: Flash;
+  /** Rows whose data was replaced by other data, which is no change to light up for, and whether nothing is because it was filtered. */
+  readonly replaced = new Set<RowNode<T>>();
+  filtered = false;
+  private readonly renderers: Record<string, any>;
   readonly status: StatusBar<T>;
   readonly paging: PagingPanel<T>;
   /** The state of the ranges that the headers were last marked for. */
@@ -211,6 +219,8 @@ export class View<T = any> {
     const { root, scroller, header, body, overlay, style, pens } = this;
     this.focus = new Focus(grid, this);
     this.drag = new Drag(grid, this);
+    this.flash = new Flash(grid);
+    this.renderers = changeRenderers(() => this.filtered && !grid.options.allowShowChangeAfterFilter);
     this.ranges = new Ranges(grid, this);
     this.clipboard = new Clipboard(grid, this);
     this.editing = new Editing(grid, this);
@@ -267,6 +277,7 @@ export class View<T = any> {
     this.growing.disconnect();
     this.drag.stop();
     this.ranges.destroy();
+    this.flash.destroy();
     this.editing.destroy();
     this.status.destroy();
     this.paging.destroy();
@@ -319,7 +330,8 @@ export class View<T = any> {
   }
   private get auto(): boolean { return this.grid.options.domLayout === 'autoHeight'; }
 
-  optionsChanged(): void {
+  /** With `redraw`, all cells are made anew. */
+  optionsChanged(redraw = true): void {
     this.tellPanels();
     this.root.classList.toggle('ag-layout-auto-height', this.auto);
     this.root.classList.toggle('ag-selectable', this.grid.options.enableCellTextSelection === true);
@@ -328,7 +340,7 @@ export class View<T = any> {
     // before there is a header this would bring up a scrollbar, and pinned columns would have less room
     if (this.laidOut > 0) this.sizeBody();
     this.showColumns(true);
-    this.redraw();
+    if (redraw) this.redraw(); else this.schedule();
   }
 
   private sizeHeader(): void {
@@ -383,6 +395,7 @@ export class View<T = any> {
     });
   }
 
+  /** With null whatever is known of them may have changed, and all cells are made anew. */
   private takeColumns(resized: Column<T>[] | 'held' | null): boolean {
     this.tellPanels();
     this.focus.note();
@@ -444,8 +457,8 @@ export class View<T = any> {
     if (!this.grid.options.suppressColumnVirtualisation) {
       const left = scroller.scrollLeft - SPARE_WIDTH;
       const right = scroller.scrollLeft + scroller.clientWidth - widths.left - widths.right + SPARE_WIDTH;
-      while (from < to && centre[from].left + centre[from].width <= left) from++;
-      while (to > from && centre[to - 1].left >= right) to--;
+      while (from < to && centre[from].left + centre[from].width < left) from++;
+      while (to > from && centre[to - 1].left > right) to--;
     }
     if (!force && from === this.from && to === this.to) return;
     this.focus.note();
@@ -752,13 +765,22 @@ export class View<T = any> {
     this.schedule();
   }
 
-  refreshCells(nodes: RowNode<T>[] | undefined, cols: Column<T>[] | undefined, force: boolean): void {
+  refreshCells(nodes: RowNode<T>[] | undefined, cols: Column<T>[] | undefined, force: boolean, quiet = false): void {
     this.paint();
     for (const r of this.everyRow()) {
       if (!r.node || (nodes && !nodes.includes(r.node))) continue;
-      for (const c of r.cells) if (!cols || cols.includes(c.col)) this.drawCell(c, r.node, r.pos, force, false);
+      for (const c of r.cells) if (!cols || cols.includes(c.col)) this.drawCell(c, r.node, r.pos, force, false, quiet ? 'never' : force ? 'always' : 'changed');
     }
     this.ranges.handle.place();
+  }
+  /** Lights up what was copied. */
+  copied(parts: { nodes: RowNode<T>[]; columns: Column<T>[] }[]): void {
+    for (const r of this.everyRow()) if (r.node && r.pos >= 0) for (const c of r.cells) if (parts.some((p) => p.columns.includes(c.col) && p.nodes.includes(r.node!))) this.flash.light(c, 'highlight');
+  }
+  flashCells({ rowNodes, columns, flashDuration, fadeDuration }: FlashCellsParams<T>, cols = columns?.map((c) => this.grid.column(c))): void {
+    this.paint();
+    for (const r of this.everyRow())
+      if (r.node && r.pos >= 0 && (!rowNodes || rowNodes.includes(r.node))) for (const c of r.cells) if (!cols || cols.includes(c.col)) this.flash.light(c, 'data-changed', flashDuration, fadeDuration);
   }
 
   /** The height left for rows that scroll. */
@@ -850,10 +872,12 @@ export class View<T = any> {
     });
     // what is in them may make them higher, and so bring others into view
     if (round < 10 && this.measure()) { this.paint(round + 1); return; }
+    this.filtered = false;
+    this.replaced.clear();
     this.markHeader();
     grid.details.sweep();
     // out of the page, so nobody finds a row that is not there
-    for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); }
+    for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); if (this.flash.any) for (const c of r.cells) this.flash.drop(c); }
     this.keepFocused();
     this.editing.follow();
     focus.follow();
@@ -1025,7 +1049,9 @@ export class View<T = any> {
       this.markRow(r);
       return;
     }
-    const full = fresh || r.version === -1;
+    const full = fresh || r.version === -1 || this.replaced.has(n);
+    const quiet = full || (this.filtered && !this.grid.options.allowShowChangeAfterFilter);
+    if (fresh && this.flash.any) for (const c of r.cells) this.flash.drop(c);
     const changed = r.version !== version;
     r.version = version;
     r.fresh = false;
@@ -1033,7 +1059,7 @@ export class View<T = any> {
     if (r.edited || this.editing.busy || fresh) this.editing.dress(r);
     if (r.wide !== null && changed) this.drawWide(r, r.wide, n, full);
     for (const c of r.cells) {
-      if (changed || c.fresh) this.drawCell(c, n, r.pos, full || c.fresh, true);
+      if (changed || c.fresh) this.drawCell(c, n, r.pos, full || c.fresh, true, quiet || c.fresh ? 'never' : 'changed');
       c.fresh = false;
     }
     r.mark = -1;
@@ -1145,6 +1171,7 @@ export class View<T = any> {
       const fresh = r.node !== n;
       if (fresh) {
         r.node = n;
+        r.version = -1;
         r.el.setAttribute('row-id', n.id);
         r.el.classList.add('ag-row-pinned');
         pen.append(r.el);
@@ -1291,7 +1318,7 @@ export class View<T = any> {
   // ── cells ────────────────────────────────────────────────────────────────────────────────────
 
   /** `force` draws even an unchanged value; `remake` then also replaces a component instead of asking it to refresh. */
-  private drawCell(c: Cell<T>, node: RowNode<T>, pos: number, force: boolean, remake: boolean): void {
+  private drawCell(c: Cell<T>, node: RowNode<T>, pos: number, force: boolean, remake: boolean, flash: 'never' | 'changed' | 'always' = 'never'): void {
     const { col, el } = c;
     // what is typed in it is not to be drawn over
     if (c.edit !== null && !c.edit.popup) return;
@@ -1304,12 +1331,18 @@ export class View<T = any> {
     const picked = d.cellRendererSelector?.(this.rendererParams(c, node, value));
     const auto = this.showsAsGroup(col, picked) && (!col.showsGroups ? !node.group : shown !== null ? node.group || !col.ownValues || shown.whole : this.mastersIn(node, col) || c.group !== '' || (!node.group && (col.ownValues || this.grid.tree !== null)) || hasInner(d.cellRendererParams));
     this.markWaiting(c, node);
-    const changed = force || auto || !(d.equals && c.value != null && value != null ? d.equals(c.value, value) : sameValue(c.value, value));
+    // a column without values may show anything of the row
+    let differs = col.valueless || !(d.equals && c.value != null && value != null ? d.equals(c.value, value) : sameValue(c.value, value));
+    // and what is made of a value may depend on others
+    if (!differs && !col.showsGroups && (d.valueFormatter !== undefined || d.equals !== undefined)) differs = (c.text?.data ?? c.said) !== col.format(value, node);
+    const changed = force || auto || differs;
+    if (d.enableCellChangeFlash && (flash === 'always' || (flash === 'changed' && differs))) this.flash.light(c, 'data-changed');
     c.value = value;
     if (!auto && (c.box !== null || c.auto) && c.into.parentElement?.parentElement !== el) this.makeRoom(c, node);
     if (changed) {
       if (auto) this.drawGroup(c, node, shown, this.groupParams(c, node, value, picked), force && remake);
       else this.drawValue(c, node, value, force && remake, picked);
+      if (c.text === null && (d.valueFormatter !== undefined || d.equals !== undefined)) c.said = col.format(value, node);
     }
     if (!changed && !d.cellClassRules && typeof d.cellClass !== 'function' && typeof d.cellStyle !== 'function') return;
     if (!d.cellClass && !d.cellClassRules && !d.cellStyle) return;
@@ -1343,7 +1376,7 @@ export class View<T = any> {
   /** A component by its name, undefined for one of the grid's own. */
   rendererOf(renderer: any): any {
     if (typeof renderer !== 'string') return renderer;
-    const found = this.grid.options.components?.[renderer];
+    const found = this.grid.options.components?.[renderer] ?? this.renderers[renderer];
     if (!found && renderer === 'agCheckboxCellRenderer') return CHECKBOX;
     if (!found && !BUILT_IN.has(renderer)) warnOnce(`cell renderer "${renderer}" is not registered; showing the value instead`);
     return found;
@@ -1450,7 +1483,7 @@ export class View<T = any> {
   giveBack(c: Cell<T>, node: RowNode<T>): void {
     const r = this.rowFor(node);
     if (!r || !r.cells.includes(c)) return;
-    this.drawCell(c, node, r.pos, true, true);
+    this.drawCell(c, node, r.pos, true, true, 'changed');
     this.ranges.handle.place();
   }
 
