@@ -368,6 +368,7 @@ export const CSS = `
 :where(.gridstart-ghost){display:flex;align-items:center;gap:6px;position:fixed;z-index:9999;padding:6px 12px;border:1px solid #bdc3c7;border-radius:4px;background:#fff;color:#181d1f;font:500 13px system-ui,sans-serif;box-shadow:0 2px 8px #0003;pointer-events:none}
 :where(.gridstart-ghost-hides){opacity:.6;text-decoration:line-through}
 :where(.gridstart .ag-right-aligned-cell){text-align:right;font-variant-numeric:tabular-nums}
+:where(.gridstart .ag-group-toggle){display:inline-flex;align-items:center;justify-content:center}
 :where(.gridstart .ag-group-toggle,.gridstart .ag-header-expand-icon){flex:none;width:20px;height:20px;padding:0;border:0;border-radius:3px;background:none;color:inherit;font:inherit;line-height:20px;cursor:pointer}
 :where(.gridstart .ag-cell-range-selected){background-color:var(--ag-range-selection-background-color,color-mix(in srgb,transparent,var(--ag-accent-color,#2196f3) 16%))}
 :where(.gridstart .ag-cell-range-selected-2){background-color:color-mix(in srgb,transparent,var(--ag-accent-color,#2196f3) 28%)}

@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "gridstart-live", "runtimeExecutable": "node", "runtimeArgs": ["bench/server.mjs", "4173"], "port": 4173 }
+    { "name": "gridstart-live", "runtimeExecutable": "node", "runtimeArgs": ["bench/server.mjs", "4173"], "port": 4173 },
+    { "name": "gridstart-demo", "runtimeExecutable": "node", "runtimeArgs": ["demo/build.mjs", "--serve", "4180"], "port": 4180 }
   ]
 }

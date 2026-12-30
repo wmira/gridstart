@@ -4,3 +4,4 @@ bench/dist/
 .env
 .env.*
 test/parity/dist/
+demo/dist/

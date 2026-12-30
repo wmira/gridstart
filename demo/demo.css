@@ -1,0 +1,74 @@
+/* A starting grid: asphalt, painted lines, kerb red, and the lettering of road signs. */
+:root {
+  --asphalt: #434a51; --asphalt-deep: #353b41; --paint: #f7f8f8; --worn: #c3c9ce; --kerb: #d3262c; --flag: #1f7a4d; --ink: #1e2429; --line: #d5dade; --blue: #1d5fbf;
+  --sign: Bahnschrift, 'DIN Alternate', 'Roboto Condensed', 'Arial Narrow', system-ui, sans-serif;
+  color-scheme: light;
+}
+* { box-sizing: border-box }
+html, body { height: 100% }
+body { display: flex; flex-direction: column; margin: 0; min-height: 0; background: #fff; color: var(--ink); font: 15px/1.45 system-ui, sans-serif }
+h1, h2, p { margin: 0 }
+button, select, input { font: inherit; color: inherit }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px }
+header :focus-visible, #feed :focus-visible { outline-color: #fff }
+
+header { flex: none; background: var(--asphalt); color: var(--paint) }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; padding: 14px 24px 12px }
+h1 { font: 600 30px/1 var(--sign); letter-spacing: -.01em }
+.top a { margin-left: auto; color: inherit; text-underline-offset: 3px }
+
+/* each example stands in a box of the starting grid, every other one a little further back */
+.slots { display: flex; gap: 10px; padding: 0 24px; overflow-x: auto; scrollbar-width: none }
+.slots button { flex: none; height: 46px; margin-top: 12px; padding: 0 18px; border: 0; background: none; color: var(--worn); font: 500 18px/1 var(--sign); cursor: pointer; --p: var(--worn);
+  background: linear-gradient(var(--p) 0 0) 0 0/100% 3px, linear-gradient(var(--p) 0 0) 0 0/3px 20px, linear-gradient(var(--p) 0 0) 100% 0/3px 20px; background-repeat: no-repeat }
+.slots button:nth-child(odd) { margin-top: 0; padding-bottom: 0; height: 58px }
+.slots button:hover { color: #fff; --p: #fff }
+.slots button[aria-selected=true] { background: #fff; color: var(--ink) }
+
+#feed { flex: none; display: grid; grid-template-columns: auto minmax(150px, 300px) 92px minmax(120px, 1fr) auto; align-items: center; gap: 6px 18px; padding: 10px 24px; background: var(--asphalt-deep); color: var(--paint) }
+#feed[hidden] { display: none }
+#rate { font: 600 26px/1 var(--sign); font-variant-numeric: tabular-nums }
+#frames { width: 100%; height: 40px }
+#stats { min-width: 210px; font-variant-numeric: tabular-nums; font-size: 14px }
+#throttle { appearance: none; width: 100%; height: 36px; margin: 0; background: none; cursor: pointer; --at: 0% }
+#throttle::-webkit-slider-runnable-track { height: 12px; background: linear-gradient(90deg, var(--kerb) var(--at), #0000 0), repeating-linear-gradient(90deg, #6d757d 0 12px, #59616a 12px 24px) }
+#throttle::-moz-range-track { height: 12px; background: linear-gradient(90deg, var(--kerb) var(--at), #0000 0), repeating-linear-gradient(90deg, #6d757d 0 12px, #59616a 12px 24px) }
+#throttle::-webkit-slider-thumb { appearance: none; width: 14px; height: 32px; margin-top: -10px; border: 0; border-radius: 2px; background: #fff }
+#throttle::-moz-range-thumb { width: 14px; height: 32px; border: 0; border-radius: 2px; background: #fff }
+
+main { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 14px 24px 16px; outline: 0 }
+.tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin-bottom: 12px }
+#hint { flex: 1 1 380px; max-width: 78ch }
+#controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+#controls label { display: flex; align-items: center; gap: 8px }
+#controls button, #controls select, .code-top button { height: 34px; padding: 0 12px; border: 1px solid #9aa3ab; border-radius: 3px; background: #fff; cursor: pointer }
+#controls button:hover, #controls select:hover, .code-top button:hover { border-color: var(--ink) }
+#grid { flex: 1; min-height: 0;
+  --ag-font-size: 13px; --ag-cell-horizontal-padding: 10px; --ag-accent-color: var(--blue); --ag-foreground-color: var(--ink); --ag-border-color: var(--line); --ag-row-border-color: #e9ecee; --ag-header-background-color: #f1f3f4; --ag-header-font-weight: 600; --ag-wrapper-border-radius: 0; font-variant-numeric: tabular-nums }
+#grid .up { color: var(--flag) }
+#grid .down { color: #bb1f25 }
+#note { flex: none; min-height: 22px; margin-top: 8px; font-size: 14px; color: #505a63; font-variant-numeric: tabular-nums }
+#note:empty { display: none }
+
+dialog { width: min(860px, 100vw - 24px); max-height: min(86vh, 900px); padding: 0; border: 0; border-top: 6px solid var(--asphalt); color: var(--ink) }
+dialog[open] { display: flex; flex-direction: column }
+dialog::backdrop { background: rgb(30 36 41 / .55) }
+.code-top { display: flex; align-items: center; gap: 8px; padding: 14px 20px }
+.code-top h2 { flex: 1; font: 600 20px/1.2 var(--sign) }
+pre { flex: 1; min-height: 0; margin: 0; padding: 4px 20px 20px; overflow: auto; font: 13px/1.55 ui-monospace, 'Cascadia Mono', Consolas, monospace; tab-size: 2 }
+
+@media (max-width: 760px) {
+  body { height: auto; min-height: 100% }
+  .top { padding: 12px 14px 10px }
+  .top p { order: 1; flex-basis: 100%; font-size: 14px }
+  .slots { padding: 0 14px }
+  #feed { grid-template-columns: 1fr auto; padding: 10px 14px }
+  #feed label { grid-column: 1 }
+  #rate { grid-column: 2; grid-row: 1 / span 2; min-width: 92px; text-align: right }
+  #throttle { grid-column: 1 }
+  #frames { grid-column: 1 / -1; height: 30px }
+  #stats { grid-column: 1 / -1 }
+  main { padding: 12px 14px }
+  #hint { flex-basis: 100% }
+  #grid { flex: none; height: 70vh; min-height: 380px }
+}

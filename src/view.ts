@@ -1478,6 +1478,7 @@ export class View<T = any> {
       const toggle = document.createElement('button');
       toggle.type = 'button';
       toggle.tabIndex = -1;
+      toggle.append(document.createElement('span'));
       const value = document.createElement('span');
       value.className = 'ag-group-value';
       const counter = document.createElement('span');
@@ -1493,7 +1494,7 @@ export class View<T = any> {
     toggle.className = `ag-group-toggle ${open ? 'ag-group-expanded' : 'ag-group-contracted'}`;
     toggle.style.display = whole || leaf || master ? '' : 'none';
     toggle.style.visibility = expandable ? '' : 'hidden';
-    toggle.textContent = open ? '▾' : '▸';
+    toggle.firstElementChild!.className = `ag-icon ag-icon-tree-${open ? 'open' : 'closed'}`;
     toggle.setAttribute('aria-expanded', String(open));
     toggle.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${label}`);
     counter.textContent = count;

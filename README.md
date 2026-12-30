@@ -3,6 +3,8 @@
 Early work on an open-source, AG Grid compatible data grid. Live updates come first, then the
 features AG Grid keeps for Enterprise. TypeScript, no dependencies, 198 KB gzipped.
 
+**[Try the demo](https://wmira.github.io/gridstart/)**: 100,000 live rows, pivots, trees, editing, rows from a server.
+
 ```ts
 import { createGrid } from 'gridstart';
 
@@ -229,6 +231,7 @@ npm install
 npm test             # engine, then page code in headless Chrome; a few minutes
 node test/parity/enterprise.mjs   # against Enterprise; needs AG_GRID_LICENSE in .env, and skips itself without
 npm run typecheck
+npm run demo         # the demo page, at the address it prints
 npm run live         # the grid with a running feed, at the address it prints
 npm run bench        # under a minute; --only, --rates, --reps and --ms narrow or repeat it
 ```
@@ -253,6 +256,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
 | `test/engine.ts` | Random edits against a naive model |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
+| `demo/` | The demo page. Each file in `demo/examples` is one of its tabs |
 | `bench/` | The ticking page and its runner |
 | `experiments/blood/` | The earlier comparison with a Blood/wasm engine: no faster overall, so it is frozen |
 
