@@ -16,11 +16,17 @@ const ALONE = ['fixed', 'groups', 'pivots', 'selection', 'selectGroups', 'layout
 const TABS = one ? 1 : 4;
 const PER_TAB = one ? 1 : 6;
 let bad = 0;
+/** Many suites look at what is there after some time, for which AG Grid must be done as well, so only a few run at once. */
+let free = 6;
+const waiting = [];
+const inTurn = async (work) => {
+  if (free > 0) free--; else await new Promise((ok) => waiting.push(ok));
+  try { return await work(); } finally { const next = waiting.shift(); if (next) next(); else free++; }
+};
 try {
   const kinds = {};
   let steps = 0;
-  const suite = async (name, at = 0) => {
-    if (one && one !== name) return;
+  const suite = (name, at = 0) => one && one !== name ? undefined : inTurn(async () => {
     // the old stylesheets and the new themes do not go together
     const tab = await chrome.open(`${server.origin}/${name === 'themes' ? 'plain' : ''}`);
     await tab.ready(name);
@@ -36,8 +42,8 @@ try {
     const errors = tab.errors.filter((e) => !/AG Grid: |listener's own/.test(e));
     if (errors.length > 0) { bad++; console.log(`${name}, page errors:`, errors.slice(0, 3).join('\n').slice(0, 900)); }
     console.log(`${name}: ${results.length - failed.length} of ${results.length} ok${results.some((r) => r.cut) ? `, ${results.filter((r) => r.cut).length} of them only up to where AG Grid itself went wrong` : ''}`);
-  };
-  const random = ALONE ? [] : Array.from({ length: TABS }, async (_, t) => {
+  });
+  const random = ALONE ? [] : Array.from({ length: TABS }, (_, t) => inTurn(async () => {
     const tab = await chrome.open(`${server.origin}/`);
     await tab.ready('parity');
     const seeds = one ? [Number(one)] : Array.from({ length: PER_TAB }, (_, i) => t * PER_TAB + i + Number(process.env.FROM ?? 1));
@@ -48,7 +54,7 @@ try {
     }
     const errors = tab.errors.filter((e) => !/AG Grid: (warning|error) #|No row|no row|gridstart: no row/i.test(e));
     if (errors.length > 0) { bad++; console.log('page errors:', [...new Set(errors)].slice(0, 5).map((e) => e.slice(0, 600)).join('\n')); }
-  });
+  }));
   await Promise.all([suite('fixed'), suite('groups'), suite('pivots'), suite('selection'), suite('selectGroups'), suite('layout'), suite('sizes'), suite('keys'), suite('edits'), suite('filters'), suite('heights'), suite('pages'), suite('exports'), suite('themes'), suite('flashes'), suite('tooltips'), suite('rowDrags'), suite('rowDrags', 6), suite('tooltips', 4), suite('tooltips', 8), suite('themes', 12), ...(process.env.ONLY ? [] : [suite('layout', 9), suite('layout', 18), suite('keys', 8), suite('keys', 16), suite('edits', 8), suite('edits', 16), suite('filters', 6), suite('filters', 12), suite('pages', 8), suite('pages', 16)]), ...random]);
   if (!ALONE) console.log(`parity: ${bad === 0 ? 'all ok' : `${bad} failed`}, ${steps} steps`, JSON.stringify(kinds));
 } finally {

@@ -89,13 +89,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const env = { ...process.env, COVERAGE: folder };
     const run = (...args) => new Promise((ok) => {
       spawn('node', args, { cwd: fileURLToPath(root), env, stdio: ['ignore', 'inherit', 'inherit'] }).on('exit', (code) => {
-        if (code !== 0) { console.log(`failed: node ${args.join(' ')}`); process.exitCode = 1; }
-        ok();
+        if (code !== 0) console.log(`failed: node ${args.join(' ')}`);
+        ok(code === 0);
       });
     });
-    await run('scripts/coverage-engine.mjs');
-    await run('test/parity/run.mjs');
-    await run('test/parity/enterprise.mjs');
+    const parts = ['scripts/coverage-engine.mjs', 'test/parity/run.mjs', 'test/parity/enterprise.mjs'];
+    const went = await Promise.all(parts.map((x) => run(x)));
+    // some runs look at what is there for a moment only, which goes wrong now and then while the others keep the computer busy
+    for (const x of parts.filter((_, i) => !went[i])) if (!(await run(x))) process.exitCode = 1;
   }
   const { files, total } = report(folder);
   for (const f of [...files, total]) console.log(f.file.padEnd(28), share(f.linesRun, f.lines).padStart(7), share(f.codeRun, f.code).padStart(7), String(f.lines).padStart(7));

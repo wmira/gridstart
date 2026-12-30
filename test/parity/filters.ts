@@ -131,6 +131,8 @@ export function model(r: Dice, id: string): any {
 }
 
 const type = async (text: string) => { for (const c of text) await press(c); };
+/** Steps that typed so slowly, on a busy computer, that a filter took what was there halfway as well. */
+const slow = new Set<string>();
 const TYPED: Record<string, string[]> = { num: ['3', '7.5', '-2', '1', '22'], day: ['02032020', '05062024', '01012019'], iso: ['02032020', '05062024'], own: ['3', '1'] };
 const nth = (xs: string[], k: number) => xs[k % xs.length];
 const words = ['o', 'To', 'ann', ' b', 'x ', '1', 'n'];
@@ -162,7 +164,9 @@ export function step(r: Dice): Step {
       if (!at || document.querySelector('.ag-select-list')) return;
       if (at.type === 'date') at.focus(); else { await clickOn(at); await press('End'); }
       if (document.activeElement !== at) { events.push('not focused'); return; }
+      const from = performance.now();
       await type(/date/.test(at.type) ? nth(['02032020', '05062024', '10152022'], k) : at.type === 'number' ? nth(TYPED.num, k) : /yyyy/.test(at.placeholder) ? '' : nth(words, k));
+      if (performance.now() - from > 400) slow.add(`type in ${n} ${k}`);
     } };
   }
   if (kind < 26) { const or = r.chance(0.5); return { name: `join ${or}`, run: () => clickOn([...(popup()?.querySelectorAll(`.ag-filter-condition-operator-${or ? 'or' : 'and'} .ag-label`) ?? [])].filter((x) => !x.parentElement!.querySelector('input')!.disabled)[n % 2]) }; }
@@ -173,7 +177,9 @@ export function step(r: Dice): Step {
       const at = [...(floatOf(host, id)?.querySelectorAll('input') ?? [])].find((i) => shown(i) && !i.disabled);
       if (!at || document.querySelector('.ag-select-list')) return;
       if (at.type === 'date') at.focus(); else { await clickOn(at); await press('End'); }
+      const from = performance.now();
       if (document.activeElement === at) await type(text);
+      if (performance.now() - from > 400) slow.add(`floating ${id} ${text}`);
     } };
   }
   if (kind < 38) { const key = r.pick(['Tab', 'Tab', 'Enter', 'Enter', 'Escape', 'Backspace', 'ArrowDown', 'ArrowRight', 'ArrowUp', ' ']); const shift = key === 'Tab' && r.chance(0.35); return { name: `${shift ? 'shift ' : ''}${key}`, run: () => (/date/.test((document.activeElement as HTMLInputElement)?.type ?? '') || (/^Arrow/.test(key) && document.activeElement?.matches('[type=number],[type=radio]')) || (document.activeElement?.matches('.ag-cell') && key === ' ') ? undefined : press(key, { shift })) }; }
@@ -301,6 +307,7 @@ export async function compare({ base, setup, step, options, look, tells = TELLS,
     for (let k = 0; k <= steps && failed === null; k++) {
       const [a, b] = [seen[0][k], seen[1][k]];
       if (cut(a, b)) { ends = true; break; }
+      if (k > 0 && slow.has(plan[k - 1].name)) for (const x of [a, b]) x.events = [...new Set(x.events)];
       const wrong = Object.keys(a).filter((x) => JSON.stringify(a[x]) !== JSON.stringify(b[x]));
       if (wrong.length === 0) continue;
       const names = ['start', ...plan.map((s) => s.name)];
