@@ -5,6 +5,7 @@ type Lib = { createGrid: (host: HTMLElement, options: any) => any };
 type Dice = ReturnType<typeof dice>;
 type Step = { name: string; run: (api: any) => void };
 const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+const frame = () => new Promise((ok) => requestAnimationFrame(ok));
 
 const LATE = 'late';
 const some = (r: Dice): string[] => IDS.filter(() => r.chance(0.4));
@@ -41,10 +42,11 @@ export async function sizes(libs: Lib[], from: number, runs: number, steps: numb
       host.style.cssText = 'width:740px;height:300px';
       document.body.append(host);
       const events: string[] = [];
+      const seen = { drawn: false, events: 0 };
       const api = createGrid(host, { theme: 'legacy', rowHeight: 30, headerHeight: 40, groupHeaderHeight: 30, animateRows: false, columnDefs: structuredClone(defs), // AG Grid may fit them before or after its scrollbar is there
         rowData: data(strategy?.type === 'fitGridWidth' ? 4 : 40), ...structuredClone(own) });
-      api.addGlobalListener((type: string, e: any) => { if (type === 'columnResized') events.push(flat(type, { ...e, columns: e.columns && [...e.columns].sort((x: any, y: any) => (x.getColId() < y.getColId() ? -1 : 1)) })); });
-      return { api, host, events };
+      api.addGlobalListener((type: string, e: any) => { seen.events++; if (type === 'firstDataRendered') seen.drawn = true; if (type === 'columnResized') events.push(flat(type, { ...e, columns: e.columns && [...e.columns].sort((x: any, y: any) => (x.getColId() < y.getColId() ? -1 : 1)) })); });
+      return { api, host, events, seen };
     });
     const history = [`${JSON.stringify(own)} ${JSON.stringify(defs)}`];
     const look = ({ api, events }: (typeof sides)[number]) => ({
@@ -58,13 +60,20 @@ export async function sizes(libs: Lib[], from: number, runs: number, steps: numb
       for (const k of Object.keys(a)) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return `${what}: ${k}\n    ag:  ${a[k].join(', ')}\n    own: ${b[k].join(', ')}\n  steps: ${history.slice(1).join(' | ')}\n  ${history[0]}`;
       return null;
     };
-    await wait(500);
+    /** A slow computer may take any time for it: goes on once neither grid has had anything to tell for a while. */
+    const quiet = async (ms: number) => {
+      await wait(ms);
+      const told = () => sides.reduce((n, s) => n + s.seen.events, 0);
+      for (let still = 0, last = told(); still < 3;) { await frame(); await wait(10); still = told() === last ? still + 1 : 0; last = told(); }
+    };
+    for (let i = 0; i < 200 && !sides.every((s) => s.seen.drawn); i++) await wait(50);
+    await quiet(300);
     let failed = compare('at first');
     for (let k = 0; k < steps && failed === null; k++) {
       const s = step(r, JSON.stringify(defs).includes('"flex"'));
       history.push(s.name);
       for (const { api } of sides) s.run(api);
-      await wait(120);
+      await quiet(120);
       failed = compare(`step ${k}`);
     }
     if (failed === LATE) failed = null;

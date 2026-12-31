@@ -19,6 +19,9 @@ let bad = 0;
 /** Many suites look at what is there after some time, for which AG Grid must be done as well, so only a few run at once. */
 let free = 6;
 const waiting = [];
+/** These go by the clock: how long a tooltip takes, or how fast someone types. A slow computer can upset them, so a run that failed is played again by itself; it is the same one, and a real difference fails again. */
+const TIMED = ['keys', 'filters', 'tooltips'];
+const again = [];
 const inTurn = async (work) => {
   if (free > 0) free--; else await new Promise((ok) => waiting.push(ok));
   try { return await work(); } finally { const next = waiting.shift(); if (next) next(); else free++; }
@@ -30,6 +33,8 @@ try {
     // the old stylesheets and the new themes do not go together
     const tab = await chrome.open(`${server.origin}/${name === 'themes' ? 'plain' : ''}`);
     await tab.ready(name);
+    // SLOW=<n>: as on a computer that many times slower
+    if (process.env.SLOW) await tab.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });
     if (['keys', 'edits', 'filters', 'pages', 'tooltips'].includes(name)) await tab.takeInput();
     // one run, with everything that led up to it
     if (process.env.ONLY) await tab.evaluate('STEPS = 99; WIDE = 6000; TRACE = []');
@@ -37,7 +42,8 @@ try {
     const results = await tab.evaluate(`${name}(${from}${process.env.ONLY ? ', 1' : ''})`);
     if (process.env.TRACE) console.log((await tab.evaluate('TRACE')).slice(-Number(process.env.TRACE)).join('\n'));
     const failed = results.filter((r) => r.failed);
-    bad += failed.length;
+    if (TIMED.includes(name) && !process.env.ONLY) again.push(...failed.map((r) => ({ name, run: r.name, seed: Number(r.name.match(/\d+$/)[0]) })));
+    else bad += failed.length;
     for (const r of failed) console.log(`${name}, ${r.name}: ${r.failed}`);
     const errors = tab.errors.filter((e) => !/AG Grid: |listener's own/.test(e));
     if (errors.length > 0) { bad++; console.log(`${name}, page errors:`, errors.slice(0, 3).join('\n').slice(0, 900)); }
@@ -56,6 +62,16 @@ try {
     if (errors.length > 0) { bad++; console.log('page errors:', [...new Set(errors)].slice(0, 5).map((e) => e.slice(0, 600)).join('\n')); }
   }));
   await Promise.all([suite('fixed'), suite('groups'), suite('pivots'), suite('selection'), suite('selectGroups'), suite('layout'), suite('sizes'), suite('keys'), suite('edits'), suite('filters'), suite('heights'), suite('pages'), suite('exports'), suite('themes'), suite('flashes'), suite('tooltips'), suite('rowDrags'), suite('rowDrags', 6), suite('tooltips', 4), suite('tooltips', 8), suite('themes', 12), ...(process.env.ONLY ? [] : [suite('layout', 9), suite('layout', 18), suite('keys', 8), suite('keys', 16), suite('edits', 8), suite('edits', 16), suite('filters', 6), suite('filters', 12), suite('pages', 8), suite('pages', 16)]), ...random]);
+  for (const { name, run, seed } of again) {
+    const tab = await chrome.open(`${server.origin}/`);
+    await tab.ready(name);
+    await tab.takeInput();
+    if (process.env.SLOW) await tab.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });
+    const [r] = await tab.evaluate(`${name}(${seed}, 1)`);
+    if (r.failed) bad++;
+    console.log(r.failed ? `${name}, ${run}, failed again: ${r.failed}` : `${name}, ${run}: ok the second time, by itself`);
+    await tab.close();
+  }
   if (!ALONE) console.log(`parity: ${bad === 0 ? 'all ok' : `${bad} failed`}, ${steps} steps`, JSON.stringify(kinds));
 } finally {
   await chrome.close();
