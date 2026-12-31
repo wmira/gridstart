@@ -16,7 +16,7 @@ const root = new URL('..', import.meta.url);
 /** Where the code of each grid is, and what tests it. What gridnext uses of gridstart's code is counted with gridstart, by gridstart's tests. */
 const GRIDS = {
   gridstart: { src: 'src/', suites: [['scripts/coverage-engine.mjs'], ['test/parity/run.mjs'], ['test/parity/enterprise.mjs']] },
-  gridnext: { src: 'gridnext/src/', suites: [['scripts/coverage-next.mjs'], ...['page', 'parts', 'rows'].map((t) => [`gridnext/test/${t}.mjs`]), ['gridnext/test/parts.mjs', { BODY: 'canvas' }]] },
+  gridnext: { src: 'gridnext/src/', suites: [['scripts/coverage-next.mjs'], ...['page', 'parts', 'rows'].map((t) => [`gridnext/test/${t}.mjs`]), ...['page', 'parts'].map((t) => [`gridnext/test/${t}.mjs`, { BODY: 'canvas' }])] },
 };
 
 /** Our files by what is in them: how a source map names them depends on where its bundle is, and both grids have a src/theme.ts. */

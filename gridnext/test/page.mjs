@@ -1,8 +1,8 @@
-/** Clicks and types in gridnext in a private headless Chrome: node gridnext/test/page.mjs */
+/** Clicks and types in gridnext in a private headless Chrome: node gridnext/test/page.mjs. BODY=canvas has the cells on one. */
 import { spawnSync } from 'node:child_process';
 import { launch, serve, sleep } from '../../scripts/chrome.mjs';
 
-const root = new URL('../..', import.meta.url), out = 'gridnext/bench/dist/test';
+const root = new URL('../..', import.meta.url), body = process.env.BODY ?? 'html', out = `gridnext/bench/dist/test-${body}`;
 const built = spawnSync(process.platform === 'win32' ? 'bun.exe' : 'bun', ['build', './gridnext/test/page.ts', './gridnext/src/worker.ts', '--root', './gridnext', '--target', 'browser', '--outdir', `./${out}`, ...(process.env.COVERAGE ? ['--sourcemap=inline'] : [])], { cwd: root, encoding: 'utf8' });
 if (built.status !== 0) throw new Error(built.stderr);
 const server = await serve({
@@ -13,7 +13,7 @@ const chrome = await launch();
 let bad = 0, good = 0;
 const is = (what, got, should) => { if (JSON.stringify(got) === JSON.stringify(should)) good++; else { bad++; console.log(`FAILED ${what}: ${JSON.stringify(got)}, not ${JSON.stringify(should)}`); } };
 try {
-  const tab = await chrome.open(`${server.origin}/`);
+  const tab = await chrome.open(`${server.origin}/?body=${body}`);
   await tab.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 434, deviceScaleFactor: 1, mobile: false });
   await tab.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await tab.ready('ready');
@@ -127,7 +127,7 @@ try {
   is('cells after all that', (await $('t.wrong()')).bad, []);
 
   // `settled` waits for rows that only come into view with what was asked just before
-  is('settled after scrolling', await $(`(async () => { const out = []; for (const line of [4000, 10, 2500, 0]) { grid.scrollTo(line); await grid.settled(); out.push([...document.querySelectorAll('#grid .gn-line:not([hidden]) [data-column=name]')].filter((c) => c.textContent).length > 10); } return out; })()`), [true, true, true, true]);
+  is('settled after scrolling', await $(`(async () => { const out = []; for (const line of [4000, 10, 2500, 0]) { grid.scrollTo(line); await grid.settled(); out.push([...document.querySelectorAll('#grid .gn-cell button')].filter((b) => grid.cell(b.textContent.split(':')[0], 'up')).length > 10); } return out; })()`), [true, true, true, true]);
 
   // while the rows move
   await on('R10', 'name', 2);
@@ -158,5 +158,5 @@ try {
   await chrome.close();
   server.close();
 }
-console.log(bad ? `gridnext page: ${bad} FAILED, ${good} ok` : `gridnext page: ${good} ok`);
+console.log(bad ? `gridnext page on ${body}: ${bad} FAILED, ${good} ok` : `gridnext page on ${body}: ${good} ok`);
 process.exit(bad ? 1 : 0);

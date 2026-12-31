@@ -5,7 +5,7 @@ const N = 5000, rows = Array.from({ length: N }, (_, i) => ({ id: `R${i}`, name:
 const edits: Edited[] = [], clicks: string[] = [];
 let refuse = false, timer = 0;
 const grid: Grid = createGrid(document.getElementById('grid')!, {
-  key: 'id', data: rows, sort: 'price', worker: '/worker.js',
+  key: 'id', data: rows, sort: 'price', worker: '/worker.js', body: location.search === '?body=canvas' ? 'canvas' : 'html',
   columns: {
     id: { type: 'text', pin: 'left', width: 90 },
     name: { type: 'text', edit: true },
