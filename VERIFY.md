@@ -17,7 +17,8 @@ npm run build
 
 It makes `dist/gridstart` and `dist/gridnext`, with readable files and smaller ones in `min/`, and `dist/SHA256SUMS`. It prints the checksum
 of that list. The same commit with the same versions of the tools gives the same files, byte for byte, so two people can compare that one
-line. With other versions the build warns, and the files may differ. This was compared on Windows, in different folders.
+line. With other versions the build warns, and the files may differ. Windows and Linux
+give the same ones too: every push builds on both, and [the runs](https://github.com/wmira/gridstart/actions) print the line.
 
 To check later that nobody changed the files: `cd dist && sha256sum -c SHA256SUMS`.
 
