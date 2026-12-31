@@ -69,6 +69,29 @@ try {
   // each on a page of its own, at the same time
   await Promise.all([
   on('flat', async ({ is, $, click, cell, title, item, row, keys, press, type, drag, cellAt, spot, heard, settle, mouse, tab }) => {
+    // what screen readers are told, as it was heard with one: each thing once, and numbers in the order of the page
+    const said = async () => { await sleep(150); return (await $(`document.querySelector('.gn-said').textContent`)).replace('\u200b', ''); }, field = () => $(`[document.querySelector('.gn-edit').getAttribute('aria-label'), document.querySelector('.gn-edit').getAttribute('aria-roledescription')]`);
+    await $(`document.querySelector('.gn-edit').focus()`);
+    is('nothing chosen is said', await said(), 'No cell chosen');
+    await press('ArrowDown');
+    is('a cell is said', [await said(), await field()], ['ID: R0, row 1 of 2000', ['Cells', 'grid']]);
+    await press(' ');
+    is('selecting is said', await said(), 'selected');
+    await press(' ');
+    is('and taking it back', await said(), 'not selected');
+    await press('ArrowDown', SHIFT);
+    is('a range is said', await said(), '2 rows, 1 column chosen');
+    await press('End', CTRL);
+    is('a cell far away is said once it is there', [(await said()).endsWith(', row 2000 of 2000'), (await said()).includes('empty')], [true, true]);
+    await press('Home', CTRL);
+    await press('ArrowRight');
+    await press('F2');
+    is('an editor is named by its column', await field(), ['Company', null]);
+    await press('Escape');
+    is('and the cells are again after it', [await said(), await field()], ['Company: Company 0, row 1 of 2000', ['Cells', 'grid']]);
+    is('the header comes first', await $(`[!!(document.querySelector('.gn-head').compareDocumentPosition(document.querySelector('.gn-scroll')) & 4), [...document.querySelectorAll('.gn-head [role=columnheader]')].map((e) => +e.getAttribute('aria-colindex')).every((n, i, all) => i === 0 || n > all[i - 1])]`), [true, true]);
+    is('titles are named without their menu', await $(`[...document.querySelectorAll('.gn-title')].filter((e) => e.textContent.startsWith('Price')).map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-description')])`), [['Price', 'Numbers']]);
+    await $('grid.clear?.()');
     // titles
     await title('Price');
     is('a click sorts', [await $('grid.settings.sort'), (await keys(2))], [['price'], ['R0', 'R500']]);
@@ -227,7 +250,9 @@ try {
     is('the keys are back', await $(`document.activeElement.classList.contains('gn-idle')`), true);
     await drag(await spot('.gn-title', 'Sector'), await spot('.gn-zone'));
     is('grouped by dragging', [await $('grid.settings.group'), await keys(4)], [['sector'], ['Energy', 'Banks', 'Tech', 'Health']]);
+    await $(`document.querySelector('.gn-chip button').focus()`);
     await click(...await spot('.gn-chip button'));
+    is('the focus stays in the bar', await $(`document.activeElement.getAttribute('aria-label')`), 'Drag a column here to group by it');
     is('and not any more', await $('grid.settings.group'), []);
 
     // state, files, tooltips, theme
@@ -254,6 +279,17 @@ try {
 
   on('groups', async ({ is, $, click, cell, keys, press, type, row, spot, drag, settle }) => {
     is('groups', await keys(5), ['Energy', 'Norway', 'Chile', 'Japan', 'Banks']);
+    const said = async () => { await sleep(150); return (await $(`document.querySelector('.gn-said').textContent`)).replace('\u200b', ''); };
+    await $(`document.querySelector('.gn-edit').focus()`);
+    await press('ArrowDown'); await press('ArrowDown');
+    is('a group is said', await said(), 'Group: Norway, closed, row 2 of 16');
+    await press('Enter');
+    is('opening is said', await said(), 'open');
+    await press('Enter');
+    is('and closing', await said(), 'closed');
+    await $(`document.querySelector('.gn-chip button').focus()`); await press('Enter');
+    is('the focus goes to the next chip', [await $('grid.settings.group'), await $(`document.activeElement.getAttribute('aria-label')`)], [['country'], 'Take Country out']);
+    await $(`grid.set({ group: ['sector', 'country'] })`); await settle();
     const line = async (n) => (await $(`document.querySelector('.gn-scroll').getBoundingClientRect().y`)) + 28 * n + 14;
     await click(34 + 16 + 16, await line(1));
     is('a click opens one', (await keys(4)), ['Energy', 'Norway', 'R0', 'R12']);

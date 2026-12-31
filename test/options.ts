@@ -74,10 +74,26 @@ Object.assign(globalThis, {
     same('as it is', g, told, ['grid', null, null]);
     for (const a of g.apis) { a.setGridAriaProperty('label', 'Prices'); a.setGridAriaProperty('describedby', 'x'); a.setGridAriaProperty('describedby', null); }
     same('setGridAriaProperty', g, told, ['grid', 'Prices', null]);
+    g.end();
+    // and what is said to them
+    g = await both({ rowSelection: { mode: 'multiRow' }, defaultColDef: { filter: true } });
+    const said = (h: HTMLElement) => h.querySelector('.ag-aria-description-container')!.textContent!.replace('\u200b', '');
+    const go = async (what: string, act: (api: any, host: HTMLElement) => void, want: string) => { for (const i of [0, 1]) { act(g.apis[i], g.hosts[i]); await wait(400); } same(`said, ${what}`, g, said, want); };
+    await go('on a cell', (a) => a.setFocusedCell(1, 'v'), 'Press SPACE to select this row');
+    const pick = (on: boolean) => (a: any) => { a.setFocusedCell(1, 'v'); a.getDisplayedRowAtIndex(1).setSelected(on); };
+    await go('selected', pick(true), 'Press SPACE to deselect this row');
+    await go('not any more', pick(false), 'Press SPACE to select this row');
+    checks++;
+    const hint = g.hosts[1].querySelector('.ag-header-cell[col-id=v]')!.getAttribute('aria-description');
+    if (hint !== 'Press ENTER to sort. Press CTRL ENTER to open filter') bad.push(`a header says ${hint}`);
+    g.end();
+    g = await both({});
     g.apis[1].applyColumnState({ state: [{ colId: 'v', rowGroup: true }] }); await wait(80);
     checks += 2;
     const role = () => JSON.stringify([told(g.hosts[1])[0], g.hosts[1].querySelector('.ag-row')!.getAttribute('aria-expanded')]);
     if (role() !== '["treegrid","false"]') bad.push(`grouped: ${role()}`);
+    g.apis[1].setFocusedCell(0, 'ag-Grid-AutoColumn'); await wait(50);
+    for (const [on, want] of [[true, 'Expanded'], [false, 'Collapsed']] as const) { g.apis[1].getDisplayedRowAtIndex(0).setExpanded(on); await wait(100); checks++; if (said(g.hosts[1]) !== want) bad.push(`said of a group: ${said(g.hosts[1])}, not ${want}`); }
     g.apis[1].applyColumnState({ state: [{ colId: 'v', rowGroup: false }] }); await wait(80);
     if (role() !== '["grid",null]') bad.push(`not grouped any more: ${role()}`);
     g.end();

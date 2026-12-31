@@ -260,11 +260,12 @@ export class View<T = any> {
     if (grid.options.styleNonce) style.nonce = grid.options.styleNonce;
     style.textContent = grid.options.themeCssLayer ? `@layer ${grid.options.themeCssLayer}{${CSS}}` : CSS;
     overlay.setAttribute('role', 'status');
+    this.said.setAttribute('aria-live', 'polite');
     scroller.append(header, this.sticky.top, pens.top, body, this.sticky.bottom, pens.bottom);
     this.main.append(this.focus.before, scroller, this.focus.after, overlay);
     const middle = div('ag-root-wrapper-body', 'presentation');
     middle.append(this.main, this.side.el);
-    root.append(style, this.drops.el, middle, this.status.el, this.paging.el);
+    root.append(style, this.drops.el, this.said, middle, this.status.el, this.paging.el);
     host.append(root);
     grid.look = new Look(root, host, () => grid.themeChanged());
     grid.look.use(grid.options);
@@ -304,6 +305,7 @@ export class View<T = any> {
   }
 
   destroy(): void {
+    clearTimeout(this.hinting);
     cancelAnimationFrame(this.frame);
     clearTimeout(this.holding);
     this.grid.look.destroy();
@@ -803,7 +805,8 @@ export class View<T = any> {
     if (filter) el.append(filter);
     const menu = grid.menus.headerButton(c);
     if (menu) el.append(menu);
-    const told = !grid.filters.allows(c) ? '' : [...(filtered ? [grid.say('ariaColumnFiltered', 'Column Filtered')] : []), ...(grid.menus.legacy || c.colDef.suppressHeaderFilterButton ? [] : [grid.say('ariaFilterColumn', 'Press CTRL ENTER to open filter')])].join('. ');
+    const sorts = c.colDef.sortable === false ? [] : [this.ranges.on && this.ranges.rules.columns ? grid.say('ariaSortableColumnWithCellSelection', 'Press ALT ENTER to sort') : grid.say('ariaSortableColumn', 'Press ENTER to sort')];
+    const told = [...sorts, ...(!grid.filters.allows(c) ? [] : [...(filtered ? [grid.say('ariaColumnFiltered', 'Column Filtered')] : []), ...(grid.menus.legacy || c.colDef.suppressHeaderFilterButton ? [] : [grid.say('ariaFilterColumn', 'Press CTRL ENTER to open filter')])])].join('. ');
     if (told) el.setAttribute('aria-description', told);
     const selects = (e: MouseEvent | KeyboardEvent) => this.ranges.on && this.ranges.rules.columns && !e.altKey;
     const press = (e: MouseEvent) => {
@@ -843,8 +846,9 @@ export class View<T = any> {
     r.mark = mark;
     r.el.classList.toggle('ag-row-selected', selected === true);
     // without the attribute a row counts as one that cannot be selected
-    if (!can) r.el.removeAttribute('aria-selected');
-    else r.el.setAttribute('aria-selected', String(selected === true));
+    const was = r.el.getAttribute('aria-selected'), now = can ? String(selected === true) : null;
+    if (now === null) r.el.removeAttribute('aria-selected'); else r.el.setAttribute('aria-selected', now);
+    if (was !== null && was !== now && r.el.classList.contains('ag-row-focus')) this.hint();
     for (const c of r.cells) {
       if (c.box === null) continue;
       const looks = selection.box(c.col, n);
@@ -1467,8 +1471,10 @@ export class View<T = any> {
     el.classList.toggle('ag-row-group', n.isExpandable());
     el.classList.toggle('ag-row-group-expanded', n.isExpandable() && n.expanded);
     el.classList.toggle('ag-row-group-contracted', n.isExpandable() && !n.expanded);
-    if (n.isExpandable()) el.setAttribute('aria-expanded', String(n.expanded));
-    else el.removeAttribute('aria-expanded');
+    const open = n.isExpandable() ? String(n.expanded) : null, was = el.getAttribute('aria-expanded');
+    if (open === null) el.removeAttribute('aria-expanded'); else el.setAttribute('aria-expanded', open);
+    // screen readers follow the cell with the focus, and this is on its row
+    if (was !== null && open !== null && was !== open && r.pos === this.focus.cell?.rowIndex && this.focused) this.tell(n.expanded ? this.grid.say('ariaRowExpanded', 'Expanded') : this.grid.say('ariaRowCollapsed', 'Collapsed'));
     if (!options.rowClass && !options.getRowClass && !options.rowClassRules && !options.rowStyle && !options.getRowStyle) return;
     const params = { api, context: options.context, node: n, data: n.data, rowIndex: r.pos };
     r.classes = swapClasses(el, r.classes, [...list(options.rowClass), ...list(options.getRowClass?.(params))]);
@@ -1866,6 +1872,23 @@ export class View<T = any> {
     if (scroller.scrollLeft === scrollLeft && this.top === top) return false;
     this.paint();
     return true;
+  }
+
+  /** What screen readers are told, apart from what they find in the page. */
+  private readonly said = div('ag-aria-description-container');
+  private hinting = 0;
+  /** The same words again would not be read. */
+  private tell(text: string): void { this.said.textContent = this.said.textContent === text ? `${text}\u200b` : text; }
+  /** A cell or a row has the browser's focus itself. */
+  private get focused(): boolean { const el = (this.root.getRootNode() as Document | ShadowRoot).activeElement; return el !== null && el.matches('.ag-cell,.ag-row') && this.root.contains(el); }
+  /** Tells them what Space does to the row with the focus, and so whether it is selected. Only of the last row while the focus moves on. */
+  hint(): void {
+    clearTimeout(this.hinting);
+    this.hinting = window.setTimeout(() => {
+      const { cell } = this.focus, { selection } = this.grid, node = cell && cell.rowPinned === null ? this.rowAt(cell.rowIndex, null)?.node : null;
+      if (!node || selection.rules.mode === null || !selection.isSelectable(node) || !this.focused) return;
+      this.tell(selection.isSelected(node) ? this.grid.say('ariaRowDeselect', 'Press SPACE to deselect this row') : this.grid.say('ariaRowSelect', 'Press SPACE to select this row'));
+    }, 200);
   }
 
   /** Keys for the clipboard and Delete; Space on a cell selects its row, Ctrl+A selects all cells or rows. */

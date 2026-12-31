@@ -147,8 +147,8 @@ animation, the infinite and viewport row models, string expressions, header
 components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, a published build. [FREEZE.md](FREEZE.md#out) has the
 full list.
 
-Headers, rows and cells are marked up for screen readers, and `setGridAriaProperty('label', …)` names the grid for them, but nobody has
-listened to it with a real one yet.
+Headers, rows and cells are marked up for screen readers, and `setGridAriaProperty('label', …)` names the grid for them. It was tried with
+NVDA in Chrome. Set `ensureDomOrder: true` for them: without it they can read wrong row numbers after scrolling, as in AG Grid.
 
 Limits: groups that lose all
 their rows stay in memory until the grouping changes, and so do pivot keys until the pivot columns change.

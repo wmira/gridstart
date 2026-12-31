@@ -31,6 +31,8 @@ class Drops {
   constructor(private readonly b: Board, private readonly what: List, private readonly hint: string) {
     const can = (c: number) => (what === 'totals' ? b.canTotal(c).length > 0 : b.canGroup(c));
     this.el.setAttribute('role', 'list');
+    this.el.setAttribute('aria-label', hint);
+    this.el.tabIndex = -1;
     b.zones.add({ el: this.el, over: (c) => { const yes = can(c); this.el.classList.toggle('gn-on', yes); return yes; }, out: () => this.el.classList.remove('gn-on'), drop: (c, x, y) => this.drop(c, x, y) });
   }
   destroy(): void { this.b.zones.remove(this.el); }
@@ -49,7 +51,9 @@ class Drops {
     const { b, names } = this, { totals } = b.state(), seen = JSON.stringify([names, this.what === 'totals' ? totals : 0]);
     if (seen === this.seen) return;
     this.seen = seen;
-    if (names.length === 0) { this.el.textContent = this.hint; return; }
+    // the focus stays here when the chip that had it goes
+    const at = [...this.el.children].findIndex((x) => x.contains(document.activeElement));
+    if (names.length === 0) { this.el.textContent = this.hint; if (at >= 0) this.el.focus(); return; }
     this.el.replaceChildren(...names.map((name) => {
       const c = b.columns.find(name), chip = make('gn-chip', 'span'), { title } = b.columns.at(c);
       chip.dataset.name = name;
@@ -67,6 +71,7 @@ class Drops {
       chip.addEventListener('pointerdown', (e) => { if (!(e.target as Element).closest('button,select')) b.zones.carry(e, c, title, b.theme()); });
       return chip;
     }));
+    if (at >= 0) this.el.children[Math.min(at, names.length - 1)].querySelector('button')!.focus();
   }
 }
 

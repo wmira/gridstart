@@ -27,6 +27,8 @@ export interface HeadWork {
   chooseColumn(column: number, more: boolean): void;
   reveal(column: number): void;
 }
+/** An attribute, or none when there is nothing in it. */
+const say = (el: Element, name: string, s: string) => { if ((el.getAttribute(name) ?? '') !== s) { if (s === '') el.removeAttribute(name); else el.setAttribute(name, s); } };
 const text = (el: Element, s: string) => { if (el.textContent !== s) el.textContent = s; };
 const at = (el: HTMLElement, x: number, y: number, w: number, h: number) => { const s = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`; if (el.dataset.at !== s) { el.dataset.at = s; el.style.left = `${x}px`; el.style.top = `${y}px`; el.style.width = `${w}px`; el.style.height = `${h}px`; } };
 
@@ -45,7 +47,9 @@ export class Head {
   constructor(private readonly w: HeadWork, private readonly finding: boolean) {
     this.el.setAttribute('role', 'row');
     this.el.setAttribute('aria-rowindex', '1');
-    this.parts.forEach((p, i) => { p.append(this.inner[i]); this.el.append(p); });
+    this.parts.forEach((p, i) => p.append(this.inner[i]));
+    // from left to right, as screen readers count columns in the order of the page
+    this.el.append(this.parts[1], this.parts[0], this.parts[2]);
     this.mark.hidden = true;
     this.mark.style.position = 'absolute';
     this.el.append(this.mark);
@@ -83,6 +87,8 @@ export class Head {
       el.setAttribute('aria-colindex', String(columns.shown.indexOf(c) + 1));
       if (c === w.marks) { const box = el.querySelector('input'), n = w.picked(); if (box) { box.checked = n === 1; box.indeterminate = n === 2; } continue; }
       text(el.children[0], s.title);
+      say(el, 'aria-label', s.title);
+      say(el, 'aria-description', [...s.under, ...(w.filter(c) !== undefined ? ['filtered'] : [])].join(', '));
       text(el.children[1], i < 0 ? '' : `${down ? '↓' : '↑'}${sort.length > 1 ? i + 1 : ''}`);
       el.setAttribute('aria-sort', i < 0 ? 'none' : down ? 'descending' : 'ascending');
       el.classList.toggle('gn-filtered', w.filter(c) !== undefined);
@@ -94,6 +100,15 @@ export class Head {
       if (input.parentElement!.parentElement !== part(s.side)) part(s.side).append(input.parentElement!);
       at(input.parentElement!, start(c), top + headHeight, s.width, headHeight);
       if (input !== document.activeElement) { const t = writeTest(w.filter(c), s.kind) ?? '(chosen values)'; if (input.value !== t) { input.value = t; input.classList.remove('gn-bad'); } }
+    }
+    // screen readers count columns in the order of the page. The title with the focus stays, as it would lose that
+    const after = new Map<Element, Element | null>();
+    for (const c of seen.toReversed()) {
+      const el = this.titles.get(c)!, inner = el.parentElement!, want = after.get(inner) ?? null;
+      let next = el.nextElementSibling;
+      while (next !== null && !next.classList.contains('gn-title')) next = next.nextElementSibling;
+      if (next !== want && c !== busy) inner.insertBefore(el, want);
+      after.set(inner, el);
     }
     // headers over neighbours that share them
     const overs = new Map<string, HTMLElement>();
@@ -113,9 +128,10 @@ export class Head {
           text(el.children[0], way[level]);
           if (side === null) this.wide.set(el, [x, wide]); else this.wide.delete(el);
           text(el.children[1], can ? (shut ? '▸' : '▾') : '');
-          if (can) el.setAttribute('aria-expanded', String(!shut));
-          el.setAttribute('aria-colindex', String(i + 1));
-          el.setAttribute('aria-colspan', String(j - i));
+          // the headers under it name it: as one more header in the same row it would put their numbers out
+          el.setAttribute('role', can ? 'button' : 'presentation');
+          say(el, 'aria-label', can ? way[level] : '');
+          say(el, 'aria-expanded', can ? String(!shut) : '');
           at(el, x, level * over, wide, over);
           overs.set(key, el);
         }
@@ -212,7 +228,6 @@ export class Head {
   private overHead(way: string[], columns: number[]): HTMLElement {
     const { w } = this, el = make('gn-over'), id = way.join('\n');
     el.append(document.createElement('span'), document.createElement('b'));
-    el.setAttribute('role', 'columnheader');
     const toggle = () => { if (!w.columns.order.some((n) => w.columns.at(n).when !== undefined && w.columns.at(n).under.join('\n') === id)) return; if (!w.columns.closed.delete(id)) w.columns.closed.add(id); w.changed(true); };
     let dragged = false;
     el.addEventListener('click', () => { if (!dragged) toggle(); });

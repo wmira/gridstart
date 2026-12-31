@@ -174,6 +174,7 @@ export class Focus<T = any> {
     this.grid.emit('cellFocused', { ...told, ...(this.told ? { previousParams: this.told } : {}), forceBrowserFocus, preventScrollOnBrowserFocus, sourceEvent });
     const from = this.told as CellPosition<T> | undefined;
     this.told = told;
+    if (forceBrowserFocus) this.view.hint();
     this.view.editing.moved(from ?? null, told, sourceEvent ?? null);
   }
   /** The focus comes here from wherever it is. */

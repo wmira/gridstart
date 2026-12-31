@@ -536,7 +536,8 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     up: (column) => head.focus(column),
     menu: (at) => cellMenu(at),
     detail(key) { if (!options.detail) return false; toggleDetail(key); return true; },
-    say: (text) => { said.textContent = text; hand.input.setAttribute('aria-label', text); },
+    // the same words again would not be read
+    say: (text) => { said.textContent = said.textContent === text ? `${text}\u200b` : text; },
     chosen: () => { options.chosen?.(here()); sums(); },
   };
   Object.defineProperty(desk, 'picks', { get: () => state.select !== null });
@@ -1000,7 +1001,8 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   applyTheme(root, theme);
   if (followsSystem(themed)) endTheme = onSystem(() => dress(themed));
   if (options.body === 'canvas') main.append(body); else layer.root.prepend(body);
-  main.append(scroller, stuck, upper, lower, head.el, note);
+  // screen readers count rows in the order of the page
+  main.append(head.el, scroller, stuck, upper, lower, note);
   middle.append(main, ...(side ? [side.el] : []));
   root.append(...(bar ? [bar.el] : []), middle, ...(foot ? [foot.el] : []), said);
   arrange();

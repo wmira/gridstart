@@ -57,6 +57,8 @@ export class Hand {
   private since = 0;
   private editor: Editor | null = null;
   private seeking = false;
+  /** While the focus has only just come here, as a timer. */
+  private waking = 0;
   /** What dragging the handle would fill. */
   planned: Block | null = null;
 
@@ -66,12 +68,13 @@ export class Hand {
     input.style.cssText = 'position:absolute;left:0;top:0';
     input.autocomplete = 'off';
     input.spellcheck = false;
-    input.setAttribute('aria-roledescription', 'grid cell');
-    input.setAttribute('aria-label', 'No cell chosen');
+    this.idle();
     d.layer.root.append(input);
     input.addEventListener('keydown', (e) => (this.editor ? this.typed(e) : this.key(e)));
     input.addEventListener('compositionstart', () => { if (!this.editor) this.begin(true); });
     input.addEventListener('input', (e) => { if (!this.editor && !(e as InputEvent).isComposing && !this.begin(true)) input.value = ''; });
+    // screen readers first say where the focus is, and would leave out what came before that
+    input.addEventListener('focus', () => { clearTimeout(this.waking); this.waking = window.setTimeout(() => { this.waking = 0; if (!this.editor && input.matches(':focus')) this.tell(); }, 100); });
     input.addEventListener('blur', () => { if (this.editor?.el === input) this.finish(true, true); });
     input.addEventListener('paste', (e) => { if (this.editor) return; e.preventDefault(); d.clip.paste(e.clipboardData?.getData('text/plain') ?? ''); });
     for (const what of ['copy', 'cut'] as const) input.addEventListener(what, (e) => { if (!this.editor) e.preventDefault(); });
@@ -84,6 +87,8 @@ export class Hand {
   private get turn(): number[] { return this.d.columns.shown.filter((c) => c !== this.d.marks); }
   get cell(): { line: number; column: number } | null { return this.line < 0 ? null : { line: this.line, column: this.column }; }
   get editing(): boolean { return this.editor !== null; }
+  /** While nothing is edited, `say` tells what is chosen. With that as its label too, screen readers would read each cell twice. */
+  private idle(): void { this.input.setAttribute('aria-roledescription', 'grid'); this.input.setAttribute('aria-label', 'Cells'); }
   owns(target: EventTarget | null): boolean { return this.editor !== null && this.editor.el.contains(target as Node); }
   focus(): void { this.input.focus({ preventScroll: true }); }
 
@@ -120,6 +125,7 @@ export class Hand {
     this.at = [...this.at.slice(0, n * 2), 0, frame.total - 1];
     this.since = this.d.ask({ do: 'follow', marks: [...Array.from({ length: n * 2 }, (_, i) => ({ keep: i })), { at: 0 }, { at: Infinity }] });
     this.d.plan();
+    this.tell();
     this.d.chosen();
   }
   /** Chooses a cell by its row, wherever that is, and goes there. */
@@ -150,6 +156,7 @@ export class Hand {
       this.at = frame.marks.slice(0, this.ranges.length * 2);
       if (this.seeking) { this.seeking = false; if (this.line >= 0) { this.d.reveal(this.line, this.column); this.d.plan(); this.d.chosen(); } }
     }
+    if (!this.editor && this.input.matches(':focus')) this.news();
     const { layer, columns } = this.d, { line, column } = this, shown = line >= 0 && line < frame.total && columns.shown.includes(column), { spot } = place, { rowHeight } = this.d.theme();
     layer.ring.hidden = !shown || this.editor !== null;
     if (shown) {
@@ -180,12 +187,34 @@ export class Hand {
     const k = frame.columns.indexOf(column);
     return { key: frame.keys[i], id: frame.lines[i], value: k < 0 ? null : valueOf(frame, i, column, k, this.d.columns.at(column).kind === 'bool'), group: frame.groups[i] ?? null, ready: k >= 0 };
   }
+  /** What was said last of the chosen cell, or null while it has not come yet. */
+  private said: { id: number; column: number; picked: boolean; open: boolean | null } | null = null;
+  private state(here: { group: GroupLine | null }): { picked: boolean; open: boolean | null } {
+    const frame = this.d.frame()!;
+    return { picked: frame.picked?.[this.line - frame.first] === 1, open: here.group && !here.group.leaf && !here.group.foot ? here.group.open : null };
+  }
+  /** Tells what has become of the chosen cell since, but not of its value, as that may change all the time. */
+  private news(): void {
+    if (this.line < 0) return;
+    if (this.said === null) { this.tell(); return; }
+    const { said } = this, here = this.value();
+    if (!here || here.id !== said.id || this.column !== said.column) return;
+    const now = this.state(here), all = [...(now.open !== null && said.open !== null && now.open !== said.open ? [now.open ? 'open' : 'closed'] : []), ...(now.picked !== said.picked ? [now.picked ? 'selected' : 'not selected'] : [])];
+    this.said = { ...said, ...now };
+    if (all.length > 0) this.d.say(all.join(', '));
+  }
   /** Tells those who listen what is chosen. */
   private tell(): void {
-    const here = this.value(), frame = this.d.frame();
-    if (!here || !frame || this.column < 0) return;
-    const c = this.d.columns.at(this.column), picked = frame.picked?.[this.line - frame.first] === 1 ? ', selected' : '', what = this.column === this.d.group ? `${here.group?.key ?? ''}${here.group && !here.group.leaf ? (here.group.open ? ', open' : ', closed') : ''}` : here.value === null ? 'empty' : c.format(here.value);
-    this.d.say(`${c.title}: ${what}${picked}, row ${this.line + 1} of ${frame.total}`);
+    const here = this.value(), frame = this.d.frame(), own = this.column === this.d.group;
+    this.said = null;
+    if (this.waking !== 0) return;
+    if (this.line < 0) { if (this.ranges.length === 0) this.d.say('No cell chosen'); return; }
+    // far away, it is told once it has come
+    if (!here || !frame || this.column < 0 || (!here.ready && !own)) return;
+    const c = this.d.columns.at(this.column), { picked, open } = this.state(here), what = (own ? here.group?.key : here.value === null ? null : c.format(here.value)) || 'empty', b = this.block(this.ranges.length - 1), some = (n: number, of: string) => `${n} ${of}${n === 1 ? '' : 's'}`;
+    this.said = { id: here.id, column: this.column, picked, open };
+    this.d.say(b && (b.from !== b.to || b.left !== b.right) ? `${some(b.to - b.from + 1, 'row')}, ${some(b.right - b.left + 1, 'column')} chosen`
+      : `${c.title}: ${what}${open === null ? '' : open ? ', open' : ', closed'}${picked ? ', selected' : ''}, row ${this.line + 1} of ${frame.total}`);
   }
 
   private key(e: KeyboardEvent): void {
@@ -272,6 +301,7 @@ export class Hand {
       read = () => f.value;
     } else if (!typing) this.input.value = value === null ? '' : String(value);
     el.setAttribute('aria-label', shape.title);
+    el.removeAttribute('aria-roledescription');
     this.editor = { el, read, raw, key: here.key, line: here.id, column, old: value };
     d.layer.ring.hidden = true;
     if (el === this.input) {
@@ -343,9 +373,10 @@ export class Hand {
       this.input.className = 'gn-edit gn-idle';
       this.input.title = '';
       this.input.removeAttribute('aria-invalid');
+      this.idle();
     } else el.remove();
     this.d.plan();
-    if (now === undefined || now.value === old) return true;
+    if (now === undefined || now.value === old) { if (this.input.matches(':focus')) this.tell(); return true; }
     if (key !== null) this.d.write([{ key, column, value: now.value, old }]);
     else void this.d.query('spread', line, column, now.value, this.d.rule(column).spread!).then((s) => this.d.write(s.keys.map((k, i) => ({ key: k, column, value: s.values[i], old: s.old[i] }))));
     return true;

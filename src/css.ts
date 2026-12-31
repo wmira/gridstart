@@ -10,6 +10,7 @@ export const CSS = `
 .gridstart.ag-root-wrapper *{box-sizing:border-box}
 .gridstart.gridstart [hidden]{display:none}
 .gridstart .gridstart-rulers{position:absolute;width:0;height:0;overflow:hidden;visibility:hidden}
+.gridstart.gridstart>.ag-aria-description-container{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .gridstart.gridstart .ag-body-viewport{display:block;position:relative;flex:1 1 0;min-height:0;width:auto;height:auto;overflow:auto;overflow-anchor:none}
 .gridstart.gridstart .ag-root-wrapper-body{display:flex;position:relative;flex:1 1 0;min-height:0;overflow:hidden}
 .gridstart.gridstart .ag-root{display:flex;position:relative;flex:1 1 0;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
