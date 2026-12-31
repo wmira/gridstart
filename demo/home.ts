@@ -1,12 +1,15 @@
 import { createGrid } from 'gridnext';
 import { changes, contracts } from './market';
+import { follow } from './next/near';
 
 const host = document.getElementById('grid')!, hold = document.getElementById('hold') as HTMLButtonElement, said = document.getElementById('said')!;
 const whole = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
 const upOrDown = (v: number) => (v > 0 ? '#1f7a4d' : v < 0 ? '#bb1f25' : undefined);
 
+const near = follow();
 const grid = createGrid(host, {
   key: 'id',
+  drawn: near.drawn,
   data: contracts(),
   columns: {
     id: { title: 'Contract', width: 190, pin: innerWidth > 760 ? 'left' : undefined },
@@ -33,7 +36,7 @@ requestAnimationFrame(function frame(now) {
   then = now;
   // after a pause, what was missed is not made up for
   if (!going || !seen || took > 500) { second = 0; return; }
-  grid.update(changes(Math.round(took * 10)));
+  grid.update(changes(Math.round(took * 10), near.of(grid)));
   if (second === 0) { second = now; frames = 0; return; }
   frames++;
   if (now - second < 1000) return;

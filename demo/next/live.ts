@@ -1,14 +1,17 @@
 import { COMPACT, createGrid, type ThemeChoice } from 'gridnext';
 import type { Page } from '../examples/page';
 import { changes, contracts } from '../market';
+import { follow } from './near';
 
 const whole = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
 const upOrDown = (v: number) => (v > 0 ? '#2f9461' : v < 0 ? '#d9484c' : undefined);
 const LOOKS: Record<string, ThemeChoice> = { light: 'light', dark: 'dark', compact: COMPACT };
 
 export function start(host: HTMLElement, page: Page) {
+  const near = follow();
   const grid = createGrid(host, {
     key: 'id',
+    drawn: near.drawn,
     data: contracts(),
     columns: {
       id: { title: 'Contract', width: 200, pin: 'left' },
@@ -31,7 +34,8 @@ export function start(host: HTMLElement, page: Page) {
     status: true,
   });
 
-  page.pace('Price changes per second', (n) => grid.update(changes(n)));
+  // half of the changes are to be seen wherever you scroll
+  page.pace('Price changes per second', (n) => grid.update(changes(n, near.of(grid))));
   page.choice('Group by', [['', 'Nothing'], ['sector', 'Sector'], ['sector,desk', 'Sector, then desk']], '', (value) => grid.set({ group: value.split(',').filter(Boolean) }));
   page.choice('Look', [['light', 'Light'], ['dark', 'Dark'], ['compact', 'Compact']], 'light', (value) => grid.theme(LOOKS[value]));
   return grid;
