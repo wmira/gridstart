@@ -72,12 +72,14 @@ footer { margin-top: 88px; padding: 28px var(--edge) 36px; background: var(--asp
   main > section { padding-top: 56px }
   .two { grid-template-columns: 1fr }
   pre { height: auto }
-  .pick tr { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line) }
-  .pick thead tr { border: 0 }
-  .pick thead td { display: none }
-  .pick tbody th { grid-column: 1 / -1; width: auto; padding-bottom: 0 }
-  .pick tbody :is(th, td) { border: 0 }
-  .pick tbody td { padding-top: 4px }
+  :is(.pick, .room) tr { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line) }
+  :is(.pick, .room) thead tr { border: 0 }
+  :is(.pick, .room) thead td { display: none }
+  :is(.pick, .room) tbody th { grid-column: 1 / -1; width: auto; padding-bottom: 0 }
+  :is(.pick, .room) tbody :is(th, td) { border: 0 }
+  :is(.pick, .room) tbody td { padding-top: 4px }
+  .room tr { grid-template-columns: 1.3fr 1fr 1fr }
+  .room thead th { align-self: end; font-size: 19px }
   th, td { padding-right: 18px }
   .time tbody td { font-size: 21px }
   #grid { height: 400px }

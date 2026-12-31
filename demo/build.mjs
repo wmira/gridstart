@@ -33,7 +33,10 @@ bundle('./demo/next/year.ts', './demo/dist/year.js');
 bundle('./demo/frame.ts', './demo/dist/frame.js', '--format', 'iife');
 for (const f of ['index.html', 'home.css', 'preview.png', 'gridstart.html', 'gridnext.html', 'next.html', 'demo.css', 'frame.html', 'coverage.css']) copyFileSync(at(`demo/${f}`), at(`demo/dist/${f}`));
 const icon = readFileSync(at('demo/index.html'), 'utf8').match(/^<link rel="icon".*$/m)[0];
-writeFileSync(at('demo/dist/coverage.html'), coveragePage(JSON.parse(readFileSync(at('coverage.json'), 'utf8')), icon));
+const coverage = JSON.parse(readFileSync(at('coverage.json'), 'utf8'));
+writeFileSync(at('demo/dist/coverage.html'), coveragePage(coverage, icon));
+// the first page says how much of each grid the tests run
+writeFileSync(at('demo/dist/index.html'), readFileSync(at('demo/dist/index.html'), 'utf8').replace(/%(gridstart|gridnext)%/g, (_, grid) => `${((coverage[grid].total.linesRun / coverage[grid].total.lines) * 100).toFixed(1)}%`));
 // what the race is against, as it was published, with its licence
 const rival = 'node_modules/ag-grid-community/';
 copyFileSync(at(`${rival}dist/ag-grid-community.min.js`), at('demo/dist/ag-grid-community.min.js'));

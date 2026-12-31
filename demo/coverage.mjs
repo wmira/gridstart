@@ -54,7 +54,7 @@ ${icon}
   </div>
 </header>
 <main>
-  <p class="how">Of the two numbers the second is the stricter one: it also counts the half of a condition that never came up. That a line ran does not say that its result was looked at.</p>
+  <p class="how">There are two numbers for each. The second is the stricter one, as it also counts the half of a condition that never came up. That a line ran does not say that its result was looked at.</p>
 ${Object.entries(grids).map(([grid, counted]) => section(grid, counted)).join('\n')}
 </main>
 </html>

@@ -26,7 +26,7 @@
     </section>
     <section>
       <h2>gridnext</h2>
-      <p>Has a smaller API of its own. A worker keeps the rows and hands the page only those on screen, so your page has its time for itself.</p>
+      <p>Has a smaller API of its own. A worker keeps the rows and hands the page only those on screen, so your page keeps most of its time for itself.</p>
       <p class="go"><a class="main" href="gridnext.html">Open the gridnext demo</a> <a href="gridnext.html#side">Compare the two</a></p>
     </section>
   </div>
@@ -70,6 +70,19 @@
     <p>There is also a <a href="gridstart.html#race">race between gridstart and AG Grid Community</a>, which runs on your computer too.</p>
   </section>
 
+  <section class="time room">
+    <h2>How much memory they take</h2>
+    <p>With one column sorted, counting the page’s own rows, which AG Grid and gridstart work on. gridnext keeps the rows itself, in its worker. Measured once in Chrome, after a full garbage collection.</p>
+    <div class="wide"><table>
+      <thead><tr><td></td><th scope="col">AG Grid Community</th><th scope="col">gridstart</th><th scope="col">gridnext</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">100,000 rows of 50 columns</th><td>236 MB</td><td>223 MB</td><td>51 MB</td></tr>
+        <tr><th scope="row">1,000,000 rows of 10 columns</th><td>408 MB</td><td>297 MB</td><td>151 MB</td></tr>
+      </tbody>
+    </table></div>
+    <p>If your page keeps its own rows next to gridnext as well, add 210 MB for the first and 195 MB for the second. <a href="https://github.com/wmira/gridstart/blob/main/gridnext/README.md#speed">How it was measured</a>.</p>
+  </section>
+
   <section class="code">
     <h2>What it looks like in code</h2>
     <div class="two">
@@ -109,6 +122,7 @@ feed.onBatch((rows) =&gt; grid.update(rows));</code></pre></figure>
     <h2>Before you build on them</h2>
     <ul>
       <li>There is no package on npm yet. You build them from the source.</li>
+      <li>Their tests run %gridstart% of the lines of code in gridstart and %gridnext% in gridnext. <a href="coverage.html">See which, file by file</a>.</li>
       <li>They have only been tested in Chrome so far, and with no real screen reader.</li>
       <li>There are no wrappers for React, Angular or Vue, and none are planned.</li>
       <li>What each one cannot do is written down, for <a href="https://github.com/wmira/gridstart#not-there-yet">gridstart</a> and for <a href="https://github.com/wmira/gridstart/blob/main/gridnext/README.md#what-it-does-not-do">gridnext</a>.</li>
