@@ -147,7 +147,7 @@ animation, the infinite and viewport row models, string expressions, header
 components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, a published build. How well it
 works with a screen reader has not been checked.
 
-Limits: a browser caps element height, at about 800,000 rows of the default 42 px in Chrome. Groups that lose all
+Limits: groups that lose all
 their rows stay in memory until the grouping changes, and so do pivot keys until the pivot columns change.
 
 Wrappers for React, Angular, Vue and other frameworks are not planned. It is plain JavaScript and TypeScript.
