@@ -1,4 +1,4 @@
-/** The same data and the same feed for gridstart (?grid=gridstart) and gridnext, each through its own API. &cols= &rows= &w= the width of a column. */
+/** The same data and the same feed for gridstart (?grid=gridstart) and gridnext, each through its own API. &cols= &rows= &w= the width of a column. &body=canvas draws gridnext's cells on one. */
 import * as gridstart from '../../src/index';
 import { createGrid, type Column, type Grid } from '../src/index';
 
@@ -18,7 +18,7 @@ if (next) {
   for (const n of names) data[n] = Float64Array.from({ length: ROWS }, () => rnd() * 1000);
   const columns: Record<string, Column> = { id: { type: 'text', width: W, pin: 'left' }, sector: { type: 'text', width: W } };
   names.forEach((n, i) => { columns[n] = { type: 'number', width: W, format: money, edit: true, ...(i < HTML ? { cell: badge } : {}), ...(i < TOTALS ? { total: 'sum' } : {}) }; });
-  grid = createGrid(host, { key: 'id', columns, data, sort: '-n0', worker: '/worker.js', drawn: (d) => { blank += d.blank; first = d.first; if (d.took !== lastTook) worked += lastTook = d.took; } });
+  grid = createGrid(host, { key: 'id', columns, data, sort: '-n0', worker: '/worker.js', body: q.get('body') === 'canvas' ? 'canvas' : 'html', drawn: (d) => { blank += d.blank; first = d.first; if (d.took !== lastTook) worked += lastTook = d.took; } });
   void grid.settled().then(ready);
 } else {
   rows = Array.from({ length: ROWS }, (_, r) => { const o: any = { id: `S${r}`, sector: `Sector ${r % 11}` }; for (const n of names) o[n] = rnd() * 1000; return o; });

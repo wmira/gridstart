@@ -1,4 +1,4 @@
-/** The page that test/parts.mjs goes through the features of the page on. ?on= picks which grid. */
+/** The page that test/parts.mjs goes through the features of the page on. ?on= picks which grid, and &body= what its cells are. */
 import { createGrid, remote, type Edited, type Grid, type Options, type Query } from '../src/index';
 
 const N = 2000, SECTORS = ['Energy', 'Banks', 'Tech', 'Health'], COUNTRIES = ['Norway', 'Chile', 'Japan'];
@@ -36,9 +36,9 @@ const kinds: Record<string, () => Partial<Options>> = {
     return { rows: some.slice(q.first, q.first + q.count).map((r) => ({ ...r })), sizes, total: some.length };
   } }) }),
 };
-const kind = new URLSearchParams(location.search).get('on') ?? 'flat';
+const asked = new URLSearchParams(location.search), kind = asked.get('on') ?? 'flat';
 const grid: Grid = createGrid(document.getElementById('grid')!, {
-  key: 'id', columns, data: rows, worker: '/worker.js',
+  key: 'id', columns, data: rows, worker: '/worker.js', body: asked.get('body') === 'canvas' ? 'canvas' : 'html',
   edited(e) { edits.push(e); }, changed() { heard.push('changed'); }, picked(n) { heard.push(`picked ${n}`); }, failed(x) { heard.push(`failed ${x}`); },
   ...kinds[kind](),
 });

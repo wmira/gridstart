@@ -1,8 +1,8 @@
-/** Goes through the features of gridnext's page with real clicks and keys in a private headless Chrome: node gridnext/test/parts.mjs [kind …] */
+/** Goes through the features of gridnext's page with real clicks and keys in a private headless Chrome: node gridnext/test/parts.mjs [kind …]. BODY=canvas has the cells on one. */
 import { spawnSync } from 'node:child_process';
 import { launch, serve, sleep } from '../../scripts/chrome.mjs';
 
-const root = new URL('../..', import.meta.url), out = 'gridnext/bench/dist/parts';
+const root = new URL('../..', import.meta.url), body = process.env.BODY ?? 'html', out = `gridnext/bench/dist/parts-${body}`;
 const built = spawnSync(process.platform === 'win32' ? 'bun.exe' : 'bun', ['build', './gridnext/test/parts.ts', './gridnext/src/worker.ts', '--root', './gridnext', '--target', 'browser', '--outdir', `./${out}`], { cwd: root, encoding: 'utf8' });
 if (built.status !== 0) throw new Error(built.stderr);
 const server = await serve({
@@ -18,7 +18,7 @@ const CTRL = 2, SHIFT = 8, ALT = 1;
 async function on(kind, run) {
   if (process.argv.length > 2 && !process.argv.slice(2).includes(kind)) return;
   const is = check(kind);
-  const tab = await chrome.open(`${server.origin}/?on=${kind}`);
+  const tab = await chrome.open(`${server.origin}/?on=${kind}&body=${body}`);
   await tab.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 560, deviceScaleFactor: 1, mobile: false });
   await tab.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await tab.ready('ready');
@@ -253,8 +253,8 @@ try {
     await click(34 + 16 + 16, await line(1));
     is('a click opens one', (await keys(4)), ['Energy', 'Norway', 'R0', 'R12']);
     await $(`document.querySelector('.gn-scroll').scrollTop = 28 * 40`); await settle();
-    is('its groups stay', await $(`document.querySelectorAll('canvas')[1].height`), 56);
-    is('at the top', await $(`(async () => { const c = document.querySelectorAll('canvas')[1]; return c.style.display; })()`), 'block');
+    is('its groups stay', await $(`document.querySelector('.gn-stuck').offsetHeight`), 56);
+    is('at the top', await $(`document.querySelector('.gn-stuck').style.display`), 'block');
     await click(120, await line(1));
     is('a click on one goes to it', await $(`document.querySelector('.gn-scroll').scrollTop`), 0);
     // over the totals
@@ -348,7 +348,7 @@ try {
     const before = await $('queries.length');
     await $(`document.querySelector('.gn-scroll').scrollTop = 28 * 300`); await settle(); await sleep(80); await settle();
     is('only what is in view', [(await $('queries.length')) - before, await $(`grid.cell('R1201', 'id') !== null`)], [2, true]);
-    is('its group stays', await $(`document.querySelectorAll('canvas')[1].height`), 28);
+    is('its group stays', await $(`document.querySelector('.gn-stuck').offsetHeight`), 28);
     await $(`document.querySelector('.gn-scroll').scrollTop = 0; grid.set({ sort: '-price' })`); await settle(); await sleep(80); await settle();
     is('sorted there', await $(`grid.lines(0, 2).then((ls) => ls.map((l) => l.key ?? l.group.key))`), ['Energy', 'Banks', 'R81']);
     await cell('R81', 'price'); await type('5'); await press('Enter');
@@ -361,5 +361,5 @@ try {
   await chrome.close();
   server.close();
 }
-console.log(bad ? `gridnext parts: ${bad} FAILED, ${good} ok` : `gridnext parts: ${good} ok`);
+console.log(bad ? `gridnext parts on ${body}: ${bad} FAILED, ${good} ok` : `gridnext parts on ${body}: ${good} ok`);
 process.exit(bad ? 1 : 0);

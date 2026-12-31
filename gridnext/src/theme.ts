@@ -1,4 +1,4 @@
-/** How a grid looks. The canvas gets it as it is, and what is HTML as variables. */
+/** How a grid looks. A canvas gets it as it is, and what is HTML as variables. */
 export interface Theme {
   /** Which scrollbars and boxes the browser has. */
   scheme: 'light' | 'dark';
@@ -39,11 +39,35 @@ export function applyTheme(el: HTMLElement, theme: Theme): void {
 const CSS = `
 .gridnext{position:relative;display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden;box-sizing:border-box;font:var(--gn-font);color:var(--gn-text);background:var(--gn-back)}
 .gridnext,.gn-popup{color-scheme:var(--gn-scheme)}
-.gn-main>canvas.gn-lower{box-shadow:0 -1px var(--gn-line)}
+.gn-lower{box-shadow:0 -1px var(--gn-line)}
 .gridnext *,.gn-popup *,.gn-popup{box-sizing:border-box}
 .gn-middle{display:flex;flex:1;min-height:0}
 .gn-main{position:relative;flex:1;min-width:0;overflow:hidden}
-.gn-main>canvas{position:absolute;left:0;pointer-events:none}
+.gn-main>canvas,.gn-main>.gn-body{position:absolute;left:0;pointer-events:none}
+.gn-body{position:absolute;left:0;top:0;overflow:clip;background:var(--gn-back);user-select:none;contain:strict}
+.gn-layer>.gn-body{pointer-events:auto}
+.gn-lane{position:absolute;top:0;height:100%;overflow:clip}
+/* cells are in the flow, each over the one before: thousands of elements with a position of their own take long to paint */
+.gn-run{position:absolute;left:0;top:0;height:0;will-change:transform}
+.gn-line{position:absolute;left:0;top:0;width:100%;height:var(--gn-rowHeight);border-bottom:1px solid var(--gn-line);contain:strict}
+.gn-line.gn-open{border-color:transparent}
+.gn-edge{position:absolute;top:0;width:1px;background:var(--gn-line)}
+.gn-lane:nth-child(2)>.gn-edge{right:0}.gn-lane:nth-child(3)>.gn-edge{left:0}
+.gn-value{height:calc(var(--gn-rowHeight) - 1px);margin-bottom:calc(1px - var(--gn-rowHeight));padding:0 var(--gn-padding);overflow:clip;white-space:pre;text-overflow:ellipsis;line-height:calc(var(--gn-rowHeight) - 2px);contain:size}
+.gn-marks,.gn-tick,.gn-waits{position:relative}
+.gn-value.gn-end{text-align:right}
+.gn-body [hidden]{display:none!important}
+.gn-value.gn-wrap{display:flex;align-items:center;white-space:normal;line-height:var(--gn-high)}
+.gn-lines{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--gn-most);overflow:hidden}
+.gn-sign{display:inline-block;width:16px}
+.gn-value>i{position:absolute;font-style:normal}
+.gn-grip{left:4px;color:var(--gn-faint)}
+.gn-box{left:calc(50% - 7px);top:calc(var(--gn-rowHeight)/2 - 7px);width:14px;height:14px;border:1px solid var(--gn-faint);background:var(--gn-back);line-height:12px;text-align:center;color:var(--gn-back)}
+.gn-grip+.gn-box{left:22px}
+.gn-box.gn-yes,.gn-box.gn-half{border-color:var(--gn-focus);background:var(--gn-focus)}
+.gn-box.gn-yes::before{content:"✓"}
+.gn-box.gn-half::before{content:"";position:absolute;left:2px;top:5px;width:8px;height:2px;background:var(--gn-back)}
+.gn-waits::before{content:"";position:absolute;left:var(--gn-padding);top:calc(var(--gn-rowHeight)/2 - 4px);width:calc(60% - var(--gn-padding));height:8px;background:var(--gn-line)}
 .gn-scroll{position:absolute;left:0;right:0;overflow:auto;outline:none;overflow-anchor:none}
 .gn-layer{position:sticky;left:0;top:0;overflow:clip;pointer-events:none}
 .gn-part{position:absolute;top:0;height:100%;overflow:clip}

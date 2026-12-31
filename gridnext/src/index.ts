@@ -8,8 +8,9 @@ import { Hand, type Change, type Desk, type EditRule, type OwnEditor } from './h
 import { Head } from './head';
 import { Layer, make, type Block, type Fill, type Place } from './layer';
 import { Popups, type Entry, type Item } from './menu';
-import { Painter, valueOf, type LineLook } from './paint';
+import { Painter, valueOf, type Body, type LineLook } from './paint';
 import { Foot, GroupBar, SideBar, type Board, type Panel } from './panel';
+import { Rows } from './rows';
 import { csv, download, excel, type CsvOptions, type ExcelOptions, type FileData } from './save';
 import type { Answer, Ask, Source } from './serve';
 import { addStyles, applyTheme, followsSystem, onSystem, themeOf, type Theme, type ThemeChoice } from './theme';
@@ -90,6 +91,8 @@ export interface Options extends Settings {
   /** Lists by column, or a list of rows. */
   data?: Lists | Record<string, any>[];
   theme?: ThemeChoice;
+  /** What the cells are: elements, or drawn on a canvas. Elements if not set. */
+  body?: 'html' | 'canvas';
   /** Where the worker's script is, if not beside this one, or what stands in for one. */
   worker?: string | URL | Source;
   /** The column with the groups. */
@@ -243,8 +246,8 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   // ── what is on the page ──
 
   const root = make('gridnext'), middle = make('gn-middle'), main = make('gn-main'), scroller = make('gn-scroll'), space = make(''), said = make('gn-said'), note = make('gn-note');
-  const canvases = [0, 1, 2, 3].map(() => document.createElement('canvas')), [body, stuck, upper, lower] = canvases;
-  lower.className = 'gn-lower';
+  /** For how wide texts are. */
+  const pen = document.createElement('canvas').getContext('2d')!;
   root.setAttribute('role', 'grid');
   root.setAttribute('aria-multiselectable', 'true');
   said.setAttribute('aria-live', 'polite');
@@ -255,7 +258,15 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   space.style.minHeight = '100%';
   space.append(layer.root);
   scroller.append(space);
-  const painters = canvases.map((c) => new Painter(c.getContext('2d', { alpha: false })!, theme, columns, GROUP, MARKS, grip)), painter = painters[0];
+  // the lines that scroll, the groups that stay over them, and the lines above and below
+  const parts = [0, 1, 2, 3].map((): { el: HTMLElement; painter: Body; height: number } => {
+    if (options.body !== 'canvas') { const rows = new Rows(theme, columns, GROUP, MARKS, grip); return { el: rows.el, painter: rows, height: 0 }; }
+    const el = document.createElement('canvas');
+    return { el, painter: new Painter(el.getContext('2d', { alpha: false })!, theme, columns, GROUP, MARKS, grip), height: 0 };
+  });
+  const [body, stuck, upper, lower] = parts.map((p) => p.el), painters = parts.map((p) => p.painter), painter = painters[0];
+  stuck.classList.add('gn-stuck');
+  lower.classList.add('gn-lower');
   for (const p of painters.slice(1)) p.flat = true;
   const { opened } = layer;
   if (options.row) {
@@ -331,17 +342,20 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     }
     put(layer.root, 'width', px(inWidth));
     put(layer.root, 'height', px(bodyHeight()));
-    canvas(0, head.height + rowsAbove() * rowHeight, bodyHeight());
-    canvas(2, head.height, rowsAbove() * rowHeight);
-    canvas(3, head.height + rowsAbove() * rowHeight + bodyHeight(), rowsBelow() * rowHeight);
+    size(0, head.height + rowsAbove() * rowHeight, bodyHeight());
+    size(2, head.height, rowsAbove() * rowHeight);
+    size(3, head.height + rowsAbove() * rowHeight + bodyHeight(), rowsBelow() * rowHeight);
     root.setAttribute('aria-colcount', String(columns.shown.length));
     stale = false;
   }
   function place1(): void { left = Math.round(scroller.scrollLeft * scale) / scale; spot = columns.spot(left, inWidth || root.clientWidth); }
-  function canvas(i: number, y: number, height: number): void {
-    const c = canvases[i], w = Math.round(inWidth * scale), h = Math.round(height * scale);
-    c.style.top = `${y}px`;
+  function size(i: number, y: number, height: number): void {
+    const { el: c } = parts[i], w = Math.round(inWidth * scale), h = Math.round(height * scale);
+    parts[i].height = height;
+    // among what scrolls, elements are where that starts
+    c.style.top = `${i === 0 && options.body !== 'canvas' ? 0 : y}px`;
     c.style.display = height > 0 ? 'block' : 'none';
+    if (!(c instanceof HTMLCanvasElement)) return;
     if (c.width === w && c.height === h) return;
     c.width = w;
     c.height = h;
@@ -366,9 +380,9 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
 
   interface Kept { get(c: number): any; group: GroupLine | null; key: string | null; line: number }
   const isBool = (c: number) => columns.at(c).kind === 'bool';
-  /** Draws some lines on a canvas of their own. */
+  /** Draws some lines in a part of their own. */
   function strip(i: number, lines: Kept[]): void {
-    if (lines.length === 0 || canvases[i].height === 0) return;
+    if (lines.length === 0 || parts[i].height === 0) return;
     const some = columns.inView(spot).filter((c) => c !== GROUP && c !== MARKS), numbers = new Float64Array(lines.length * some.length).fill(NaN), texts: Frame['texts'] = {}, groups: Frame['groups'] = {};
     lines.forEach((l, n) => { if (l.group) groups[n] = l.group; });
     some.forEach((c, k) => {
@@ -427,7 +441,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     painter.draw({ frame, top, spot, height: bodyHeight(), scale, now });
     if (frame === null) return;
     sticky = stickyLines(frame);
-    canvas(1, head.height + rowsAbove() * theme.rowHeight, sticky.length * theme.rowHeight);
+    size(1, head.height + rowsAbove() * theme.rowHeight, sticky.length * theme.rowHeight);
     strip(1, stickyKept(frame));
     strip(2, [...(grandAt === 'top' ? grandLine(frame) : []), ...given1(tops)]);
     strip(3, [...given1(bottoms), ...(grandAt === 'bottom' ? grandLine(frame) : [])]);
@@ -563,8 +577,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   }
 
   function autoSize(list: number[]): void {
-    const pen = body.getContext('2d')!, frame = got?.frame, { padding } = theme;
-    pen.save();
+    const frame = got?.frame, { padding } = theme;
     for (const c of list) {
       const s = columns.at(c);
       if (s.fixed) continue;
@@ -581,7 +594,6 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
       s.width = Math.max(s.min, Math.ceil(wide + 2 * padding + 1));
       s.flex = 0;
     }
-    pen.restore();
     reshaped(true);
   }
 
@@ -777,7 +789,8 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     const cell = atHit(h), s = columns.at(h.column), want = given[h.column]?.tip;
     if (!cell || cell.value === null || want === false) return null;
     if (typeof want === 'function') return cell.key === null ? null : want(cell.value, cell.key);
-    const text = s.format(cell.value), pen = body.getContext('2d')!;
+    const text = s.format(cell.value);
+    pen.font = theme.font;
     // what does not fit is worth showing in full
     return want || (!s.html && !s.box && pen.measureText(text).width > s.width - 2 * theme.padding) ? text : null;
   }
@@ -970,7 +983,8 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
 
   applyTheme(root, theme);
   if (followsSystem(themed)) endTheme = onSystem(() => dress(themed));
-  main.append(body, scroller, stuck, upper, lower, head.el, note);
+  if (options.body === 'canvas') main.append(body); else layer.root.prepend(body);
+  main.append(scroller, stuck, upper, lower, head.el, note);
   middle.append(main, ...(side ? [side.el] : []));
   root.append(...(bar ? [bar.el] : []), middle, ...(foot ? [foot.el] : []), said);
   arrange();
@@ -982,7 +996,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   redrawPanels();
   host.append(root);
   addStyles(root);
-  // drawn at once, as a canvas is empty after its size changed
+  // drawn at once, as a canvas is empty after its size changed, and rows are missing
   const sized = new ResizeObserver(() => { addStyles(root); stale = true; cancelAnimationFrame(planned); draw(); });
   sized.observe(main);
   // not kept here: the worker has it now

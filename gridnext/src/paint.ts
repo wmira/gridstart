@@ -1,4 +1,4 @@
-/** Draws a frame on a canvas. Only what is not there yet is drawn: scrolling moves what is, and other cells are compared by value. */
+/** What the two ways to show a frame share, and the one that draws it on a canvas. Only what is not there yet is drawn: scrolling moves what is, and other cells are compared by value. */
 import { isDetail } from '../../src/engine';
 import type { Columns, Spot } from './columns';
 import { NOBOX, STUB, type Frame, type GroupLine } from './core';
@@ -30,14 +30,13 @@ export const labelOf = (g: GroupLine): string => (g.foot ? `Total ${g.key}`.trim
 interface Drawn { key: string | null; look: string; values: any[]; levels: number[] }
 interface Todo { line: number; y: number; group: GroupLine | null; back: string; color: string; fresh: boolean; cells: number[]; values: any[]; levels: number[]; under: boolean; waits?: boolean }
 
-const FADE = 900, STEPS = 6, OPEN = '▾', SHUT = '▸';
+export const STEPS = 6;
+const FADE = 900, OPEN = '▾', SHUT = '▸';
 
-export class Painter {
-  private drawn = new Map<number, Drawn | null>();
-  private was: { top: number; left: number; width: number; height: number; scale: number; shape: string } | null = null;
-  private wide = 0;
+/** What shows the lines of a frame, on a canvas or as elements. */
+export abstract class Body {
   /** Changed cells, with when that was and which color they have. */
-  private readonly lit = new Map<string, { at: number; color: string }>();
+  protected readonly lit = new Map<string, { at: number; color: string }>();
   /** Cells drawn, and lines without values, the last time. */
   cells = 0;
   blank = 0;
@@ -48,10 +47,11 @@ export class Painter {
   flat = false;
 
   /** `group` and `marks` are the numbers of the columns with groups and with marks for selecting. */
-  constructor(private readonly pen: Pen, private theme: Theme, private readonly columns: Columns, private readonly group: number, private readonly marks: number, private readonly grip = false) {}
+  constructor(protected theme: Theme, protected readonly columns: Columns, protected readonly group: number, protected readonly marks: number, protected readonly grip = false) {}
 
+  abstract draw(scene: Scene): void;
   /** Draws all of it the next time. */
-  forget(theme = this.theme): void { this.was = null; this.wide = 0; this.theme = theme; }
+  abstract forget(theme?: Theme): void;
   /** Whether something is still fading. */
   get fading(): boolean { for (const l of this.lit.values()) if (l.at !== Infinity) return true; return false; }
   /** Lights a cell up. */
@@ -59,13 +59,41 @@ export class Painter {
   /** Ends that. It is lit for good with `now` as Infinity. */
   dim(key: string, column: number): void { this.lit.delete(`${column}|${key}`); }
 
-  private lookOf(frame: Frame, i: number, line: number): { back: string; color: string } {
+  /** Forgets cells that are done with fading. */
+  protected fade(now: number): void { for (const [id, { at }] of this.lit) if (now - at > FADE + 200) this.lit.delete(id); }
+  /** How much of its color a cell has, of `STEPS`. */
+  protected level(c: number, key: string | null, now: number): number {
+    const lit = key === null || this.lit.size === 0 ? undefined : this.lit.get(`${c}|${key}`);
+    return lit?.at === Infinity ? 2 : lit ? Math.max(0, STEPS - Math.floor(((now - lit.at) / FADE) * STEPS)) : 0;
+  }
+  /** What a cell is to show: a value, null for none, or undefined while it is not known. For groups it is how far in, the sign and the text. */
+  protected shows(frame: Frame, i: number, c: number, slot: number | undefined, group: GroupLine | null, key: string | null): any {
+    if (c === this.group) return group ? `${group.level}|${group.leaf ? '' : group.foot ? '' : group.open ? OPEN : SHUT}|${labelOf(group)}${group.leaf || group.foot || group.size === 0 ? '' : `  (${group.size.toLocaleString('en')})`}` : this.details && key !== null ? `${this.details.level}|${this.details.open.has(key) ? OPEN : SHUT}|` : null;
+    if (c === this.marks) return group?.foot ? null : frame.picked ? (frame.picked[i] === NOBOX ? null : frame.picked[i]) : this.grip ? -1 : null;
+    // a column that is not in the frame has nothing to show yet
+    return slot === undefined ? undefined : valueOf(frame, i, c, slot, this.columns.at(c).kind === 'bool');
+  }
+  /** Lights a cell up when its row had another value before. */
+  protected changed(c: number, key: string, v: any, was: any, now: number): void {
+    const { theme } = this;
+    if (v !== undefined && was !== undefined && !Object.is(v, was)) this.light(key, c, now, typeof v === 'number' && typeof was === 'number' ? (v > was ? theme.up : theme.down) : theme.flash);
+  }
+  protected lookOf(frame: Frame, i: number, line: number): { back: string; color: string } {
     const { theme } = this, look = this.line, plain = frame.groups[i] && !frame.groups[i].leaf ? theme.group : line % 2 === 1 ? theme.odd : theme.back;
     if (frame.picked?.[i] === 1) return { back: theme.picked, color: theme.text };
     if (look === null || frame.lines[i] < 0) return { back: plain, color: theme.text };
     const get = (c: number) => { const k = frame.columns.indexOf(c); return k < 0 ? null : valueOf(frame, i, c, k, this.columns.at(c).kind === 'bool'); };
     return { back: look.back?.(get) ?? plain, color: look.color?.(get) ?? theme.text };
   }
+}
+
+export class Painter extends Body {
+  private drawn = new Map<number, Drawn | null>();
+  private was: { top: number; left: number; width: number; height: number; scale: number; shape: string } | null = null;
+  private wide = 0;
+
+  constructor(private readonly pen: Pen, theme: Theme, columns: Columns, group: number, marks: number, grip = false) { super(theme, columns, group, marks, grip); }
+  forget(theme = this.theme): void { this.was = null; this.wide = 0; this.theme = theme; }
 
   draw(scene: Scene): void {
     const { pen, columns, theme } = this, { frame, top, spot, height, scale, now } = scene;
@@ -86,7 +114,7 @@ export class Painter {
     if (frame === null) return;
     pen.font = theme.font;
     if (this.wide === 0) this.wide = pen.measureText('W').width;
-    for (const [id, { at }] of this.lit) if (now - at > FADE + 200) this.lit.delete(id);
+    this.fade(now);
     const slot = new Map(frame.columns.map((c, k) => [c, k])), flashing = shown.some((c) => columns.at(c).flash);
     const before = new Map<string, Drawn>();
     if (flashing) for (const d of this.drawn.values()) if (d && d.key !== null) before.set(d.key, d);
@@ -102,18 +130,14 @@ export class Painter {
         todo.push({ line, y, group: null, back: theme.back, color: '', fresh: true, cells: [], values: [], levels: [], under: false });
         continue;
       }
-      const detail = isDetail(frame.lines[i]), waits = !detail && frame.lines[i] >= STUB, group = frame.groups[i] ?? null, key = frame.keys[i];
+      const detail = isDetail(frame.lines[i]), waits = !detail && frame.lines[i] >= STUB, group = frame.groups[i] ?? null, key = detail ? null : frame.keys[i];
       const { back, color } = detail ? { back: theme.back, color: '' } : this.lookOf(frame, i, line), look = `${back}|${color}|${detail ? 'd' : group ? 'g' : waits ? 'w' : 'r'}`;
       const values: any[] = [], cells: number[] = [], levels: number[] = [], fresh = old == null || old.look !== look, was = key === null ? undefined : before.get(key);
       if (!detail) for (const c of shown) {
-        const k = slot.get(c), { flash, kind } = columns.at(c);
-        const v = c === this.group ? (group ? `${group.level}|${group.leaf ? '' : group.foot ? '' : group.open ? OPEN : SHUT}|${labelOf(group)}${group.leaf || group.foot || group.size === 0 ? '' : `  (${group.size.toLocaleString('en')})`}` : this.details && key !== null ? `${this.details.level}|${this.details.open.has(key) ? OPEN : SHUT}|` : null)
-          : c === this.marks ? (group?.foot ? null : frame.picked ? (frame.picked[i] === NOBOX ? null : frame.picked[i]) : this.grip ? -1 : null)
-            // a column that is not in the frame has nothing to show yet
-            : k === undefined ? undefined : valueOf(frame, i, c, k, kind === 'bool');
+        const v = this.shows(frame, i, c, slot.get(c), group, key);
         values[c] = v;
-        if (flash && key !== null && was !== undefined && v !== undefined && was.values[c] !== undefined && !Object.is(v, was.values[c])) this.light(key, c, now, typeof v === 'number' && typeof was.values[c] === 'number' ? (v > was.values[c] ? theme.up : theme.down) : theme.flash);
-        const lit = key === null || this.lit.size === 0 ? undefined : this.lit.get(`${c}|${key}`), level = lit?.at === Infinity ? 2 : lit ? Math.max(0, STEPS - Math.floor(((now - lit.at) / FADE) * STEPS)) : 0;
+        if (was !== undefined && columns.at(c).flash) this.changed(c, key!, v, was.values[c], now);
+        const level = this.level(c, key, now);
         levels[c] = level;
         if (fresh ? v !== undefined && v !== null || level > 0 : !Object.is(v, old!.values[c]) || level !== (old!.levels[c] ?? 0)) cells.push(c);
       }
