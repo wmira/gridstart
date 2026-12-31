@@ -82,7 +82,7 @@ try {
   check('a bundler takes them', run('bun build ./use.ts ./own.ts --target browser --minify --outdir out/bundled').ok);
   copyFileSync(join(home, 'node_modules/gridnext/min/worker.js'), join(bundled, 'worker.js'));
 
-  const POLICY = "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; style-src 'self' 'nonce-abc123'; img-src data:";
+  const POLICY = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'nonce-abc123'; img-src data:";
   const server = createServer((q, s) => {
     const path = new URL(q.url, 'http://x').pathname;
     s.setHeader('content-security-policy', path.startsWith('/page/next') ? POLICY.replace(" 'nonce-abc123'", '').replace('data:', "'none'") : POLICY);

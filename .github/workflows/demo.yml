@@ -8,8 +8,8 @@ permissions:
   contents: read
 jobs:
   test:
-    # where the tests are written and run by hand too, with Chrome and Firefox in the places they look for
-    runs-on: windows-latest
+    # Windows is where the tests are written and run by hand too, with Chrome and Firefox in the places they look for
+    runs-on: ${{ matrix.os || 'windows-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -24,7 +24,11 @@ jobs:
           - name: Firefox
             run: npm run test:firefox
           - name: types and packages
-            run: npm install --global typescript@5.9.3 && npm run typecheck && npm run test:package
+            run: npm install --global typescript@5.9.3 && npm run typecheck && npm run test:source && npm run test:package
+          # has to give the same checksum as the job before, which both print
+          - name: build on Linux
+            os: ubuntu-latest
+            run: npm install --global typescript@5.9.3 && npm run test:source && npm run build && cd dist && sha256sum -c --quiet SHA256SUMS
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4

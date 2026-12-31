@@ -11,6 +11,7 @@
     "test": "bun test/engine.ts && node test/pinned.mjs && node test/tall.mjs && node test/options.mjs && node test/parity/run.mjs",
     "test:next": "node gridnext/test/all.mjs",
     "test:firefox": "node test/firefox.mjs",
+    "test:source": "node test/source.mjs",
     "test:package": "node scripts/build.mjs && node test/package.mjs",
     "coverage": "node scripts/coverage.mjs",
     "demo": "node demo/build.mjs --serve",

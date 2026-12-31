@@ -25,7 +25,7 @@ const grid = createGrid(document.getElementById('grid')!, {
 feed.onBatch((rows) => grid.update(rows));
 ```
 
-It is not on npm yet. `npm run build` in the project makes a package of it in `dist/gridnext`, to install from there or to copy
+It is not on npm: you build it from the source, which you can [check first](../VERIFY.md). `npm run build` in the project makes a package of it in `dist/gridnext`, to install from there or to copy
 to a server: `index.js`, `worker.js`, `serve.js`, their types, and the same files smaller in `min/`. The grid looks for `worker.js`
 beside its own script. If your bundler puts the script somewhere else, copy `worker.js` along or give its address as `worker`.
 The element needs a height.

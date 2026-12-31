@@ -131,8 +131,9 @@ Unsupported options and column properties log one warning each, so a page says w
 
 ## Packages
 
-Neither grid is on npm yet. `npm run build` makes a package of each in `dist/gridstart` and `dist/gridnext`: ES modules with their
-types, readable and in `min/` smaller, and with nothing else to install. It needs `bun` and `tsc` on the PATH. Install them from there with
+Neither grid is on npm: you build them from the source, so that you can check it first. [VERIFY.md](VERIFY.md) says how, for people and for agents.
+`npm run build` makes a package of each in `dist/gridstart` and `dist/gridnext`: ES modules with their
+types, readable and in `min/` smaller, and with nothing else to install. It needs `bun` and `tsc` on the PATH, and no `npm install`. Install them from there with
 `npm install <folder>`, or copy the files to a server and import them by address.
 
 gridstart runs under `default-src 'none'; script-src 'self'; style-src 'nonce-…'; img-src data:` with the same nonce in the option
@@ -144,7 +145,7 @@ gridstart runs under `default-src 'none'; script-src 'self'; style-src 'nonce-�
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
 animation, the infinite and viewport row models, string expressions, header
-components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, a published build. [FREEZE.md](FREEZE.md#out) has the
+components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid. [FREEZE.md](FREEZE.md#out) has the
 full list.
 
 Headers, rows and cells are marked up for screen readers, and `setGridAriaProperty('label', …)` names the grid for them. It was tried with
@@ -275,6 +276,7 @@ npm run test:next    # gridnext
 npm run test:firefox # both in Firefox, without the comparison with AG Grid
 npm run typecheck
 npm run build        # both packages, into dist/
+npm run test:source  # what the code that ships can reach
 npm run test:package # builds them, then installs, compiles against and runs them like another project
 npm run demo         # the demo page, at the address it prints
 npm run live         # the grid with a running feed, at the address it prints
@@ -310,6 +312,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path, which can be 
 | `src/widths.ts`, `src/drag.ts`, `src/focus.ts` | Sizing columns, dragging headers, and focus with the keyboard |
 | `src/rowdrag.ts` | Dragging rows, within a grid, to another one and to the page |
 | `test/engine.ts` | Random edits against a naive model |
+| `test/source.mjs` | Looks through the code that ships for network, storage, eval and the like |
 | `test/package.mjs` | The built packages, installed in an empty project and run under a strict security policy |
 | `test/pinned.mjs` | Pinned cells stay in place in every frame while scrolling, without a layer for each row |
 | `test/options.mjs` | Small options and what screen readers are told, next to AG Grid Community |

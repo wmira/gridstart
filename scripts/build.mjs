@@ -1,20 +1,28 @@
 /** Builds both grids as packages: dist/gridstart and dist/gridnext, each ready to be installed or copied to a server. */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, posix } from 'node:path';
+import { createHash } from 'node:crypto';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('..', import.meta.url), at = (p) => new URL(p, root);
 const { version, license } = JSON.parse(readFileSync(at('package.json'), 'utf8'));
 const REPO = 'https://github.com/wmira/gridstart';
+/** The versions that give the same files, byte for byte. */
+const TOOLS = { bun: '1.3.11', tsc: '5.9.3' };
 
 function run(what, args) {
   // tsc may be a script, which Windows only starts through a shell; nothing in these arguments needs quotes
   const done = spawnSync([what, ...args].join(' '), { cwd: fileURLToPath(root), encoding: 'utf8', shell: true });
   if (done.status !== 0) { console.error(done.stdout, done.stderr || done.error); process.exit(1); }
+  return done.stdout;
 }
 function write(path, text) { mkdirSync(new URL('.', at(path)), { recursive: true }); writeFileSync(at(path), text); }
 
+for (const [tool, wanted] of Object.entries(TOOLS)) {
+  const found = run(tool, ['--version']).match(/\d+\.\d+\.\d+\S*/)?.[0];
+  if (found !== wanted) console.warn(`${tool} is ${found}, not ${wanted}: the files may differ from those of others`);
+}
 rmSync(at('dist/'), { recursive: true, force: true });
 run('tsc', ['--declaration', '--emitDeclarationOnly', '--strict', '--skipLibCheck', '--target', 'es2022', '--module', 'esnext', '--moduleResolution', 'bundler', '--lib', 'es2023,dom,dom.iterable',
   '--rootDir', '.', '--outDir', 'dist/types', 'src/index.ts', 'gridnext/src/index.ts', 'gridnext/src/serve.ts']);
@@ -61,4 +69,9 @@ pack('gridstart', { from: 'src', entries: ['index'], readme: 'README.md', descri
 copyFileSync(at('THIRD-PARTY.md'), at('dist/gridstart/THIRD-PARTY.md'));
 pack('gridnext', { from: 'gridnext/src', entries: ['index', 'worker', 'serve'], readme: 'gridnext/README.md', description: 'A data grid that keeps rows in a worker and gets only what is on screen, so the page keeps most of its time for itself.', keywords: ['grid', 'datagrid', 'table', 'canvas', 'worker', 'pivot'] });
 rmSync(at('dist/types/'), { recursive: true });
-console.log(`built dist/gridstart and dist/gridnext ${version}`);
+// one line for each file, as sha256sum writes and checks them
+const sum = (what) => createHash('sha256').update(what).digest('hex');
+const made = readdirSync(at('dist/'), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => relative(fileURLToPath(at('dist/')), join(f.parentPath, f.name)).replaceAll('\\', '/')).sort();
+const sums = made.map((f) => `${sum(readFileSync(at(`dist/${f}`)))}  ${f}\n`).join('');
+write('dist/SHA256SUMS', sums);
+console.log(`built dist/gridstart and dist/gridnext ${version}: ${made.length} files, sha256 of dist/SHA256SUMS ${sum(sums)}`);
