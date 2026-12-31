@@ -1,86 +1,108 @@
-/* The start of a race seen from above: asphalt, two painted start boxes, and the kerb where the page begins. */
+/* The page has no colour of its own: what is green or red on it is a price that has just moved. */
 :root {
-  --asphalt: #434a51; --asphalt-deep: #353b41; --paint: #f7f8f8; --worn: #c3c9ce; --kerb: #d3262c; --ink: #1e2429; --soft: #505a63; --line: #d5dade; --blue: #1d5fbf;
-  --sign: Bahnschrift, 'DIN Alternate', 'Roboto Condensed', 'Arial Narrow', system-ui, sans-serif;
-  --edge: max(24px, calc((100vw - 1180px) / 2));
+  --ink: #15191d; --soft: #58626b; --line: #d3d9dd; --ground: #e8ecee; --pale: #f3f5f6;
+  --edge: max(24px, calc((100vw - 1360px) / 2));
+  --head: 'Segoe UI Variable Display', 'SF Pro Display', system-ui, sans-serif;
   color-scheme: light;
 }
 * { box-sizing: border-box }
-body { margin: 0; background: #fff; color: var(--ink); font: 17px/1.55 system-ui, sans-serif }
-h1, h2, p, figure, ul { margin: 0 }
+body { margin: 0; background: #fff; color: var(--ink); font: 17px/1.55 'Segoe UI Variable Text', system-ui, sans-serif }
+h1, h2, h3, p, figure, ul, pre { margin: 0 }
 p, li, td { text-wrap: pretty }
-a { color: var(--blue); text-underline-offset: 3px }
+a { color: inherit; text-decoration-color: #9aa5ad; text-underline-offset: 4px }
+a:hover { text-decoration-color: currentColor }
 button { font: inherit; color: inherit }
-:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px }
 
-header { padding: 20px var(--edge) 72px; background: var(--asphalt); color: var(--paint) }
-header a { color: inherit }
-header :focus-visible { outline-color: #fff }
-nav { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 15px }
-h1 { max-width: 20ch; margin-top: 44px; font: 600 clamp(42px, 7.4vw, 92px)/.98 var(--sign); letter-spacing: -.02em; text-wrap: balance }
-.lead { max-width: 68ch; margin-top: 20px; font-size: 19px }
+/* ── the first screen: what it is, and one of them at work ── */
+header { padding: 0 var(--edge) 64px; background: var(--ground) }
+nav { display: flex; flex-wrap: wrap; gap: 4px 28px; padding: 20px 0; font-size: 15px }
+nav strong { margin-right: auto; font-weight: 650 }
+nav a { text-decoration: none }
+nav a:hover { text-decoration: underline }
+.top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: end; gap: 28px 64px; padding: 44px 0 40px }
+h1 { font: 650 clamp(42px, 5.6vw, 80px)/1.02 var(--head); letter-spacing: -.035em; text-wrap: balance }
+.top p { font-size: 18px }
+.go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px }
+.go a { padding: 11px 20px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 16px; font-weight: 600; text-decoration: none }
+.go a:hover { background: #363e45 }
 
-/* a start box is a line to stand behind and two short sides; the second one is a step back */
-.start { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; margin-top: 44px }
-.start section { position: relative; padding: 26px 28px 0 }
-.start section::before { content: ''; position: absolute; inset: 0 0 auto; height: 116px; border: 7px solid var(--paint); border-bottom: 0; pointer-events: none }
-.start section + section { margin-top: 64px }
-.start h2 { font: 600 46px/1 var(--sign); letter-spacing: -.01em }
-.start p { max-width: 44ch; margin-top: 14px }
-.go { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px }
-.start .go { margin-top: 20px }
-.go .main { padding: 10px 18px; border-radius: 3px; background: var(--kerb); color: #fff; font-weight: 600; text-decoration: none }
-.go .main:hover { background: #b81d23 }
+.live { overflow: hidden; border: 1px solid #b9c2c8; border-radius: 8px; background: #fff }
+.strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding: 10px 16px; font-size: 15px; font-variant-numeric: tabular-nums }
+.strip label { display: flex; align-items: center; gap: 14px }
+.strip output { min-width: 4.2em; font-weight: 650 }
+#said { margin-left: auto; color: var(--soft) }
+#hold { min-width: 72px; height: 34px; padding: 0 14px; border: 1px solid #aeb8bf; border-radius: 6px; background: #fff; cursor: pointer }
+#hold:hover { border-color: var(--ink) }
+#rate { appearance: none; width: 220px; height: 28px; margin: 0; background: none; cursor: pointer }
+#rate::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) var(--at, 40%), #c3cbd0 0) }
+#rate::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) var(--at, 40%), #c3cbd0 0) }
+#rate::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: var(--ink) }
+#rate::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--ink) }
+#grid { height: clamp(380px, 56vh, 620px); border-top: 1px solid var(--line); font-variant-numeric: tabular-nums }
+.note { margin-top: 14px; color: var(--soft); font-size: 15px }
 
-main { border-top: 14px solid; border-image: repeating-linear-gradient(90deg, var(--kerb) 0 44px, #fff 44px 88px) 14 }
-main > section { padding: 76px var(--edge) 0 }
-main h2 { font: 600 clamp(28px, 3.4vw, 38px)/1.1 var(--sign); letter-spacing: -.01em }
-main p { max-width: 68ch; margin-top: 12px }
-.hold { display: flex; align-items: center; gap: 16px; font-variant-numeric: tabular-nums }
-.hold button { min-width: 140px; height: 38px; padding: 0 14px; border: 1px solid #9aa3ab; border-radius: 3px; background: #fff; cursor: pointer }
-.hold button:hover { border-color: var(--ink) }
-#said { color: var(--soft) }
-#grid { height: 440px; margin-top: 22px; border: 1px solid var(--line); font-variant-numeric: tabular-nums }
+/* ── the two, side by side ── */
+.both { display: grid; grid-template-columns: 1fr 1fr; padding: 88px var(--edge) 0 }
+.both > section { display: grid; grid-row: span 4; grid-template-rows: subgrid; gap: 0; min-width: 0 }
+.both > section:first-child { padding-right: 56px; border-right: 1px solid var(--line) }
+.both > section:last-child { padding-left: 56px }
+.both h2 { font: 650 44px/1.1 var(--head); letter-spacing: -.03em }
+.both p { max-width: 56ch; margin-top: 16px }
+.both pre { margin-top: 24px }
+.both .more { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 18px }
+pre { min-width: 0; padding: 20px 22px; overflow: auto; border-radius: 6px; background: var(--pale); tab-size: 2 }
+code { font: 14px/1.65 'Cascadia Mono', ui-monospace, Consolas, monospace; font-variant-ligatures: none }
 
-.wide { margin-top: 24px; overflow-x: auto }
-table { width: 100%; border-collapse: collapse }
-th, td { padding: 13px 28px 13px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400 }
-thead th { padding-top: 0; border: 0; font: 600 22px/1.2 var(--sign) }
-thead td { border: 0 }
-tbody th { width: 34%; color: var(--soft) }
-.time tbody td { font: 600 26px/1.15 var(--sign); font-variant-numeric: tabular-nums }
-.wide + p { margin-top: 20px }
-code { font: .88em/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace }
+/* ── everything after that: what it is about on the left, the thing itself on the right ── */
+.part { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); gap: 24px 72px; padding: 96px var(--edge) 0 }
+.part h2 { font: 650 30px/1.15 var(--head); letter-spacing: -.022em; text-wrap: balance }
+.part .about p { margin-top: 14px; color: var(--soft); font-size: 16px }
+.part .about a { color: var(--ink) }
+.part ul { padding: 0; list-style: none }
+.part li { padding: 14px 0; border-top: 1px solid var(--line) }
+.part li:first-child { padding-top: 0; border: 0 }
+.part pre + p { margin-top: 18px }
+.wide { overflow-x: auto }
+table { width: 100%; border-collapse: collapse; table-layout: fixed }
+th, td { padding: 14px 32px 14px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400 }
+th:last-child, td:last-child { padding-right: 0 }
+thead :is(th, td) { padding-top: 0; border: 0 }
+thead th { font-weight: 650 }
+tbody th { color: var(--soft) }
+/* a bar for each number: a share of 100%, or of the longest in the row. All cells are as wide, so that the bars compare */
+.bars :is(th, td):last-child { padding-right: 32px }
+.bars td { font: 650 22px/1.2 var(--head); font-variant-numeric: tabular-nums }
+.bars tbody td::after { content: ''; display: block; width: calc(var(--v) * 100%); min-width: 3px; height: 8px; margin-top: 8px; border-radius: 0 4px 4px 0; background: var(--ink) }
 
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 24px }
-.two figure { min-width: 0 }
-figcaption { font: 600 22px/1.2 var(--sign) }
-pre { height: calc(100% - 38px); margin: 10px 0 0; padding: 18px 20px; overflow: auto; background: var(--asphalt-deep); color: var(--paint); tab-size: 2 }
-pre:focus-visible { outline-offset: 3px }
+footer { margin-top: 112px; padding: 28px var(--edge) 40px; background: var(--ground); color: var(--soft); font-size: 15px }
 
-.before ul { max-width: 68ch; margin-top: 16px; padding-left: 20px }
-.before li { margin-top: 8px }
-footer { margin-top: 88px; padding: 28px var(--edge) 36px; background: var(--asphalt); color: var(--paint); font-size: 15px }
-
-@media (max-width: 800px) {
-  h1 { margin-top: 44px }
-  header { padding-bottom: 48px }
-  .start { grid-template-columns: 1fr; gap: 40px; margin-top: 44px }
-  .start section { padding: 22px 20px 0 }
-  .start section + section { margin: 0 0 0 28px }
-  .start h2 { font-size: 38px }
-  main > section { padding-top: 56px }
-  .two { grid-template-columns: 1fr }
-  pre { height: auto }
-  :is(.pick, .room) tr { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line) }
-  :is(.pick, .room) thead tr { border: 0 }
-  :is(.pick, .room) thead td { display: none }
-  :is(.pick, .room) tbody th { grid-column: 1 / -1; width: auto; padding-bottom: 0 }
-  :is(.pick, .room) tbody :is(th, td) { border: 0 }
-  :is(.pick, .room) tbody td { padding-top: 4px }
-  .room tr { grid-template-columns: 1.3fr 1fr 1fr }
-  .room thead th { align-self: end; font-size: 19px }
-  th, td { padding-right: 18px }
-  .time tbody td { font-size: 21px }
-  #grid { height: 400px }
+@media (max-width: 1100px) {
+  .top { grid-template-columns: minmax(0, 1fr); padding: 28px 0 32px }
+  .top p { max-width: 62ch }
+}
+@media (max-width: 900px) {
+  header { padding-bottom: 40px }
+  nav strong { flex-basis: 100% }
+  .both { grid-template-columns: minmax(0, 1fr); padding-top: 64px }
+  .both > section { display: block }
+  .both > section:first-child { padding: 0 0 56px; border: 0; border-bottom: 1px solid var(--line) }
+  .both > section:last-child { padding: 56px 0 0 }
+  .part { grid-template-columns: minmax(0, 1fr); padding-top: 72px }
+  #said { margin-left: 0 }
+}
+@media (max-width: 600px) {
+  .strip label { flex: 1 0 100%; flex-wrap: wrap; gap: 0 14px }
+  #rate { flex: 1; min-width: 0 }
+  #hold { margin-left: auto }
+  .strip label span { flex-basis: 100% }
+  code { font-size: 13px }
+  /* what a row is about goes above its cells */
+  tr { display: flex; flex-wrap: wrap; border-top: 1px solid var(--line) }
+  thead tr { border: 0 }
+  thead td { display: none }
+  th, td { flex: 1 1 0; min-width: 0; padding: 0 16px 14px 0; border: 0 }
+  tbody th { flex: 1 0 100%; padding: 12px 0 4px }
+  .bars td { font-size: 19px }
+  .bars :is(th, td):last-child { padding-right: 16px }
 }
