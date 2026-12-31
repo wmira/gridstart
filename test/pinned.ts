@@ -25,7 +25,8 @@ async function run(): Promise<{ bad: string[]; checks: number }> {
     if (sticky !== null && lefts.some((e) => (getComputedStyle(e).position === 'sticky') !== sticky)) bad.push(`${when}: ${sticky ? 'not ' : ''}sticky`);
     checks++;
   };
-  await wait(300);
+  // the scrollbar that the rows bring up is only seen to in the first frame, however long a slow computer takes to get to it
+  await frame();
   see('at first', false);
   for (let k = 0; k < 20; k++) { scroller.scrollTop += 370; await frame(); see('going down', false); }
   for (let k = 0; k < 20; k++) { scroller.scrollLeft += 61; await frame(); see('going sideways', true); }
