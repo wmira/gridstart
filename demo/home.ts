@@ -14,7 +14,7 @@ const grid = createGrid(host, {
   drawn: near.drawn,
   data: contracts(),
   columns: {
-    id: { title: 'Contract', width: narrow ? 140 : 190, pin: narrow ? undefined : 'left' },
+    id: { title: 'Contract', width: narrow ? 154 : 190, pin: narrow ? undefined : 'left' },
     pnl: { type: 'number', title: 'Profit', flex: 1, min: narrow ? 74 : 110, format: (v) => whole.format(v), color: upOrDown },
     last: { type: 'number', title: 'Last', flex: 1, min: narrow ? 74 : 90, format: (v) => v.toFixed(2), flash: true },
     change: { type: 'number', title: 'Change', flex: 1, min: 90, format: (v) => `${v.toFixed(2)}%`, color: upOrDown },
@@ -25,6 +25,7 @@ const grid = createGrid(host, {
     expiry: { title: 'Expiry', flex: 1, min: 90 },
   },
   sort: '-pnl',
+  theme: { font: '13px Roboto, system-ui, sans-serif', headFont: '600 13px Roboto, system-ui, sans-serif' },
   menu: true,
 });
 

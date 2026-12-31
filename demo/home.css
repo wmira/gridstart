@@ -2,11 +2,11 @@
 :root {
   --ink: #15191d; --soft: #58626b; --line: #d3d9dd; --ground: #e8ecee; --pale: #f3f5f6;
   --edge: max(24px, calc((100vw - 1360px) / 2));
-  --head: 'Segoe UI Variable Display', 'SF Pro Display', system-ui, sans-serif;
+  --text: Roboto, system-ui, sans-serif;
   color-scheme: light;
 }
 * { box-sizing: border-box }
-body { margin: 0; background: #fff; color: var(--ink); font: 17px/1.55 'Segoe UI Variable Text', system-ui, sans-serif }
+body { margin: 0; background: #fff; color: var(--ink); font: 17px/1.55 var(--text) }
 h1, h2, h3, p, figure, ul, pre { margin: 0 }
 p, li, td { text-wrap: pretty }
 a { color: inherit; text-decoration-color: #9aa5ad; text-underline-offset: 4px }
@@ -21,7 +21,7 @@ nav strong { margin-right: auto; font-weight: 650 }
 nav a { text-decoration: none }
 nav a:hover { text-decoration: underline }
 .top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: end; gap: 28px 64px; padding: 44px 0 40px }
-h1 { font: 650 clamp(42px, 5.6vw, 80px)/1.02 var(--head); letter-spacing: -.035em; text-wrap: balance }
+h1 { font: 650 clamp(42px, 5.6vw, 80px)/1.02 var(--text); letter-spacing: -.035em; text-wrap: balance }
 .top p { font-size: 18px }
 .go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px }
 .go a { padding: 11px 20px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 16px; font-weight: 600; text-decoration: none }
@@ -47,7 +47,7 @@ h1 { font: 650 clamp(42px, 5.6vw, 80px)/1.02 var(--head); letter-spacing: -.035e
 .both > section { display: grid; grid-row: span 4; grid-template-rows: subgrid; gap: 0; min-width: 0 }
 .both > section:first-child { padding-right: 56px; border-right: 1px solid var(--line) }
 .both > section:last-child { padding-left: 56px }
-.both h2 { font: 650 44px/1.1 var(--head); letter-spacing: -.03em }
+.both h2 { font: 650 44px/1.1 var(--text); letter-spacing: -.03em }
 .both p { max-width: 56ch; margin-top: 16px }
 .both pre { margin-top: 24px }
 .both .more { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 18px }
@@ -56,7 +56,7 @@ code { font: 14px/1.65 'Cascadia Mono', ui-monospace, Consolas, monospace; font-
 
 /* ── everything after that: what it is about on the left, the thing itself on the right ── */
 .part { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); gap: 24px 72px; padding: 96px var(--edge) 0 }
-.part h2 { font: 650 30px/1.15 var(--head); letter-spacing: -.022em; text-wrap: balance }
+.part h2 { font: 650 30px/1.15 var(--text); letter-spacing: -.022em; text-wrap: balance }
 .part .about p { margin-top: 14px; color: var(--soft); font-size: 16px }
 .part .about a { color: var(--ink) }
 .part ul { padding: 0; list-style: none }
@@ -72,7 +72,7 @@ thead th { font-weight: 650 }
 tbody th { color: var(--soft) }
 /* a bar for each number: a share of 100%, or of the longest in the row. All cells are as wide, so that the bars compare */
 .bars :is(th, td):last-child { padding-right: 32px }
-.bars td { font: 650 22px/1.2 var(--head); font-variant-numeric: tabular-nums }
+.bars td { font: 650 22px/1.2 var(--text); font-variant-numeric: tabular-nums }
 .bars tbody td::after { content: ''; display: block; width: calc(var(--v) * 100%); min-width: 3px; height: 8px; margin-top: 8px; border-radius: 0 4px 4px 0; background: var(--ink) }
 
 footer { margin-top: 112px; padding: 28px var(--edge) 40px; background: var(--ground); color: var(--soft); font-size: 15px }
