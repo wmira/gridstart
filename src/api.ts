@@ -159,8 +159,8 @@ export class GridApi<T = any> {
     return { left: scroller.scrollLeft, right: scroller.scrollLeft + Math.max(0, scroller.clientWidth - widths.left - widths.right) };
   }
   getVerticalPixelRange(): { top: number; bottom: number } {
-    const { scroller, viewHeight } = this.#grid.view;
-    return { top: scroller.scrollTop, bottom: scroller.scrollTop + viewHeight };
+    const { top, viewHeight } = this.#grid.view;
+    return { top, bottom: top + viewHeight };
   }
 
   // pages

@@ -283,8 +283,8 @@ export class Server<T = any> {
   /** Starts a store over. With `keep` it stays as long as it was. */
   private restart(store: Store<T>, keep: boolean): void {
     if (store === this.root && !keep) {
-      const { scrollTop } = this.grid.view?.scroller ?? { scrollTop: 0 };
-      if (scrollTop > 0) { this.back ??= scrollTop; this.left = null; }
+      const { top } = this.grid.view ?? { top: 0 };
+      if (top > 0) { this.back ??= top; this.left = null; }
       this.total = undefined;
     }
     this.empty(store);
@@ -442,18 +442,17 @@ export class Server<T = any> {
   look(): void {
     if (this.gone) return;
     const { view, options: { blockLoadDebounceMillis: wait = 0 } } = this.grid;
-    if (this.back !== null && this.root.answered.size === 0) this.left ??= view.scroller.scrollTop;
+    if (this.back !== null && this.root.answered.size === 0) this.left ??= view.top;
     if (this.back !== null && this.root.answered.size > 0) {
       // back to where the page was, if there is as much again
-      const { scroller } = view;
       const { back } = this;
       this.back = null;
-      if (scroller.scrollTop === (this.left ?? 0) && scroller.scrollHeight - scroller.clientHeight >= back) scroller.scrollTop = back;
+      if (view.top === (this.left ?? 0) && view.deepest >= back) view.top = back;
     }
     if (this.source === null) return;
-    const { scrollTop } = view.scroller;
-    if (wait > 0 && this.timer !== 0 && scrollTop !== this.lookedAt) { clearTimeout(this.timer); this.timer = 0; }
-    this.lookedAt = scrollTop;
+    const { top } = view;
+    if (wait > 0 && this.timer !== 0 && top !== this.lookedAt) { clearTimeout(this.timer); this.timer = 0; }
+    this.lookedAt = top;
     if (this.timer === 0) this.timer = window.setTimeout(() => { this.timer = 0; if (!this.gone && this.source !== null) this.load(); }, wait);
   }
 

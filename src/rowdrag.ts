@@ -403,7 +403,7 @@ export class RowDrag<T = any> {
     const { scroller, body } = view;
     // over an element that is below where the rows begin, as far as it is into that
     const off = body.getBoundingClientRect().top - (d.dropZoneTarget ?? scroller).getBoundingClientRect().top + scroller.scrollTop;
-    return d.y - Math.max(0, off) + scroller.scrollTop - lines.lead + lines.skipped;
+    return d.y - Math.max(0, off) + view.top - lines.lead + lines.skipped;
   }
   private rowOn(y: number): RowNode<T> | undefined {
     const { lines } = this.grid;
@@ -682,10 +682,10 @@ export class RowDrag<T = any> {
     scroll.timer = setInterval(() => this.tick(), SCROLL_EVERY) as unknown as number;
   }
   private tick(): void {
-    const { scroll, view: { scroller } } = this;
+    const { scroll, view } = this;
     scroll.ticks++;
-    scroller.scrollTop += scroll.by * STEPS[scroll.ticks > 20 ? 2 : scroll.ticks > 10 ? 1 : 0];
-    const top = scroller.scrollTop;
+    view.top += scroll.by * STEPS[scroll.ticks > 20 ? 2 : scroll.ticks > 10 ? 1 : 0];
+    const { top } = view;
     if (scroll.at !== top) { scroll.at = top; scroll.moved = true; return; }
     // once it can go no further, the rows go where they are held
     scroll.settled = scroll.moved;

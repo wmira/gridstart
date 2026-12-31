@@ -360,16 +360,17 @@ export class Menus<T = any> {
     el.setAttribute('aria-label', how.label);
     const list = new MenuList(grid, popups, about, entries, (e) => own.close(e));
     el.append(list.el);
-    const { scroller, root } = grid.view;
-    const from = { x: scroller.scrollLeft, y: scroller.scrollTop, ...how.at };
+    const { view } = grid;
+    const { scroller, root } = view;
+    const from = { x: scroller.scrollLeft, y: view.top, ...how.at };
     const box = root.getBoundingClientRect();
-    const start = { left: scroller.scrollLeft, top: scroller.scrollTop };
+    const start = { left: scroller.scrollLeft, top: view.top };
     let by: Event | undefined;
     const shut = popups.add({
       el, anchor: how.button ?? root, modal: true, toggles: how.button !== undefined, type: how.column ? 'columnMenu' : 'contextMenu', about, event: how.event,
       ...(how.button ? { place: 'under' as const, gap: 4, nudge: -4 }
         // it goes along with what it was opened on
-        : { place: 'at' as const, at: () => ({ x: from.x - box.left - (scroller.scrollLeft - start.left), y: from.y - box.top - (how.column ? 0 : scroller.scrollTop - start.top) }) }),
+        : { place: 'at' as const, at: () => ({ x: from.x - box.left - (scroller.scrollLeft - start.left), y: from.y - box.top - (how.column ? 0 : view.top - start.top) }) }),
       closed: (e) => {
         const cause = e ?? by;
         const { activeElement } = root.getRootNode() as Document | ShadowRoot;

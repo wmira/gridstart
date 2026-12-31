@@ -186,8 +186,8 @@ export class Focus<T = any> {
     if (rowPinned === null && !view.isStuck(rowIndex)) {
       const y = view.header.offsetHeight + view.penHeight('top') + places.top(rowIndex);
       const h = places.height(rowIndex);
-      const { scrollTop: top, clientHeight } = scroller;
-      if (y + h <= top || y >= top + clientHeight) scroller.scrollTop = y + h / 2 - clientHeight / 2;
+      const { clientHeight } = scroller, { top } = view;
+      if (y + h <= top || y >= top + clientHeight) view.top = y + h / 2 - clientHeight / 2;
       else view.showRow(rowIndex, null);
     }
     // a browser leaves a cell of which there is this much to see where it is
@@ -463,7 +463,7 @@ export class Focus<T = any> {
     const keep = (i: number) => Math.max(firstRow, Math.min(i, lastRow));
     const rowAt = (px: number) => places.at(px);
     const top = places.top(at.rowIndex);
-    let edge = rowAt(view.scroller.scrollTop + (up ? 0 : height));
+    let edge = rowAt(view.top + (up ? 0 : height));
     let to = rowAt(up ? top + h - height : top + height);
     if (to === at.rowIndex) edge = to = keep(to + (up ? -1 : 1));
     if (h > height) edge = to;

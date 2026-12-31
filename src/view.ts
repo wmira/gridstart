@@ -16,6 +16,7 @@ import { DropPanels } from './droppanels';
 import { SideBar } from './sidebar';
 import { PagingPanel } from './pages';
 import { StatusBar } from './statusbar';
+import { across, nearEnd, TALLEST } from './tall';
 import { Look } from './theme';
 import { Undo } from './undo';
 import type { CellPosition, CellStyle, CheckboxCallback, ColDef, ColGroupDef, CellRendererSelectorResult, FlashCellsParams, ICellRendererComp, ICellRendererParams, SelectAllMode } from './types';
@@ -272,7 +273,7 @@ export class View<T = any> {
       this.paint();
       this.popups.follow();
       this.tips.scrolled();
-      const { scrollLeft: left, scrollTop: top } = scroller;
+      const { scrollLeft: left } = scroller, { top } = this;
       grid.emit('bodyScroll', { left, top, direction: left !== at.left ? 'horizontal' : 'vertical' });
       at.left = left;
     }, { passive: true });
@@ -390,7 +391,57 @@ export class View<T = any> {
     this.sticky.bottom.style.bottom = `${this.penHeight('bottom')}px`;
   }
 
-  scrollToTop(): void { this.scroller.scrollTop = 0; }
+  scrollToTop(): void { this.top = 0; }
+
+  // ── how far down it is ───────────────────────────────────────────────────────────────────────
+
+  /** How much further down the rows are than the scrollbar, which is 0 unless there are more than a browser makes room for. */
+  private shift = 0;
+  /** Where the scrollbar was when `shift` was last seen to. */
+  private bar = 0;
+  /** How high the rows are now, all of them and what there is of it in the page. */
+  private high = { rows: -1, body: -1 };
+  private get tall(): boolean { return this.high.rows > this.high.body; }
+
+  /** How many pixels of rows are above those in view. */
+  get top(): number { return this.scroller.scrollTop + this.shift; }
+  set top(to: number) {
+    const { scroller, high, viewHeight: view } = this;
+    if (this.tall) {
+      to = Math.max(0, Math.min(to, high.rows - view));
+      this.shift = Math.round(to - across(to, high.rows - view, high.body - view));
+    } else this.shift = 0;
+    scroller.scrollTop = to - this.shift;
+    this.bar = scroller.scrollTop;
+  }
+  /** The furthest down it goes. */
+  get deepest(): number { return this.scroller.scrollHeight - this.scroller.clientHeight + this.high.rows - this.high.body; }
+
+  /** Gives the page as much of the height of the rows as it takes, and stays at the same ones. */
+  private heighten(): void {
+    const { body, high } = this, rows = this.grid.lines.whole, room = this.auto ? rows : Math.min(rows, TALLEST);
+    if (rows === high.rows && room === high.body) return;
+    const { top, tall } = this;
+    high.rows = rows;
+    high.body = room;
+    body.style.height = `${room}px`;
+    if (tall || this.tall) this.top = top;
+  }
+  /**
+   * The scrollbar moved. By a little it takes the rows along as they are, as with the wheel or a finger. A jump, which is
+   * what the smallest step with the mouse on the scrollbar is, goes to that part of all rows.
+   */
+  private follow(): void {
+    if (!this.tall) return;
+    const { scroller, high, viewHeight: view } = this, { scrollTop: at } = scroller, by = Math.abs(at - this.bar);
+    if (by === 0) return;
+    this.bar = at;
+    const rows = high.rows - view, bar = high.body - view;
+    if (by > high.body / scroller.clientHeight / 2) this.shift = Math.round(across(at, bar, rows) - at);
+    // many little moves in the middle leave the scrollbar where it does not belong, which matters at the ends
+    const off = Math.abs(across(Math.max(0, Math.min(this.top, rows)), rows, bar) - at);
+    if (off > 1 && (nearEnd(this.top, rows) || nearEnd(at, bar))) this.top = this.top;
+  }
 
   /** Paints on the next frame, however often it is asked. */
   schedule(): void {
@@ -843,8 +894,9 @@ export class View<T = any> {
   }
 
   paint(round = 0): void {
-    const { grid, scroller, body, focus } = this;
+    const { grid, body, focus } = this;
     if (grid.destroyed) return;
+    this.follow();
     const e = grid.synced();
     if (this.dirty) this.takeColumns(null);
     else this.showColumns(false);
@@ -863,8 +915,8 @@ export class View<T = any> {
     let top: number;
     let stick: ReturnType<View<T>['stickAt']>;
     do {
-      body.style.height = `${places.whole}px`;
-      top = scroller.scrollTop;
+      this.heighten();
+      top = this.top;
       if (this.auto ? places.settle(0, Infinity) : places.settle(top - buffer * h, top + view + buffer * h)) { stick = new Map(); continue; }
       stick = this.stickAt(top, view);
       if (![...stick.keys()].some((i) => places.settleLine(i))) break;
@@ -921,7 +973,7 @@ export class View<T = any> {
       else if (r.el.parentNode !== into) this.rehouse(r.el, into);
       const z = place ? place.z : '';
       if (r.z !== z) r.el.style.zIndex = r.z = z;
-      this.placeRow(r, at[i], places.height(at[i]), above, '', place?.y ?? places.top(at[i]), places.begin, places.end - 1);
+      this.placeRow(r, at[i], places.height(at[i]), above, '', place?.y ?? this.yOf(at[i]), places.begin, places.end - 1);
       this.drawRow(r, n, version, fresh);
     });
     // what is in them may make them higher, and so bring others into view
@@ -955,6 +1007,12 @@ export class View<T = any> {
       // raised a moment later, so listeners added right after createGrid hear it
       setTimeout(() => grid.emit('firstDataRendered', { firstRow: first, lastRow: first + this.count - 1 }), 0);
     }
+  }
+
+  /** Where in the page a row goes. One that is only kept for its focus does not make the page any higher. */
+  private yOf(index: number): number {
+    const y = this.grid.lines.top(index) - this.shift;
+    return this.tall ? Math.min(y, this.high.body - this.grid.lines.height(index)) : y;
   }
 
   /** Moves a row to another part of the page, focus and all. */
@@ -1238,7 +1296,7 @@ export class View<T = any> {
     const pen = this.pens[where];
     const height = `${this.penHeight(where)}px`;
     if (pen.style.height !== height) {
-      const { scrollTop } = this.scroller;
+      const { top } = this;
       const more = this.penHeight(where) - (parseFloat(pen.style.height) || 0);
       pen.style.height = height;
       pen.hidden = nodes.length === 0;
@@ -1246,7 +1304,7 @@ export class View<T = any> {
       this.padScroll();
       this.seat();
       // the rows stay where they are on the screen, unless the first ones are in view
-      if (where === 'top' && scrollTop > 0) this.scroller.scrollTop = scrollTop + more;
+      if (where === 'top' && top > 0) this.top = top + more;
     }
     const above = this.groupRows.length + 2 + (where === 'top' ? 0 : this.grid.pinnedRows.top.length + this.grid.lines.count);
     let y = 0;
@@ -1785,11 +1843,11 @@ export class View<T = any> {
   /** Scrolls by so much when a drag is at an edge of the rows. True if that moved anything. */
   scrollBeside(x: number, y: number, by: number): boolean {
     const { scroller } = this;
-    const { scrollLeft, scrollTop } = scroller;
+    const { scrollLeft } = scroller, { top } = this;
     const [across, down] = this.edgesAt(x, y);
     scroller.scrollLeft += across * by;
-    scroller.scrollTop += down * by;
-    if (scroller.scrollLeft === scrollLeft && scroller.scrollTop === scrollTop) return false;
+    this.top += down * by;
+    if (scroller.scrollLeft === scrollLeft && this.top === top) return false;
     this.paint();
     return true;
   }
@@ -1817,21 +1875,20 @@ export class View<T = any> {
   }
 
   showRow(index: number, position: 'top' | 'bottom' | 'middle' | null): void {
-    const { scroller } = this;
     const { lines: places } = this.grid;
     const view = this.viewHeight;
     this.makeWay();
-    this.body.style.height = `${places.whole}px`;
+    this.heighten();
     // which rows stick depends on where it scrolls to, and where to scroll on what sticks there
     for (let i = 0; i < 10; i++) {
       const before = { ...this.stuck };
       const top = places.top(index);
       const h = places.height(index);
-      if (position === 'top') scroller.scrollTop = top - before.top;
-      else if (position === 'bottom') scroller.scrollTop = top + h - view + before.bottom;
-      else if (position === 'middle') scroller.scrollTop = top + h / 2 - view / 2;
-      else if (top < scroller.scrollTop + before.top || h > view) scroller.scrollTop = top - before.top;
-      else if (top + h > scroller.scrollTop + view - before.bottom) scroller.scrollTop = top + h - view + before.bottom;
+      if (position === 'top') this.top = top - before.top;
+      else if (position === 'bottom') this.top = top + h - view + before.bottom;
+      else if (position === 'middle') this.top = top + h / 2 - view / 2;
+      else if (top < this.top + before.top || h > view) this.top = top - before.top;
+      else if (top + h > this.top + view - before.bottom) this.top = top + h - view + before.bottom;
       this.paint();
       if (this.stuck.top === before.top && this.stuck.bottom === before.bottom && places.top(index) === top && places.height(index) === h) break;
     }
