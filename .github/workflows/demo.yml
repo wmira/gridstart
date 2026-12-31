@@ -1,18 +1,53 @@
-name: Demo page
+# Runs the tests on every push, and publishes the site from main once they pass.
+name: Tests and site
 on:
   push:
-    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
-concurrency:
-  group: pages
-  cancel-in-progress: true
 jobs:
+  test:
+    # where the tests are written and run by hand too, with Chrome and Firefox in the places they look for
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gridstart
+            run: bun test/engine.ts && node test/pinned.mjs && node test/tall.mjs && node test/options.mjs
+          - name: next to AG Grid
+            run: node test/parity/run.mjs
+          - name: gridnext
+            run: npm run test:next
+          - name: Firefox
+            run: npm run test:firefox
+          - name: types and packages
+            run: npm install --global typescript@5.9.3 && npm run typecheck && npm run test:package
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: ${{ matrix.run }}
+        shell: bash
   publish:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     environment:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
