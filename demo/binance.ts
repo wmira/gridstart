@@ -15,7 +15,7 @@ export interface Hears {
 }
 
 // Binance's servers for market data only: they take no key and know nothing of accounts
-const REST = 'https://data-api.binance.vision/api/v3/ticker', STREAM = 'wss://data-stream.binance.vision/ws';
+const REST = 'https://data-api.binance.vision/api/v3', STREAM = 'wss://data-stream.binance.vision/ws';
 /** A connection takes 1,024 streams, and each pair has two: its trades, and the best bid and ask. */
 const STREAMS = 1000;
 const QUOTES = ['USDT', 'USDC', 'FDUSD', 'TUSD', 'USD1', 'BTC', 'ETH', 'BNB', 'TRY', 'EUR', 'BRL', 'JPY', 'MXN', 'ARS', 'COP', 'CZK', 'PLN', 'RON', 'UAH', 'ZAR', 'IDR', 'DOGE', 'TRX', 'XRP', 'SOL', 'DAI', 'GBP', 'AUD', 'EURI', 'U', 'USD', 'RLUSD', 'USDS', 'KZT', 'AED', 'THB'];
@@ -23,20 +23,39 @@ const QUOTES = ['USDT', 'USDC', 'FDUSD', 'TUSD', 'USD1', 'BTC', 'ETH', 'BNB', 'T
 const whole = new Intl.NumberFormat('en');
 const decimals = (...prices: string[]) => Math.max(...prices.map((p) => p.replace(/\.?0+$/, '').split('.')[1]?.length ?? 0));
 
+/** What one of a currency is in dollars, by way of a pair the exchange has for it. */
+export function dollars(pairs: Map<string, Pair>, quote: string): number | null {
+  if (/^(USD|FDUSD|TUSD|RLUSD|DAI|U$)/.test(quote)) return 1;
+  const last = (id: string) => pairs.get(id)?.last || 0;
+  if (last(`${quote}USDT`) > 0) return last(`${quote}USDT`);
+  if (last(`USDT${quote}`) > 0) return 1 / last(`USDT${quote}`);
+  return last(`BTC${quote}`) > 0 ? last('BTCUSDT') / last(`BTC${quote}`) : null;
+}
+export async function get(what: string, signal?: AbortSignal): Promise<any[]> {
+  const answer = await fetch(`${REST}/${what}`, { signal });
+  if (!answer.ok) throw new Error(`Binance answered ${answer.status}`);
+  return answer.json();
+}
+/** All pairs that are traded. */
+export async function markets(): Promise<Map<string, Pair>> {
+  const all = await get('ticker/24hr'), now = Date.now(), pairs = new Map<string, Pair>();
+  // pairs that are not traded any more are still in the list, with an old time or without trades
+  for (const x of all) if (x.count > 0 && now - x.closeTime < 3_600_000) {
+    const quote = QUOTES.filter((q) => x.symbol.endsWith(q) && x.symbol !== q).sort((a, b) => b.length - a.length)[0] ?? '';
+    const base = x.symbol.slice(0, x.symbol.length - quote.length), last = Number(x.lastPrice), open = Number(x.openPrice);
+    pairs.set(x.symbol, { id: x.symbol, name: quote ? `${base}/${quote}` : base, quote, digits: decimals(x.lastPrice, x.openPrice, x.highPrice, x.lowPrice), tick: 0,
+      last, open, high: Number(x.highPrice), low: Number(x.lowPrice), change: open > 0 ? (last / open - 1) * 100 : 0, traded: Number(x.quoteVolume), volume: null, bid: Number(x.bidPrice), ask: Number(x.askPrice), size: Number(x.lastQty), at: null });
+  }
+  for (const p of pairs.values()) { const rate = dollars(pairs, p.quote); p.volume = rate === null ? null : p.traded * rate; }
+  return pairs;
+}
+
 export function follow({ all: show, one, say }: Hears, grid: string) {
-  const pairs = new Map<string, Pair>();
+  let pairs = new Map<string, Pair>();
   /** Pairs whose bid and ask came from a stream. */
   const quoted = new Set<string>();
   let sockets: WebSocket[] = [], timer = 0, tries = 0, over = false, held = false, heard = 0;
 
-  /** What one of a currency is in dollars, by way of a pair the exchange has for it. */
-  function dollars(quote: string): number | null {
-    if (/^(USD|FDUSD|TUSD|RLUSD|DAI|U$)/.test(quote)) return 1;
-    const last = (id: string) => pairs.get(id)?.last || 0;
-    if (last(`${quote}USDT`) > 0) return last(`${quote}USDT`);
-    if (last(`USDT${quote}`) > 0) return 1 / last(`USDT${quote}`);
-    return last(`BTC${quote}`) > 0 ? last('BTCUSDT') / last(`BTC${quote}`) : null;
-  }
   /** Rows are replaced and not changed, so that the grid can tell what is new. */
   function update(id: string, news: Partial<Pair>): void {
     const old = pairs.get(id);
@@ -50,43 +69,26 @@ export function follow({ all: show, one, say }: Hears, grid: string) {
 
   function hear(m: any): void {
     if (Array.isArray(m)) for (const x of m) {
-      const rate = dollars(pairs.get(x.s)?.quote ?? ''), traded = Number(x.q);
+      const rate = dollars(pairs, pairs.get(x.s)?.quote ?? ''), traded = Number(x.q);
       update(x.s, { last: Number(x.c), open: Number(x.o), high: Number(x.h), low: Number(x.l), traded, volume: rate === null ? null : traded * rate });
     }
     else if (m.e === 'trade') update(m.s, { last: Number(m.p), size: Number(m.q), at: m.T });
     else if (m.b !== undefined) { quoted.add(m.s); update(m.s, { bid: Number(m.b), ask: Number(m.a) }); }
   }
 
-  async function get(what: string): Promise<any[]> {
-    const answer = await fetch(`${REST}/${what}`);
-    if (!answer.ok) throw new Error(`Binance answered ${answer.status}`);
-    return answer.json();
-  }
-  async function load(): Promise<void> {
-    const all = await get('24hr'), now = Date.now();
-    pairs.clear();
-    quoted.clear();
-    // pairs that are not traded any more are still in the list, with an old time or without trades
-    for (const x of all) if (x.count > 0 && now - x.closeTime < 3_600_000) {
-      const quote = QUOTES.filter((q) => x.symbol.endsWith(q) && x.symbol !== q).sort((a, b) => b.length - a.length)[0] ?? '';
-      const base = x.symbol.slice(0, x.symbol.length - quote.length), last = Number(x.lastPrice), open = Number(x.openPrice);
-      pairs.set(x.symbol, { id: x.symbol, name: quote ? `${base}/${quote}` : base, quote, digits: decimals(x.lastPrice, x.openPrice, x.highPrice, x.lowPrice), tick: 0,
-        last, open, high: Number(x.highPrice), low: Number(x.lowPrice), change: open > 0 ? (last / open - 1) * 100 : 0, traded: Number(x.quoteVolume), volume: null, bid: Number(x.bidPrice), ask: Number(x.askPrice), size: Number(x.lastQty), at: null });
-    }
-    for (const p of pairs.values()) { const rate = dollars(p.quote); p.volume = rate === null ? null : p.traded * rate; }
-  }
-
   async function connect(): Promise<void> {
     try {
-      await load();
+      const now = await markets();
       if (over) return;
+      pairs = now;
+      quoted.clear();
       show([...pairs.values()]);
     } catch { again(); return; }
     const streams = ['!miniTicker@arr', ...[...pairs.keys()].flatMap((id) => [`${id.toLowerCase()}@trade`, `${id.toLowerCase()}@bookTicker`])];
     for (let i = 0; i < streams.length; i += STREAMS) sockets.push(listen(streams.slice(i, i + STREAMS)));
     // a stream only tells of changes: what changed before it was there is asked for once more
     timer = window.setTimeout(async () => {
-      const all = await get('bookTicker').catch(() => []);
+      const all = await get('ticker/bookTicker').catch(() => []);
       if (!over) for (const x of all) if (!quoted.has(x.symbol)) update(x.symbol, { bid: Number(x.bidPrice), ask: Number(x.askPrice) });
     }, 4000);
   }
@@ -126,7 +128,7 @@ export function follow({ all: show, one, say }: Hears, grid: string) {
   say('Asking Binance for its pairs.');
   void connect();
   return {
-    pairs,
+    get pairs() { return pairs; },
     /** Keeps what comes to itself, or tells of all pairs again. */
     hold(on: boolean): void { held = on; if (!on) for (const p of pairs.values()) one(p); },
     end(): void { over = true; clearTimeout(timer); clearInterval(counter); hangUp(); },

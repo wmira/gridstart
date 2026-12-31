@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Millions of real rows in a data grid</title>
+<meta name="description" content="Load millions of minutes of real trading from Binance into gridnext or gridstart, and see how long sorting, filtering, grouping and pivoting take on your own computer.">
+%icon%
+<link rel="stylesheet" href="demo.css">
+<header>
+  <div class="top">
+    <h1>Millions of real rows</h1>
+    <p>What was traded in every minute on Binance, in one grid with this page to itself.</p>
+    <nav><a href="gridnext.html">gridnext demo</a> <a href="gridstart.html">gridstart demo</a> <a href="./">Overview</a></nav>
+  </div>
+</header>
+<main id="panel">
+  <div class="tools">
+    <p id="hint"></p>
+    <div id="controls">
+      <label>Grid <select id="which"><option>gridnext</option><option>gridstart</option></select></label>
+      <label>Rows <select id="rows"><option value="1000000">1 million</option><option value="2000000">2 million</option><option value="3000000">3 million</option><option value="5000000">5 million</option></select></label>
+      <button type="button" id="load" class="main">Load the rows</button>
+      <button type="button" id="test" disabled>Run the test</button>
+    </div>
+  </div>
+  <div id="head">
+    <table class="lanes steps">
+      <thead><tr><th></th></tr></thead>
+      <tbody><tr><th>On screen after</th></tr><tr><th>Page stood still</th></tr></tbody>
+    </table>
+  </div>
+  <div id="grid"></div>
+  <p id="note" role="status"></p>
+</main>
+<script type="module" src="huge.js"></script>
+</html>
