@@ -9,7 +9,7 @@ type Numbers = 'time' | 'open' | 'high' | 'low' | 'close' | 'change' | 'trades' 
 const NUMBERS: Numbers[] = ['time', 'open', 'high', 'low', 'close', 'change', 'trades', 'traded'];
 
 const MINUTE = 60_000, AT_ONCE = 1000;
-/** The exchange takes 3,000 of these questions a minute from one address. This leaves room for the other examples. */
+/** The exchange takes 3,000 of these requests a minute from one address. This leaves room for the other examples. */
 const EVERY = 30, OPEN = 24;
 const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 
@@ -42,7 +42,7 @@ export async function history(rows: number, signal: AbortSignal, got: (bars: Bar
     got(bars);
   }
   const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
-  /** One question at a time, until there is enough. Several of these run at once. */
+  /** One request at a time, until there is enough. Several of these run at once. */
   async function worker(): Promise<void> {
     while (count + held < rows && !signal.aborted) {
       const at = asked++, pair = all[at % all.length], to = end - Math.floor(at / all.length) * AT_ONCE * MINUTE;

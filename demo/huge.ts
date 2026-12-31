@@ -98,7 +98,7 @@ const over = () => { location.search = String(new URLSearchParams({ grid: which.
 which.onchange = over;
 function hint(): void {
   const million = Number(many.value) / 1e6;
-  $('hint').textContent = `Loads ${million} million minutes of trading, about ${Math.round(million * 45)} MB, straight from Binance to your browser. The exchange allows so many questions a minute, so this takes at least ${Math.round(million * 30)} seconds.`;
+  $('hint').textContent = `Loads ${million} million minutes of trading, about ${Math.round(million * 45)} MB, straight from Binance to your browser. Binance limits how many API requests you can make per minute, so loading takes at least ${Math.round(million * 30)} seconds.`;
 }
 many.onchange = () => { if (loaded > 0) over(); else hint(); };
 hint();
