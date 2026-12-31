@@ -13,7 +13,7 @@ there are keep their names and what they do. Anything else needs a decision to o
 | ☑ | gridstart | "Not there yet" in the README named only some of what is missing | It links to the list below |
 | ☑ | both | Run in Firefox, and in Edge | All tests pass in Edge 159. In Firefox 162 all but the comparison with AG Grid do. Two bugs of gridstart came up and are fixed: pinned columns moved away in Firefox, and very tall tables were a pixel or two off |
 | ☐ | both | One try with a real screen reader | What browsers pass on to them is checked and put right: names, levels, open groups, selected rows, row numbers. Nobody has listened to it yet |
-| ☐ | both | Run the tests on every push | Set up, and the site waits for them. Done once they have passed on GitHub |
+| ☑ | both | Run the tests on every push | They run on GitHub, and the site is only published from `main` once they pass |
 
 ## gridstart
 
