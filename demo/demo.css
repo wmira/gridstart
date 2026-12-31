@@ -70,6 +70,16 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 1
 .lanes .strip { width: 60% }
 .lanes canvas { display: block; width: 100%; height: 30px; background: var(--asphalt-deep) }
 .lanes .num { min-width: 92px; font: 600 20px/1.2 var(--sign) }
+/* in place of the results until there are rows to test with, so that nothing moves */
+#head:has(#wait) { position: relative }
+#head:has(#wait:not([hidden])) .steps { visibility: hidden }
+#wait { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 8px; font-variant-numeric: tabular-nums }
+#wait[hidden] { display: none }
+#wait h2 { font: 600 24px/1.1 var(--sign) }
+#wait progress { appearance: none; display: block; width: 100%; height: 12px; border: 0; background: var(--line) }
+#wait progress::-webkit-progress-bar { background: var(--line) }
+#wait progress::-webkit-progress-value { background: var(--kerb) }
+#wait progress::-moz-progress-bar { background: var(--kerb) }
 .small { margin-top: 6px; font-size: 13px; color: #505a63 }
 #throttle:disabled { opacity: .5; cursor: default }
 #grid.drop { outline: 4px dashed var(--blue); outline-offset: -4px }

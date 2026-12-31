@@ -103,21 +103,30 @@ function hint(): void {
 many.onchange = () => { if (loaded > 0) over(); else hint(); };
 hint();
 
+/** How far the loading is, in `rows`, and how long the rest takes if it goes on like this. */
+function far(rows: number, began: number): void {
+  const left = ((performance.now() - began) * (rows - loaded)) / loaded / 1000;
+  $<HTMLProgressElement>('bar').value = loaded / rows;
+  $('far').textContent = `${whole.format(loaded)} of ${whole.format(rows)} rows${loaded >= rows / 20 && loaded < rows ? `, about ${whole.format(Math.ceil(left))} seconds left` : ''}.`;
+}
 load.onclick = async () => {
   if (loading) { loading.abort(); return; }
   if (loaded > 0) { over(); return; }
-  const stop = (loading = new AbortController()), began = performance.now();
+  const stop = (loading = new AbortController()), began = performance.now(), rows = Number(many.value);
+  far(rows, began);
+  $('wait').hidden = false;
   load.textContent = 'Stop';
   which.disabled = many.disabled = true;
   watch();
   let problem = '';
   const said = (more = '') => { note.textContent = `${whole.format(loaded)} rows in ${name} after ${whole.format((performance.now() - began) / 1000)} seconds. The page stood still for ${whole.format(gap)} ms at most.${more}`; };
   try {
-    await history(Number(many.value), stop.signal, (bars) => { runner.add(bars); loaded += bars.id.length; said(); }, (text) => { note.textContent = text; });
+    await history(rows, stop.signal, (bars) => { runner.add(bars); loaded += bars.id.length; said(); far(rows, began); }, (text) => { $('far').textContent = text; });
     await runner.shown();
   } catch (e) { stop.abort(); problem = ' Binance does not answer. Some countries and networks block it.'; }
   watching = false;
   loading = null;
+  $('wait').hidden = true;
   load.textContent = loaded > 0 ? 'Start over' : 'Load the rows';
   which.disabled = many.disabled = false;
   test.disabled = loaded === 0;

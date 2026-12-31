@@ -28,6 +28,11 @@
       <thead><tr><th></th></tr></thead>
       <tbody><tr><th>On screen after</th></tr><tr><th>Page stood still</th></tr></tbody>
     </table>
+    <div id="wait" hidden>
+      <h2>Loading data, please wait</h2>
+      <progress id="bar" max="1" value="0" aria-label="Rows loaded"></progress>
+      <p><span id="far"></span> You can run the test when all rows are in.</p>
+    </div>
   </div>
   <div id="grid"></div>
   <p id="note" role="status"></p>
