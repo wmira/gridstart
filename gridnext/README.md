@@ -1,11 +1,12 @@
 # gridnext
 
 A data grid with an API of its own, beside [gridstart](../README.md), which has AG Grid's. A worker keeps the rows,
-sorts, filters, groups and adds them up, and sends the page only what is on screen. The page draws that on a canvas. So
-the page has its time for itself, however much the data moves. TypeScript, no dependencies, 70 KB gzipped for the page
+sorts, filters, groups and adds them up, and sends the page only what is on screen. The page shows that as HTML. So
+the page keeps most of its time for itself, however much the data moves. TypeScript, no dependencies, 73 KB gzipped for the page
 and 24 KB for the worker.
 
 **[Try the demo](https://wmira.github.io/gridstart/gridnext.html)**, with both grids next to each other on your own computer.
+How much of the code the tests run is on the [coverage page](https://wmira.github.io/gridstart/coverage.html#gridnext).
 
 ```ts
 import { createGrid } from 'gridnext';
@@ -34,7 +35,7 @@ The element needs a height.
 | | gridstart | gridnext |
 |---|---|---|
 | API | AG Grid's, so that a page can change over | its own, smaller |
-| Cells | HTML, with your components and CSS | drawn, and HTML in the columns that ask for it |
+| Cells | HTML, with your components and CSS | HTML, with your CSS and your own elements in the columns that ask for it, or all drawn on a canvas |
 | Rows | on the page, as your objects | in a worker, by column |
 | Callbacks for sorting, filters, totals | anywhere on the page | in a worker of yours |
 | Rows of different heights, Excel styles, rich set filters | yes | no |
@@ -70,10 +71,19 @@ closed), `format`, `color`, `back`, `wrap`, `flash`, `tip`, `total` and `totals`
 and hide them. `sort: false`, `filter: false` and `group: false` keep them from doing those by a column.
 
 `cell: (el, value, key) => { … }` fills an element for each cell in view, for buttons, bars or pictures. Those cells cost
-what HTML costs; the others are drawn.
+more than the others, as each is placed on its own.
 
 Editing takes `edit: true`. `parse` reads what was typed, `check` says what is wrong with it, `choices` is a list to choose from, `long` a box with several
 lines, and `editor` one of yours. With `spread` a total can be edited too, and says how its rows share it: `ratio`, `even`, `add` or `set`.
+
+## HTML or canvas
+
+Cells are HTML if you say nothing. Rows have their key in `data-key` and cells the name of their column in `data-column`, for CSS and
+for tests: `[data-key="AAPL"] [data-column="price"]`. Only rows and columns on screen have elements, and scrolling uses them again for
+others, so look them up each time. Colours that depend on the data are better in `row`, `color` and `back`.
+
+With `body: 'canvas'` they are drawn on a canvas. It looks and works the same, and scrolling takes the page less time, which shows on
+large screens. In exchange the cells are no elements. It is chosen when the grid is made.
 
 ## Around it
 
@@ -135,39 +145,43 @@ text. The worker has to come from the page's own site.
 - Groups at the top change places without sliding.
 - With rows from a server, there are no total lines in groups, no moving of rows and no sharing out of totals.
 - A pivot column whose name starts with a minus cannot be sorted by reliably.
-- Cells on a canvas are not elements. What is in the chosen cell is said to screen readers, and headers are marked up for them,
-  but no real screen reader has been tried. A browser's own search does not find text in the rows.
+- A browser's own search only finds text in rows that are on screen, and none in rows on a canvas. `search` looks through all.
+- Headers, rows and cells are marked up for screen readers, and what is in the chosen cell is said to them, but no real screen reader has
+  been tried. On a canvas, only the headers and the chosen cell are there for them.
+- With many `cell` columns on a 4K screen, fast scrolling falls below 60 fps.
 - It has only been run in Chrome.
 
 ## Speed
 
 100,000 rows of 100 columns with 50,000 changes a second, in headless Chrome at 1600 × 900, one run of
-`node gridnext/bench/run.mjs gridnext:100000:100:normal,gridstart:100000:100:normal`:
+`node gridnext/bench/run.mjs gridstart:100000:100:normal,gridnext:100000:100:normal,canvas:100000:100:normal`:
 
-| | gridstart | gridnext |
-|---|---|---|
-| Page busy, standing still | 43% | 8% |
-| Page busy, scrolling down | 68% | 13% |
-| Page busy, scrolling sideways | 78% | 16% |
-| Sorted: on screen after | 58 ms | 34 ms |
-| Sorted: page stood still for | 47 ms | 7 ms |
-| Grouped: on screen after | 171 ms | 70 ms |
-| Grouped: page stood still for | 166 ms | 18 ms |
-| Made and first shown after | 505 ms | 518 ms |
+| | gridstart | gridnext | gridnext on a canvas |
+|---|---|---|---|
+| Page busy, standing still | 49% | 9% | 8% |
+| Page busy, scrolling down | 76% | 27% | 15% |
+| Page busy, scrolling sideways | 83% | 24% | 16% |
+| Sorted: on screen after | 61 ms | 37 ms | 39 ms |
+| Sorted: page stood still for | 51 ms | 6 ms | 6 ms |
+| Grouped: on screen after | 205 ms | 79 ms | 79 ms |
+| Grouped: page stood still for | 201 ms | 16 ms | 15 ms |
+| Made and first shown after | 524 ms | 719 ms | 570 ms |
 
-Both hold 60 fps. gridnext's worker is busy 4% on top. On a 4K window, gridnext's page is busy 48% scrolling down and 66% sideways, still at 60 fps.
+All hold 60 fps. gridnext's worker is busy 5% on top. On a 4K window with 50 columns, scrolling down keeps gridnext's page busy 68% of the time, or 48% on a
+canvas, still at 60 fps.
 
-It is not quicker at everything. Rows have to be copied to the worker, so with ten columns loading, a sort or a new
-grouping can take gridnext longer to show than gridstart. The page goes on meanwhile. The demo shows both.
+It is not quicker at everything. Rows have to be copied to the worker, so the first rows can take longer to show, and so can a sort or a new
+grouping of few columns. The page goes on meanwhile. The demo shows both.
 
-Memory with one column sorted, after a full garbage collection, one run of `node gridnext/bench/memory.mjs`:
+Memory with one column sorted, after a full garbage collection, on the page and in the worker, one run of `node gridnext/bench/memory.mjs`:
 
-| | gridstart, with the page's rows | gridnext |
-|---|---|---|
-| 100,000 rows, 50 columns | 223 MB | 48 MB |
-| 1,000,000 rows, 10 columns | 297 MB | 149 MB |
+| | AG Grid Community, with the page's rows | gridstart, with the page's rows | gridnext |
+|---|---|---|---|
+| 100,000 rows, 50 columns | 236 MB | 223 MB | 51 MB |
+| 1,000,000 rows, 10 columns | 408 MB | 297 MB | 151 MB |
 
-gridstart uses the objects the page has anyway: without them it is 13 MB and 102 MB. A page that keeps its own rows next to gridnext has both.
+The first two use the objects the page has anyway. Without those, AG Grid takes 26 and 213 MB, and gridstart 13 and 102 MB. A page that keeps its own
+rows next to gridnext has both. What the browser needs to paint is not in these numbers.
 
 ## Working on it
 
@@ -180,10 +194,11 @@ npm run test:next    # everything below, at the same time, in under a minute
 | `src/core.ts` | Rows by column, on gridstart's `src/engine.ts`. Knows nothing of the page |
 | `src/serve.ts`, `src/worker.ts`, `src/remote.ts` | What the page and the worker tell each other, and a server in the worker's place |
 | `src/index.ts` | Options, methods, and what is drawn when |
-| `src/paint.ts`, `src/layer.ts`, `src/columns.ts`, `src/theme.ts` | The canvas, what is HTML over it, where columns are, and how it all looks |
+| `src/rows.ts`, `src/paint.ts` | The cells as HTML and on a canvas |
+| `src/layer.ts`, `src/columns.ts`, `src/theme.ts` | What lies over the cells, where columns are, and how it all looks |
 | `src/head.ts`, `src/filter.ts`, `src/menu.ts`, `src/panel.ts`, `src/drag.ts` | Titles, filters, menus, panels and dragging |
 | `src/hand.ts`, `src/clip.ts`, `src/save.ts` | Choosing and editing cells, copying and undoing, CSV and Excel |
 | `test/core.ts`, `test/features.ts`, `test/bits.ts` | Random changes against simple ways to do the same. `SEED=2` tries others |
-| `test/paint.ts` | Drawing what changed against drawing everything |
+| `test/rows.ts`, `test/paint.ts` | Showing what changed against showing everything anew, as HTML and on a canvas |
 | `test/page.mjs`, `test/parts.mjs` | A grid in headless Chrome, with real keys and clicks |
-| `bench/` | Speed and memory, next to gridstart |
+| `bench/` | Speed next to gridstart, and memory next to gridstart and AG Grid Community |

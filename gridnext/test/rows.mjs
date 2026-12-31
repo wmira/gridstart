@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { launch, serve } from '../../scripts/chrome.mjs';
 
 const root = new URL('../..', import.meta.url), out = 'gridnext/bench/dist/rows';
-const built = spawnSync(process.platform === 'win32' ? 'bun.exe' : 'bun', ['build', './gridnext/test/rows.ts', '--target', 'browser', '--outdir', `./${out}`], { cwd: root, encoding: 'utf8' });
+const built = spawnSync(process.platform === 'win32' ? 'bun.exe' : 'bun', ['build', './gridnext/test/rows.ts', '--target', 'browser', '--outdir', `./${out}`, ...(process.env.COVERAGE ? ['--sourcemap=inline'] : [])], { cwd: root, encoding: 'utf8' });
 if (built.status !== 0) throw new Error(built.stderr);
 const server = await serve({
   '/': ['text/html', () => '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>body{margin:0}</style><script type="module" src="/page.js"></script>'],

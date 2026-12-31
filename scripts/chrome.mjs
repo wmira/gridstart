@@ -54,12 +54,14 @@ export async function launch() {
     const waiting = new Map(), errors = [], logs = [];
     ws.onmessage = ({ data }) => {
       const m = JSON.parse(data);
-      if (m.id) { waiting.get(m.id)(m); waiting.delete(m.id); }
+      if (m.method === 'Target.attachedToTarget') meet(m.params.sessionId);
+      else if (m.sessionId && !m.id) return;
+      else if (m.id) { waiting.get(m.id)(m); waiting.delete(m.id); }
       else if (m.method === 'Runtime.bindingCalled') pass(JSON.parse(m.params.payload));
       else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
       else if (m.method === 'Runtime.consoleAPICalled') (m.params.type === 'error' ? errors : logs).push(m.params.args.map((a) => a.value ?? a.description).join(' '));
     };
-    const send = (method, params = {}) => new Promise((ok) => { waiting.set(++next, ok); ws.send(JSON.stringify({ id: next, method, params })); });
+    const send = (method, params = {}, sessionId = undefined) => new Promise((ok) => { waiting.set(++next, ok); ws.send(JSON.stringify({ id: next, method, params, sessionId })); });
     const evaluate = async (expression) => {
       const { result } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
       if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
@@ -75,13 +77,22 @@ export async function launch() {
     await send('Runtime.enable');
     await send('Performance.enable');
     let count = async () => {};
+    const workers = [];
+    const startCounting = async (session) => { await send('Profiler.enable', {}, session); await send('Profiler.startPreciseCoverage', { callCount: true, detailed: true }, session); };
+    /** A new worker waits until this is done, so that nothing of its start is missed. */
+    const meet = async (session) => { workers.push(session); if (process.env.COVERAGE) await startCounting(session); await send('Runtime.runIfWaitingForDebugger', {}, session); };
+    /** From now on `workers` has a session for each worker that starts, as the last argument of `send`. */
+    const meetWorkers = () => send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
     if (process.env.COVERAGE) {
-      await send('Profiler.enable');
-      await send('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+      await startCounting();
+      await meetWorkers();
       count = async () => {
         counted.delete(count);
-        const { result } = (await send('Profiler.takePreciseCoverage')).result;
-        for (const s of result) if (s.url.endsWith('/page.js')) keep(process.env.COVERAGE, await (await fetch(s.url)).text(), s.functions);
+        for (const session of [undefined, ...workers]) {
+          // a worker that the page has ended has nothing to say any more
+          const { result } = await send('Profiler.takePreciseCoverage', {}, session);
+          for (const s of result?.result ?? []) if (/\/(page|worker)\.js$/.test(s.url)) keep(process.env.COVERAGE, await (await fetch(s.url)).text(), s.functions);
+        }
       };
       counted.add(count);
       await send('Page.navigate', { url });
@@ -95,7 +106,7 @@ export async function launch() {
       }
     };
     const close = async () => { await count(); ws.close(); await browser('Target.closeTarget', { targetId }); };
-    return { evaluate, metrics, ready, close, send, takeInput, errors, logs };
+    return { evaluate, metrics, ready, close, send, takeInput, meetWorkers, workers, errors, logs };
   }
 
   async function close() {

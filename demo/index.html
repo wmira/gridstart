@@ -26,7 +26,7 @@
     </section>
     <section>
       <h2>gridnext</h2>
-      <p>Has a smaller API of its own. A worker keeps the rows and a canvas draws them, so your page has its time for itself.</p>
+      <p>Has a smaller API of its own. A worker keeps the rows and hands the page only those on screen, so your page has its time for itself.</p>
       <p class="go"><a class="main" href="gridnext.html">Open the gridnext demo</a> <a href="gridnext.html#side">Compare the two</a></p>
     </section>
   </div>
@@ -47,7 +47,7 @@
       <thead><tr><td></td><th scope="col">gridstart</th><th scope="col">gridnext</th></tr></thead>
       <tbody>
         <tr><th scope="row">Take it when</th><td>your page already uses AG Grid’s API</td><td>you start something new, or the page has little time to spare</td></tr>
-        <tr><th scope="row">Cells</th><td>HTML, with your components and CSS</td><td>drawn, and HTML in the columns that ask for it</td></tr>
+        <tr><th scope="row">Cells</th><td>HTML, with your components and CSS</td><td>HTML, with your CSS, or drawn on a canvas if you ask for it</td></tr>
         <tr><th scope="row">Rows</th><td>your own objects, on the page</td><td>in a worker, by column</td></tr>
         <tr><th scope="row">What it lacks</th><td>formulas and the rich select editor, among others</td><td>rows of different heights, Excel styles and set filters with trees, among others</td></tr>
       </tbody>
@@ -60,11 +60,11 @@
     <div class="wide"><table>
       <thead><tr><td></td><th scope="col">gridstart</th><th scope="col">gridnext</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Page busy while scrolling down</th><td>68%</td><td>13%</td></tr>
-        <tr><th scope="row">Page busy while scrolling sideways</th><td>78%</td><td>16%</td></tr>
-        <tr><th scope="row">Page stands still for a sort</th><td>47 ms</td><td>7 ms</td></tr>
-        <tr><th scope="row">Page stands still for a new grouping</th><td>166 ms</td><td>18 ms</td></tr>
-        <tr><th scope="row">First rows on screen after</th><td>505 ms</td><td>518 ms</td></tr>
+        <tr><th scope="row">Page busy while scrolling down</th><td>76%</td><td>27%</td></tr>
+        <tr><th scope="row">Page busy while scrolling sideways</th><td>83%</td><td>24%</td></tr>
+        <tr><th scope="row">Page stands still for a sort</th><td>51 ms</td><td>6 ms</td></tr>
+        <tr><th scope="row">Page stands still for a new grouping</th><td>201 ms</td><td>16 ms</td></tr>
+        <tr><th scope="row">First rows on screen after</th><td>524 ms</td><td>719 ms</td></tr>
       </tbody>
     </table></div>
     <p>There is also a <a href="gridstart.html#race">race between gridstart and AG Grid Community</a>, which runs on your computer too.</p>

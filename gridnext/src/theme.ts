@@ -1,4 +1,4 @@
-/** How a grid looks. A canvas gets it as it is, and what is HTML as variables. */
+/** How a grid looks. What is HTML gets it as variables, and a canvas as it is. */
 export interface Theme {
   /** Which scrollbars and boxes the browser has. */
   scheme: 'light' | 'dark';

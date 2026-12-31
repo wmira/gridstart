@@ -1,4 +1,4 @@
-/** What is HTML in the body of a grid: cells made by the page, details, marks around cells, and the editor. It moves in the same frame as the canvas below it. */
+/** What is HTML in the body of a grid: cells made by the page, details, marks around cells, and the editor. It moves in the same frame as the cells. */
 import { isDetail } from '../../src/engine';
 import type { Columns, Side, Spot } from './columns';
 import type { Frame } from './core';

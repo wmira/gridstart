@@ -1,22 +1,30 @@
 /**
- * Which of the code in src/ the tests run, as V8 counts it.
- *   node scripts/coverage.mjs            runs every suite and writes coverage.json
- *   node scripts/coverage.mjs --report   only adds up what suites run with COVERAGE=<folder> left in that folder
+ * Which of the code of each grid its own tests run, as V8 counts it.
+ *   node scripts/coverage.mjs                      runs every suite and writes coverage.json
+ *   node scripts/coverage.mjs gridnext             only the suites of that grid, and leaves the other as it is in coverage.json
+ *   node scripts/coverage.mjs gridnext --report    only adds up what its suites run with COVERAGE=<folder> left in that folder
  * What ran in a bundle is traced back to the source through its source map. `lines` are the lines of code of which any part ran,
  * `code` is the share of all their parts that did, which also sees the half of a condition that never came up.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = new URL('..', import.meta.url);
+/** Where the code of each grid is, and what tests it. What gridnext uses of gridstart's code is counted with gridstart, by gridstart's tests. */
+const GRIDS = {
+  gridstart: { src: 'src/', suites: [['scripts/coverage-engine.mjs'], ['test/parity/run.mjs'], ['test/parity/enterprise.mjs']] },
+  gridnext: { src: 'gridnext/src/', suites: [['scripts/coverage-next.mjs'], ...['page', 'parts', 'rows'].map((t) => [`gridnext/test/${t}.mjs`]), ['gridnext/test/parts.mjs', { BODY: 'canvas' }]] },
+};
 
+/** Our files by what is in them: how a source map names them depends on where its bundle is, and both grids have a src/theme.ts. */
+const OURS = new Map(Object.values(GRIDS).flatMap(({ src }) => readdirSync(new URL(src, root)).filter((f) => f.endsWith('.ts')).map((f) => [readFileSync(new URL(src + f, root), 'utf8'), src + f])));
 const DIGITS = new Map([...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'].map((x, i) => [x, i]));
 /** The parts of our own files that a source map knows, as [line, column] of the bundle and "line:column" of the source. Of other files it only passes the numbers. */
-function* partsOf({ sources, mappings }) {
-  const ours = sources.map((s) => s.replaceAll("\\", "/").match(/(?:^|\/)(src\/\w+\.ts)$/)?.[1] ?? null);
+function* partsOf({ sourcesContent, mappings }) {
+  const ours = sourcesContent.map((text) => OURS.get(text) ?? null);
   let source = 0, line = 0, column = 0;
   for (const [row, segments] of mappings.split(';').entries()) {
     let at = 0;
@@ -58,11 +66,20 @@ export function keep(folder, text, functions) {
   writeFileSync(join(folder, `${process.pid}-${++written}.json`), JSON.stringify(ran(text, JSON.parse(Buffer.from(text.slice(text.lastIndexOf('base64,') + 7).trim(), 'base64').toString()), functions)));
 }
 
-/** Adds up what all the suites ran. */
-function report(folder) {
+/** Runs a bundle made for node, and keeps what ran of it. Tells whether it went well. */
+export async function runCounted(made, args = [], out = 'ignore') {
+  const cwd = fileURLToPath(root), dir = mkdtempSync(join(tmpdir(), 'gridstart-v8-')), text = readFileSync(join(cwd, made), 'utf8');
+  const code = await new Promise((ok) => { spawn('node', [made, ...args], { cwd, env: { ...process.env, NODE_V8_COVERAGE: dir }, stdio: ['ignore', out, 'inherit'] }).on('exit', ok); });
+  for (const f of readdirSync(dir)) for (const s of JSON.parse(readFileSync(join(dir, f), 'utf8')).result) if (s.url.endsWith(`/${made}`)) keep(process.env.COVERAGE, text, s.functions);
+  return code === 0;
+}
+
+/** Adds up what all the suites ran of the code in a folder. */
+function report(folder, src) {
   const all = {};
   for (const f of readdirSync(folder).filter((x) => x.endsWith('.json')))
     for (const [file, parts] of Object.entries(JSON.parse(readFileSync(join(folder, f), 'utf8')))) {
+      if (!file.startsWith(src)) continue;
       const sum = (all[file] ??= {});
       for (const place in parts) sum[place] ||= parts[place];
     }
@@ -83,23 +100,26 @@ function report(folder) {
 const share = (a, b) => `${((a / b) * 100).toFixed(1)}%`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const only = process.argv.includes('--report');
-  const folder = process.env.COVERAGE ?? mkdtempSync(join(tmpdir(), 'gridstart-coverage-'));
-  if (!only) {
-    const env = { ...process.env, COVERAGE: folder };
-    const run = (...args) => new Promise((ok) => {
-      spawn('node', args, { cwd: fileURLToPath(root), env, stdio: ['ignore', 'inherit', 'inherit'] }).on('exit', (code) => {
-        if (code !== 0) console.log(`failed: node ${args.join(' ')}`);
-        ok(code === 0);
+  const only = process.argv.includes('--report'), named = process.argv.slice(2).filter((x) => x in GRIDS), made = new URL('coverage.json', root);
+  const all = existsSync(made) ? JSON.parse(readFileSync(made, 'utf8')) : {};
+  for (const grid of named.length > 0 ? named : Object.keys(GRIDS)) {
+    const { src, suites } = GRIDS[grid], folder = process.env.COVERAGE ?? mkdtempSync(join(tmpdir(), `${grid}-coverage-`));
+    if (!only) {
+      const run = ([file, env = {}]) => new Promise((ok) => {
+        spawn('node', [file], { cwd: fileURLToPath(root), env: { ...process.env, COVERAGE: folder, ...env }, stdio: ['ignore', 'inherit', 'inherit'] }).on('exit', (code) => {
+          if (code !== 0) console.log(`failed: node ${file}`);
+          ok(code === 0);
+        });
       });
-    });
-    const parts = ['scripts/coverage-engine.mjs', 'test/parity/run.mjs', 'test/parity/enterprise.mjs'];
-    const went = await Promise.all(parts.map((x) => run(x)));
-    // some runs look at what is there for a moment only, which goes wrong now and then while the others keep the computer busy
-    for (const x of parts.filter((_, i) => !went[i])) if (!(await run(x))) process.exitCode = 1;
+      const went = await Promise.all(suites.map(run));
+      // some runs look at what is there for a moment only, which goes wrong now and then while the others keep the computer busy
+      for (const x of suites.filter((_, i) => !went[i])) if (!(await run(x))) process.exitCode = 1;
+    }
+    const { files, total } = report(folder, src);
+    for (const f of [...files, total]) console.log((f === total ? `all of ${grid}` : f.file).padEnd(28), share(f.linesRun, f.lines).padStart(7), share(f.codeRun, f.code).padStart(7), String(f.lines).padStart(7));
+    const [commit, date] = execFileSync('git', ['log', '-1', '--format=%h %cs', '--', src], { cwd: root, encoding: 'utf8' }).trim().split(' ');
+    all[grid] = { commit, date, total, files };
   }
-  const { files, total } = report(folder);
-  for (const f of [...files, total]) console.log(f.file.padEnd(28), share(f.linesRun, f.lines).padStart(7), share(f.codeRun, f.code).padStart(7), String(f.lines).padStart(7));
-  const [commit, date] = execFileSync('git', ['log', '-1', '--format=%h %cs', '--', 'src'], { cwd: root, encoding: 'utf8' }).trim().split(' ');
-  if (process.exitCode !== 1) writeFileSync(new URL('coverage.json', root), `{"commit":"${commit}","date":"${date}","total":${JSON.stringify(total)},"files":[\n${files.map((f) => JSON.stringify(f)).join(',\n')}\n]}\n`);
+  const written = Object.keys(GRIDS).filter((g) => all[g]).map((g) => { const { files, ...rest } = all[g]; return `"${g}":${JSON.stringify(rest).slice(0, -1)},"files":[\n${files.map((f) => JSON.stringify(f)).join(',\n')}\n]}`; });
+  if (process.exitCode !== 1) writeFileSync(made, `{${written.join(',\n')}}\n`);
 }

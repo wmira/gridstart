@@ -59,6 +59,6 @@ function pack(name, { from, entries, description, keywords, readme }) {
 pack('gridstart', { from: 'src', entries: ['index'], readme: 'README.md', description: 'A data grid that takes AG Grid options, made for rows that keep changing.', keywords: ['grid', 'datagrid', 'table', 'pivot', 'spreadsheet'] });
 // the default values of the theme are AG Grid Community's
 copyFileSync(at('THIRD-PARTY.md'), at('dist/gridstart/THIRD-PARTY.md'));
-pack('gridnext', { from: 'gridnext/src', entries: ['index', 'worker', 'serve'], readme: 'gridnext/README.md', description: 'A data grid that keeps rows in a worker and draws on a canvas, so the page has its time for itself.', keywords: ['grid', 'datagrid', 'table', 'canvas', 'worker', 'pivot'] });
+pack('gridnext', { from: 'gridnext/src', entries: ['index', 'worker', 'serve'], readme: 'gridnext/README.md', description: 'A data grid that keeps rows in a worker and gets only what is on screen, so the page has its time for itself.', keywords: ['grid', 'datagrid', 'table', 'canvas', 'worker', 'pivot'] });
 rmSync(at('dist/types/'), { recursive: true });
 console.log(`built dist/gridstart and dist/gridnext ${version}`);

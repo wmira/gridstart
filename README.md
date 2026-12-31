@@ -6,10 +6,10 @@ Early work on an open-source, AG Grid compatible data grid. Live updates come fi
 features AG Grid keeps for Enterprise. TypeScript, no dependencies, 225 KB gzipped.
 
 **[Try the demo](https://wmira.github.io/gridstart/gridstart.html)**: 100,000 live rows, the Binance exchange as it trades, a race against AG Grid Community, a million-row pivot, and a place to paste your own grid options and see whether they work.
-**[Test coverage](https://wmira.github.io/gridstart/coverage.html)**, file by file.
+**[Test coverage](https://wmira.github.io/gridstart/coverage.html)** of both grids, file by file.
 
 For new pages that need no AG Grid API there is **[gridnext](gridnext/README.md)**, a second grid on the same engine. It keeps the rows in a
-worker and draws on a canvas, which leaves the page far more time. [Try it here](https://wmira.github.io/gridstart/gridnext.html).
+worker and sends the page only what is on screen, which leaves the page far more time. [Try it here](https://wmira.github.io/gridstart/gridnext.html).
 
 ```ts
 import { createGrid } from 'gridstart';
@@ -267,7 +267,7 @@ Compared with Enterprise:
 npm install
 npm test             # engine, then page code in headless Chrome; a few minutes
 node test/parity/enterprise.mjs   # against Enterprise, see below; skips itself without it
-npm run coverage     # which code all of these run, into coverage.json, which the demo's coverage page shows
+npm run coverage     # which code the tests of both grids run, into coverage.json, which the coverage page shows
 npm run test:next    # gridnext
 npm run typecheck
 npm run build        # both packages, into dist/
@@ -361,6 +361,8 @@ What the grids keep in memory next to the page's own rows of 10 columns, after a
 | AG Grid Community | 25 MB | 216 MB |
 | gridstart | 11 MB | 88 MB |
 | gridstart, two group levels with 6 totals | 15 MB | 131 MB |
+
+`node gridnext/bench/memory.mjs` does the same with gridnext as well, see [its README](gridnext/README.md#speed).
 
 Sorting by a column adds about 17 MB per million rows in gridstart. Filtering and scrolling add little, and `destroy()` gives it all back.
 
