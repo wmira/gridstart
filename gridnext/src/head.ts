@@ -44,6 +44,7 @@ export class Head {
 
   constructor(private readonly w: HeadWork, private readonly finding: boolean) {
     this.el.setAttribute('role', 'row');
+    this.el.setAttribute('aria-rowindex', '1');
     this.parts.forEach((p, i) => { p.append(this.inner[i]); this.el.append(p); });
     this.mark.hidden = true;
     this.mark.style.position = 'absolute';
@@ -113,6 +114,8 @@ export class Head {
           if (side === null) this.wide.set(el, [x, wide]); else this.wide.delete(el);
           text(el.children[1], can ? (shut ? '▸' : '▾') : '');
           if (can) el.setAttribute('aria-expanded', String(!shut));
+          el.setAttribute('aria-colindex', String(i + 1));
+          el.setAttribute('aria-colspan', String(j - i));
           at(el, x, level * over, wide, over);
           overs.set(key, el);
         }

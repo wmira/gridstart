@@ -4,7 +4,7 @@
  */
 import { isDetail } from '../../src/engine';
 import type { Columns, Side, Spot } from './columns';
-import { STUB, type Frame } from './core';
+import { STUB, type Frame, type GroupLine } from './core';
 import { make, type Fill } from './layer';
 import { Body, STEPS, type Scene } from './paint';
 import type { Theme } from './theme';
@@ -12,12 +12,24 @@ import type { Theme } from './theme';
 interface Value { el: HTMLElement; /** What changes in it: its text, or the box of a mark. */ text: Text | null; sign: Text | null; box: HTMLElement | null; mode: string; lane: number; column: number; x: number; width: number; back: string; color: string;
   /** What the page fills in it. As a page may only change what it once made there, it is always of the same column. */
   own: { el: HTMLElement; column: number; key: string | null; value: any } | null }
+/** How deep a line is among the groups, from 1 on, or nothing without groups. */
+function levelOf(frame: Frame, i: number, group: GroupLine | null): number | '' {
+  if (group) return group.level + 1;
+  if (frame.parents === null) return '';
+  const p = frame.parents[i];
+  if (p < 0) return 1;
+  const over = p >= frame.first ? frame.groups[p - frame.first] : frame.outer.find((o) => o.at === p)?.group;
+  return over ? over.level + 2 : '';
+}
+
 interface Row {
   /** Has everything in it looked at again. */
   stale: boolean;
   /** Which row of the data or which group it shows, as frames number them. */
   id: number;
   line: number; key: string | null; kind: string; look: string; y: number;
+  /** What screen readers are told of it: where it is, how deep, whether it is open and whether it is selected. */
+  told: string;
   /** One for the part that scrolls sideways, and one for each side. */
   els: (HTMLElement | null)[];
   values: any[]; levels: number[];
@@ -167,11 +179,11 @@ export class Rows extends Body {
     const { columns, theme } = this, i = line - frame.first, detail = isDetail(frame.lines[i]), key = detail ? null : frame.keys[i], group = frame.groups[i] ?? null, waits = !detail && frame.lines[i] >= STUB;
     let row = this.rows.get(line);
     if (row === undefined) {
-      row = this.pool.pop() ?? { stale: true, id: NaN, line, key: null, kind: '', look: '', y: NaN, els: [null, null, null], values: [], levels: [], cells: [], spare: [] };
+      row = this.pool.pop() ?? { stale: true, id: NaN, line, key: null, kind: '', look: '', y: NaN, told: '', els: [null, null, null], values: [], levels: [], cells: [], spare: [] };
       if (row.line < 0) for (const el of row.els) if (el) el.hidden = false;
       this.rows.set(line, row);
     }
-    if (row.line !== line) { row.line = line; for (const el of row.els) el?.setAttribute('aria-rowindex', String(line + 2)); }
+    row.line = line;
     row.id = frame.lines[i];
     const { back, color } = detail ? { back: theme.back, color: '' } : this.lookOf(frame, i, line), under = !detail || i + 1 >= frame.lines.length || frame.lines[i + 1] !== frame.lines[i];
     const look = `${back}|${color}|${under}`, kind = detail ? 'detail' : waits ? 'waits' : group ? (group.leaf ? 'leaf' : 'group') : 'row', other = row.stale || row.kind !== kind, rowKey = key !== row.key;
@@ -179,7 +191,6 @@ export class Rows extends Body {
     for (let n = 0; n < 3; n++) if (row.els[n] === null && (n === 0 ? spot.right > spot.left : n === 1 ? spot.left > 0 : spot.right < spot.width)) {
       const el = row.els[n] = make('gn-line');
       el.setAttribute('role', 'row');
-      el.setAttribute('aria-rowindex', String(line + 2));
       this.runs[n].append(el);
       row.y = NaN;
       made = true;
@@ -187,6 +198,12 @@ export class Rows extends Body {
     this.move(row);
     if (made || look !== row.look) { row.look = look; for (const el of row.els) if (el) { el.style.backgroundColor = back; el.style.color = color; el.classList.toggle('gn-open', !under); } }
     if (made || other) for (const el of row.els) el?.classList.toggle('gn-group', kind === 'group');
+    const told = `${this.place(line)}|${levelOf(frame, i, group)}|${group && !group.leaf && !group.foot ? group.open : ''}|${frame.picked ? frame.picked[i] === 1 : ''}`;
+    if (made || told !== row.told) {
+      row.told = told;
+      const says = told.split('|');
+      for (const el of row.els) if (el) ['aria-rowindex', 'aria-level', 'aria-expanded', 'aria-selected'].forEach((name, n) => { if (says[n] === '') el.removeAttribute(name); else el.setAttribute(name, says[n]); });
+    }
     if (made || rowKey) for (const el of row.els) if (el) { if (key === null) delete el.dataset.key; else el.dataset.key = key; }
     row.key = key;
     row.kind = kind;

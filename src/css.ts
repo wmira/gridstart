@@ -114,6 +114,8 @@ export const CSS = `
 .gridstart.gridstart .ag-grid-pinned-right-cells .ag-header-cell-resize{right:auto;left:-3px}
 .gridstart.gridstart .ag-tab-guard{position:absolute;width:0;height:0;outline:0}
 .gridstart.gridstart .ag-row{display:flex;position:absolute;left:0;top:0;width:100%;transition:none;contain:strict}
+/* Firefox forgets to stick what is in elements that it lays out by themselves, as it does with all of these together */
+@supports (-moz-appearance:none){.gridstart.gridstart .ag-row{contain:layout paint style}}
 .gridstart.gridstart .ag-cell{display:block;position:absolute;top:0;height:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gridstart.gridstart .ag-cell-wrapper{display:flex;align-items:center;gap:4px;width:auto;height:100%}
 /* in line with the text of other cells, which stays at the top of a high row */
@@ -327,10 +329,10 @@ export const CSS = `
 :where(.gridstart .ag-row){background-color:var(--ag-data-background-color);color:var(--ag-cell-text-color);font-family:var(--ag-cell-font-family);font-size:var(--ag-cell-font-size);font-weight:var(--ag-cell-font-weight)}
 :where(.gridstart .ag-row)::after{content:"";position:absolute;left:0;right:0;bottom:0;z-index:2;height:0;border-bottom:var(--ag-row-border);pointer-events:none}
 :where(.gridstart .ag-row-odd){background-color:var(--ag-odd-row-background-color)}
-:where(.gridstart .ag-row:hover){background-image:linear-gradient(var(--ag-row-hover-color),var(--ag-row-hover-color))}
+:where(.gridstart.gs-hover .ag-row:hover){background-image:linear-gradient(var(--ag-row-hover-color),var(--ag-row-hover-color))}
 :where(.gridstart.ag-selectable){user-select:text}
 :where(.gridstart .ag-row-selected){background-image:linear-gradient(var(--ag-selected-row-background-color),var(--ag-selected-row-background-color))}
-:where(.gridstart .ag-row-selected:hover){background-image:linear-gradient(var(--ag-row-hover-color),var(--ag-row-hover-color)),linear-gradient(var(--ag-selected-row-background-color),var(--ag-selected-row-background-color))}
+:where(.gridstart.gs-hover .ag-row-selected:hover){background-image:linear-gradient(var(--ag-row-hover-color),var(--ag-row-hover-color)),linear-gradient(var(--ag-selected-row-background-color),var(--ag-selected-row-background-color))}
 :where(.gridstart .ag-cell:focus-visible){outline:2px solid var(--ag-accent-color);outline-offset:-2px}
 :where(.gridstart .ag-header-row){background-color:inherit}
 :where(.gridstart .ag-grid-pinned-top-rows-container,.gridstart .ag-grid-pinned-bottom-rows-container){background:var(--gs-bg)}

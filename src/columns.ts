@@ -9,7 +9,7 @@ export const AUTO_COLUMN = 'ag-Grid-AutoColumn';
 export const SELECTION_COLUMN = 'ag-Grid-SelectionColumn';
 export type DataType = 'number' | 'text' | 'boolean' | 'date' | 'dateString' | 'object' | null;
 
-const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass headerTooltip context valueGetter valueFormatter
+const COL_KEYS = new Set(`unSortIcon colId field type cellDataType headerName headerClass headerTooltip context valueGetter valueFormatter
   valueSetter keyCreator equals refData cellRenderer cellRendererParams cellRendererSelector loadingCellRenderer loadingCellRendererParams loadingCellRendererSelector cellClass cellClassRules cellStyle hide initialHide width
   initialWidth minWidth maxWidth flex initialFlex suppressSizeToFit sortable sort initialSort sortIndex initialSortIndex sortingOrder
   comparator filter filterParams filterValueGetter floatingFilter floatingFilterComponent floatingFilterComponentParams suppressFloatingFilterButton
@@ -24,7 +24,7 @@ const COL_KEYS = new Set(`colId field type cellDataType headerName headerClass h
   rowDrag rowDragText dndSource dndSourceOnRowDrag autoHeight wrapText autoHeaderHeight wrapHeaderText enableCellChangeFlash
   headerTooltipValueGetter tooltip tooltipField tooltipValueGetter tooltipComponent tooltipComponentParams tooltipComponentSelector`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
-const COL_QUIET = new Set(`chartDataType unSortIcon pivotTotalColumnIds`.split(/\s+/));
+const COL_QUIET = new Set(`chartDataType pivotTotalColumnIds`.split(/\s+/));
 
 export class AggResult implements IAggFuncResult {
   constructor(readonly value: number | null, readonly count?: number) {}

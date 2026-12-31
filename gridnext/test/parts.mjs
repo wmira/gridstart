@@ -9,7 +9,9 @@ const server = await serve({
   '/': ['text/html', () => '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>body{margin:0}</style><div id="grid" style="width:1100px;height:560px"></div><script type="module" src="/page.js"></script>'],
   '/page.js': ['text/javascript', new URL(`${out}/test/parts.js`, root)], '/worker.js': ['text/javascript', new URL(`${out}/src/worker.js`, root)],
 });
-const chrome = await launch();
+const firefox = process.env.BROWSER === 'firefox';
+// windows of one Firefox take drags from each other, so there each page has a Firefox of its own
+const chrome = firefox ? null : await launch();
 let bad = 0, good = 0;
 const check = (part) => (what, got, should) => { if (JSON.stringify(got) === JSON.stringify(should)) good++; else { bad++; console.log(`FAILED ${part}, ${what}: ${JSON.stringify(got)}, not ${JSON.stringify(should)}`); } };
 const codes = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, End: 35, Home: 36, PageDown: 34, Delete: 46, F2: 113, ' ': 32 };
@@ -18,7 +20,7 @@ const CTRL = 2, SHIFT = 8, ALT = 1;
 async function on(kind, run) {
   if (process.argv.length > 2 && !process.argv.slice(2).includes(kind)) return;
   const is = check(kind);
-  const tab = await chrome.open(`${server.origin}/?on=${kind}&body=${body}`);
+  const browser = chrome ?? await launch(), tab = await browser.open(`${server.origin}/?on=${kind}&body=${body}`);
   await tab.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 560, deviceScaleFactor: 1, mobile: false });
   await tab.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await tab.ready('ready');
@@ -60,6 +62,7 @@ async function on(kind, run) {
     is('failures heard', await $(`heard.filter((x) => x.startsWith('failed'))`), []);
   } catch (e) { bad++; console.log(`FAILED ${kind}: ${e.stack}`); }
   await tab.close();
+  if (!chrome) await browser.close();
 }
 
 try {
@@ -197,13 +200,15 @@ try {
     await type('a'); await press('Enter', SHIFT); await type('b'); await press('Enter');
     is('with two lines', (await row('R1')).note.replace('\r', ''), 'a\nb');
     is('page and data agree', await $(`grid.cell('R1', 'since').text`), '2021-05-06');
-    // an input method
-    await cell('R10', 'name');
-    await tab.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 }); await settle();
-    await tab.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); await settle();
-    is('composing opens the editor', await $(`[document.activeElement.className, document.activeElement.value]`), ['gn-edit', 'にほ']);
-    await tab.send('Input.insertText', { text: '日本' }); await settle(); await press('Enter');
-    is('and it is taken', (await row('R10')).name, '日本');
+    // an input method, which only Chrome can be told to use
+    if (!firefox) {
+      await cell('R10', 'name');
+      await tab.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 }); await settle();
+      await tab.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); await settle();
+      is('composing opens the editor', await $(`[document.activeElement.className, document.activeElement.value]`), ['gn-edit', 'にほ']);
+      await tab.send('Input.insertText', { text: '日本' }); await settle(); await press('Enter');
+      is('and it is taken', (await row('R10')).name, '日本');
+    }
 
     // holding changes back
     await $('grid.hold(); edits.length = 0');
@@ -263,6 +268,12 @@ try {
     is('a total is shared out', (await $('grid.lines(1, 3)')).map((l) => l.values.size), [8064, 0, 24]);
     await click(66, await line(1), {});
     await click(17, await line(1));
+    // each row says how deep it is, whether it is open and whether it is selected, all as one tree
+    if (body === 'html') {
+      const { values, apart, ...said } = await $(`(() => { const all = [...document.querySelectorAll('.gn-line:not([hidden])')].filter((e) => e.textContent), of = (e) => ['level', 'expanded', 'selected'].map((k) => e.getAttribute('aria-' + k)).join(); return { role: document.querySelector('.gridnext').getAttribute('role'), values: all.map(of), apart: all.filter((e) => [...e.querySelectorAll('[role=gridcell]')].length > 0 && !(Number(e.getAttribute('aria-rowindex')) > 1 && Number(e.getAttribute('aria-rowindex')) <= Number(document.querySelector('.gridnext').getAttribute('aria-rowcount')))).map(of) }; })()`);
+      is('a tree', said, { role: 'treegrid' });
+      is('levels said', [values.some((v) => /^1,(true|false),/.test(v)), values.some((v) => /^2,/.test(v)), values.some((v) => /,true$/.test(v)), apart], [true, true, true, []]);
+    }
     is('a group is selected', await $('grid.selected().then((s) => s.length)'), 167);
     is('its parent half', await $(`document.querySelector('.gn-title input').indeterminate`), true);
     is('the panel', await $(`[...document.querySelectorAll('.gn-side li')].length`), 9);
@@ -358,7 +369,7 @@ try {
   }),
   ]);
 } finally {
-  await chrome.close();
+  await chrome?.close();
   server.close();
 }
 console.log(bad ? `gridnext parts on ${body}: ${bad} FAILED, ${good} ok` : `gridnext parts on ${body}: ${good} ok`);

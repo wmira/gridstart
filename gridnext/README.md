@@ -148,10 +148,10 @@ text. The worker has to come from the page's own site.
 - With rows from a server, there are no total lines in groups, no moving of rows and no sharing out of totals.
 - A pivot column whose name starts with a minus cannot be sorted by reliably.
 - A browser's own search only finds text in rows that are on screen, and none in rows on a canvas. `search` looks through all.
-- Headers, rows and cells are marked up for screen readers, and what is in the chosen cell is said to them, but no real screen reader has
-  been tried. On a canvas, only the headers and the chosen cell are there for them.
+- Headers, rows and cells are marked up for screen readers, what is in the chosen cell is said to them, and `title` names the grid, but no
+  real screen reader has been tried. On a canvas, only the headers and the chosen cell are there for them.
 - With dozens of `cell` columns on a 4K screen, fast scrolling takes all of the page's time and may drop frames.
-- It has only been run in Chrome.
+- It is tested in Chrome, Edge and Firefox, but not in Safari.
 
 ## Speed
 

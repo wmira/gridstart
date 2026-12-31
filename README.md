@@ -144,8 +144,11 @@ gridstart runs under `default-src 'none'; script-src 'self'; style-src 'nonce-â€
 `setPivotResultColumns`, `agGroupColumnFilter`,
 `groupHierarchy`, the `dateTime`, `dateTimeString` and `bigint` data types, `embedFullWidthRows`, row
 animation, the infinite and viewport row models, string expressions, header
-components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, a published build. How well it
-works with a screen reader has not been checked.
+components of your own, `localeText` for the "Loading..." and "No Rows To Show" over the grid, a published build. [FREEZE.md](FREEZE.md#out) has the
+full list.
+
+Headers, rows and cells are marked up for screen readers, and `setGridAriaProperty('label', â€¦)` names the grid for them, but nobody has
+listened to it with a real one yet.
 
 Limits: groups that lose all
 their rows stay in memory until the grouping changes, and so do pivot keys until the pivot columns change.
@@ -269,6 +272,7 @@ npm test             # engine, then page code in headless Chrome; a few minutes
 node test/parity/enterprise.mjs   # against Enterprise, see below; skips itself without it
 npm run coverage     # which code the tests of both grids run, into coverage.json, which the coverage page shows
 npm run test:next    # gridnext
+npm run test:firefox # both in Firefox, without the comparison with AG Grid
 npm run typecheck
 npm run build        # both packages, into dist/
 npm run test:package # builds them, then installs, compiles against and runs them like another project
@@ -285,7 +289,7 @@ out again:
 npm install --no-save ag-grid-enterprise@36.3.0
 ```
 
-Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global `tsc` for the typecheck.
+Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path, which can be that of Edge), Firefox for its tests (`FIREFOX`) and a global `tsc` for the typecheck.
 
 | Path | What |
 |---|---|
@@ -308,6 +312,7 @@ Needs [Bun](https://bun.sh), Node, Chrome (`CHROME` sets its path) and a global 
 | `test/engine.ts` | Random edits against a naive model |
 | `test/package.mjs` | The built packages, installed in an empty project and run under a strict security policy |
 | `test/pinned.mjs` | Pinned cells stay in place in every frame while scrolling, without a layer for each row |
+| `test/options.mjs` | Small options and what screen readers are told, next to AG Grid Community |
 | `test/parity/` | The same page code on AG Grid Community and gridstart, compared after every step. Grouping, pivoting, cell ranges and selecting in groups, which Community lacks, are checked against naive models, and by `enterprise.mjs` against Enterprise |
 | `gridnext/` | The second grid, with [its own description](gridnext/README.md) |
 | `demo/` | The pages of the site: `index.html` with both grids, and a demo of each. Each file in `demo/examples` is a tab of gridstart's, and in `demo/next` of gridnext's |

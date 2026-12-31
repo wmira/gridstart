@@ -1,10 +1,11 @@
-/** A private headless Chrome, driven over the DevTools protocol, and a small static server. */
+/** A private headless Chrome, driven over the DevTools protocol, and a small static server. CHROME=<path> takes Edge, and BROWSER=firefox Firefox. */
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { keep } from './coverage.mjs';
+import { launchFirefox } from './firefox.mjs';
 
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -21,6 +22,7 @@ export async function serve(files, port = 0) {
 }
 
 export async function launch() {
+  if (process.env.BROWSER === 'firefox') return launchFirefox();
   const profile = mkdtempSync(join(tmpdir(), 'gridstart-chrome-'));
   const chrome = spawn(process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-extensions', '--disable-smooth-scrolling', '--window-size=1600,1000', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const browserWs = await new Promise((ok, no) => {

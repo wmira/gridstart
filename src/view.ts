@@ -172,6 +172,7 @@ export class View<T = any> {
   readonly root = div('ag-root-wrapper gridstart', 'presentation');
   /** Where the headers and rows are, beside the side bar. */
   readonly main = div('ag-root', 'grid');
+  aria(name: string, value: string | null): void { if (!name) return; if (value === null) this.main.removeAttribute(`aria-${name}`); else this.main.setAttribute(`aria-${name}`, value); }
   readonly side: SideBar<T>;
   readonly drops: DropPanels<T>;
   readonly scroller = div('ag-body-viewport', 'presentation');
@@ -369,6 +370,7 @@ export class View<T = any> {
   optionsChanged(redraw = true): void {
     this.tellPanels();
     this.root.classList.toggle('ag-layout-auto-height', this.auto);
+    this.root.classList.toggle('gs-hover', !this.grid.options.suppressRowHoverHighlight);
     this.root.classList.toggle('ag-selectable', this.grid.options.enableCellTextSelection === true);
     this.main.setAttribute('aria-multiselectable', String(this.grid.selection.rules.mode === 'multi'));
     this.sizeHeader();
@@ -775,7 +777,8 @@ export class View<T = any> {
       el.classList.add('ag-header-cell-sortable');
       const sort = grid.shownSort(c);
       el.setAttribute('aria-sort', sort === 'asc' ? 'ascending' : sort === 'desc' ? 'descending' : sort === 'mixed' ? 'other' : 'none');
-      if (sort) {
+      const none = !sort && (c.colDef.unSortIcon ?? grid.options.unSortIcon) === true;
+      if (sort || none) {
         const mark = document.createElement('span');
         mark.className = 'ag-sort-indicator-container';
         mark.setAttribute('aria-hidden', 'true');
@@ -786,7 +789,8 @@ export class View<T = any> {
           mark.append(s);
         };
         if (sorted.length > 1 && sorted.includes(c)) sign('order', String(sorted.indexOf(c) + 1));
-        sign(sort === 'asc' ? 'ascending-icon' : sort === 'desc' ? 'descending-icon' : 'mixed-icon', icon(sort === 'mixed' ? 'none' : sort));
+        if (none) sign('none-icon', icon('none'));
+        else sign(sort === 'asc' ? 'ascending-icon' : sort === 'desc' ? 'descending-icon' : 'mixed-icon', icon(sort === 'mixed' ? 'none' : sort!));
         label.append(mark);
       }
     }
@@ -984,6 +988,7 @@ export class View<T = any> {
     grid.details.sweep();
     // out of the page, so nobody finds a row that is not there
     for (const r of this.spare) if (r.pos !== -1) { r.pos = -1; r.el.remove(); this.tips.left(r.el); if (this.flash.any) for (const c of r.cells) this.flash.drop(c); }
+    if (grid.options.ensureDomOrder) for (const pen of [body, ...Object.values(this.sticky)]) this.inOrder(pen);
     this.keepFocused();
     this.rowDrag.paint();
     this.editing.follow();
@@ -995,6 +1000,8 @@ export class View<T = any> {
 
     this.main.setAttribute('aria-rowcount', String(places.count + this.groupRows.length + 1 + grid.pinnedRows.top.length + grid.pinnedRows.bottom.length));
     this.main.setAttribute('aria-colcount', String(this.columns.length));
+    // screen readers only say of rows whether they are open in one of these
+    this.main.setAttribute('role', grid.tree !== null || grid.groupColumns.length > (grid.pivotMode ? 1 : 0) || grid.details.on ? 'treegrid' : 'grid');
     this.showOverlay(places.count);
     grid.server?.look();
     const range = `${first} ${this.count}`;
@@ -1016,13 +1023,22 @@ export class View<T = any> {
   }
 
   /** Moves a row to another part of the page, focus and all. */
-  private rehouse(el: HTMLElement, into: HTMLElement & { moveBefore?(el: Node, before: Node | null): void }): void {
-    if (into.moveBefore) { into.moveBefore(el, null); return; }
+  private rehouse(el: HTMLElement, into: HTMLElement & { moveBefore?(el: Node, before: Node | null): void }, before: Node | null = null): void {
+    if (into.moveBefore) { into.moveBefore(el, before); return; }
     const { activeElement } = this.root.getRootNode() as Document | ShadowRoot;
     this.focus.hush(() => {
-      into.append(el);
+      into.insertBefore(el, before);
       if (activeElement instanceof HTMLElement && el.contains(activeElement)) activeElement.focus({ preventScroll: true });
     });
+  }
+
+  /** Has rows follow each other in the page as they do on screen. */
+  private inOrder(pen: HTMLElement): void {
+    let next = pen.firstChild;
+    for (const r of this.rows.filter((x): x is Row<T> => !!x && x.node !== null && x.el.parentNode === pen).sort((a, b) => a.pos - b.pos)) {
+      if (r.el === next) next = next.nextSibling;
+      else this.rehouse(r.el, pen, next);
+    }
   }
 
   /** Whether nothing sticks, however it scrolls. */
@@ -1327,7 +1343,7 @@ export class View<T = any> {
 
   private showOverlay(displayed: number): void {
     const { options } = this.grid;
-    const text = options.loading === true || (options.loading === undefined && options.rowData == null && this.grid.server === null && displayed === 0 && this.grid.rowCount === 0) ? 'Loading...'
+    const text = options.loading === true || (options.loading === undefined && !options.suppressLoadingOverlay && options.rowData == null && this.grid.server === null && displayed === 0 && this.grid.rowCount === 0) ? 'Loading...'
       : displayed === 0 && this.grid.rowCount === 0 && !options.suppressNoRowsOverlay ? (this.grid.server !== null && this.grid.anyFilter() ? 'No Matching Rows' : 'No Rows To Show') : '';
     if (this.overlay.textContent !== text) this.overlay.textContent = text;
     this.overlay.hidden = text === '';

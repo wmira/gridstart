@@ -31,6 +31,8 @@ export class GridApi<T = any> {
 
   // the grid itself
   getGridId(): string { return this.#grid.id; }
+  /** Sets what the grid tells screen readers of itself, such as its `label`. With null, it is taken away. */
+  setGridAriaProperty(property: string, value: string | null): void { this.#grid.view.aria(property, value); }
   destroy(): void { this.#grid.destroy(); }
   isDestroyed(): boolean { return this.#grid.destroyed; }
   getGridOption<K extends keyof GridOptions<T>>(key: K): GridOptions<T>[K] { return this.#grid.options[key]; }

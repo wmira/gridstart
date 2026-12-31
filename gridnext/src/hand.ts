@@ -67,6 +67,7 @@ export class Hand {
     input.autocomplete = 'off';
     input.spellcheck = false;
     input.setAttribute('aria-roledescription', 'grid cell');
+    input.setAttribute('aria-label', 'No cell chosen');
     d.layer.root.append(input);
     input.addEventListener('keydown', (e) => (this.editor ? this.typed(e) : this.key(e)));
     input.addEventListener('compositionstart', () => { if (!this.editor) this.begin(true); });
@@ -183,8 +184,8 @@ export class Hand {
   private tell(): void {
     const here = this.value(), frame = this.d.frame();
     if (!here || !frame || this.column < 0) return;
-    const c = this.d.columns.at(this.column), what = this.column === this.d.group ? `${here.group?.key ?? ''}${here.group && !here.group.leaf ? (here.group.open ? ', open' : ', closed') : ''}` : here.value === null ? 'empty' : c.format(here.value);
-    this.d.say(`${c.title}: ${what}, row ${this.line + 1} of ${frame.total}`);
+    const c = this.d.columns.at(this.column), picked = frame.picked?.[this.line - frame.first] === 1 ? ', selected' : '', what = this.column === this.d.group ? `${here.group?.key ?? ''}${here.group && !here.group.leaf ? (here.group.open ? ', open' : ', closed') : ''}` : here.value === null ? 'empty' : c.format(here.value);
+    this.d.say(`${c.title}: ${what}${picked}, row ${this.line + 1} of ${frame.total}`);
   }
 
   private key(e: KeyboardEvent): void {

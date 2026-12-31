@@ -129,6 +129,8 @@ export interface Options extends Settings {
   undo?: number;
   /** Keeps changes until `commit` or `rollback`. */
   hold?: boolean;
+  /** What the grid is called, for screen readers. */
+  title?: string;
   /** What to show while there are no rows. */
   empty?: string;
   state?: Partial<Saved>;
@@ -250,6 +252,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   const pen = document.createElement('canvas').getContext('2d')!;
   root.setAttribute('role', 'grid');
   root.setAttribute('aria-multiselectable', 'true');
+  if (options.title) root.setAttribute('aria-label', options.title);
   said.setAttribute('aria-live', 'polite');
   note.textContent = options.empty ?? 'No rows';
   note.hidden = true;
@@ -301,6 +304,8 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   /** What is set without the grid's own columns, which come and go with it. */
   function arrange(): void {
     const byTree = state.tree !== null, pivoted = !byTree && state.pivot.length > 0, grouped = byTree || pivoted || state.group.length > 0;
+    // only rows of a tree can be open or closed
+    root.setAttribute('role', grouped ? 'treegrid' : 'grid');
     names.forEach((name, i) => { const c = columns.at(i); c.away = pivoted || (!byTree && !options.keepGrouped && state.group.includes(name)); c.count = state.totals[name] === 'count'; });
     const g = columns.at(GROUP), narrow = !grouped && options.detail !== undefined;
     g.away = !grouped && !narrow;
@@ -444,10 +449,16 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     look();
     for (const w of waiting) if (!w.looked) { w.looked = true; if (asked !== before) w.asked = asked; }
     const frame = got?.frame ?? null, now = performance.now();
+    const above = rowsAbove();
+    painter.place = (line) => line + 2 + above;
     painter.draw({ frame, top, spot, height: bodyHeight(), scale, now });
     if (frame === null) return;
     sticky = stickyLines(frame);
     size(1, head.height + rowsAbove() * theme.rowHeight, sticky.length * theme.rowHeight);
+    const count = String(frame.total + above + rowsBelow() + 1);
+    if (root.getAttribute('aria-rowcount') !== count) root.setAttribute('aria-rowcount', count);
+    parts[1].painter.place = (i) => (sticky[i] ?? 0) + 2 + above;
+    parts[3].painter.place = (i) => i + 2 + above + frame.total;
     strip(1, stickyKept(frame));
     strip(2, [...(grandAt === 'top' ? grandLine(frame) : []), ...given1(tops)]);
     strip(3, [...given1(bottoms), ...(grandAt === 'bottom' ? grandLine(frame) : [])]);
@@ -458,7 +469,6 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
       ask({ do: 'seen' });
       foot?.draw(frame);
       note.hidden = frame.total > 0;
-      root.setAttribute('aria-rowcount', String(frame.total + 1));
       if (frame.counts.picked !== pickedCount) { pickedCount = frame.counts.picked; options.picked?.(pickedCount); }
       if (state.select) head.draw(spot);
       sums();

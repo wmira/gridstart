@@ -47,18 +47,18 @@ const OPTIONS = new Set(`columnDefs defaultColDef defaultColGroupDef columnTypes
   pinnedTopRowData pinnedBottomRowData suppressMovableColumns suppressMoveWhenColumnDragging suppressDragLeaveHidesColumns
   colResizeDefault suppressAutoSize autoSizePadding skipHeaderOnAutoSize autoSizeStrategy processUnpinnedColumns
   navigateToNextCell tabToNextCell navigateToNextHeader tabToNextHeader suppressHeaderFocus suppressCellFocus enterNavigatesVertically
-  suppressNoRowsOverlay suppressContextMenu allowContextMenuWithControlKey preventDefaultOnContextMenu getContextMenuItems getMainMenuItems getColumnMenuItems getColumnDropZoneMenuItems postProcessPopup
+  suppressNoRowsOverlay suppressLoadingOverlay suppressRowHoverHighlight ensureDomOrder unSortIcon suppressContextMenu allowContextMenuWithControlKey preventDefaultOnContextMenu getContextMenuItems getMainMenuItems getColumnMenuItems getColumnDropZoneMenuItems postProcessPopup
   refreshAfterGroupEdit rowDragInsertDelay rowDragManaged suppressRowDrag suppressMoveWhenRowDragging rowDragEntireRow rowDragMultiRow rowDragText isRowValidDropPosition
   enableBrowserTooltips tooltipTrigger tooltipShowDelay tooltipSwitchShowDelay tooltipHideDelay tooltipMouseTrack tooltipShowMode tooltipInteraction
   sideBar rowGroupPanelShow pivotPanelShow rowGroupPanelSuppressSort pivotPanelSuppressSort allowDragFromColumnsToolPanel functionsReadOnly columnMenu suppressMenuHide
   treeData getDataPath treeDataChildrenField treeDataParentIdField treeDataDisplayType excludeChildrenWhenTreeDataFiltering isGroupOpenByDefault
   getRowHeight groupLockGroupColumns suppressScrollOnNewData rowClass getRowClass rowClassRules rowStyle getRowStyle styleNonce themeStyleContainer themeCssLayer loadThemeGoogleFonts`.split(/\s+/));
 /** Options that ask for less than gridstart already does, or that only steer features it lacks. */
-const QUIET = new Set(`suppressCopySingleCellRanges animateRows deltaSort debug suppressRowHoverHighlight
+const QUIET = new Set(`suppressCopySingleCellRanges deltaSort debug
   suppressAnimationFrame suppressChangeDetection
   suppressPropertyNamesCheck suppressColumnMoveAnimation suppressRowTransform
-  suppressCsvExport suppressExcelExport suppressLoadingOverlay aggregateOnlyChangedColumns
-  ensureDomOrder valueCache valueCacheNeverExpires`.split(/\s+/));
+  suppressCsvExport suppressExcelExport aggregateOnlyChangedColumns
+  valueCache valueCacheNeverExpires`.split(/\s+/));
 const SELECTING = ['rowSelection', 'selectionColumnDef', 'rowMultiSelectWithClick', 'suppressRowClickSelection', 'suppressRowDeselection',
   'groupSelectsChildren', 'groupSelectsFiltered', 'isRowSelectable'] as const;
 /** Options that leave rows looking as they do as long as their data stays the same. */

@@ -284,6 +284,8 @@ export interface ColDef<T = any, V = any> {
   suppressSizeToFit?: boolean;
 
   sortable?: boolean;
+  /** Shows an icon in the header while the column is not sorted, too. */
+  unSortIcon?: boolean;
   sort?: SortDirection;
   initialSort?: SortDirection;
   sortIndex?: number | null;
@@ -1375,6 +1377,11 @@ export interface GridOptions<T = any> extends Handlers<T> {
   domLayout?: 'normal' | 'autoHeight';
   loading?: boolean;
   suppressNoRowsOverlay?: boolean;
+  suppressLoadingOverlay?: boolean;
+  suppressRowHoverHighlight?: boolean;
+  /** Has rows follow each other in the page as they do on screen, for screen readers. */
+  ensureDomOrder?: boolean;
+  unSortIcon?: boolean;
   suppressScrollOnNewData?: boolean;
   rowClass?: string | string[];
   getRowClass?: (params: RowClassParams<T>) => string | string[] | undefined;

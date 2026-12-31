@@ -20,11 +20,11 @@ function seen(): { index: number; y: number }[] {
     .map(({ index, r }) => ({ index, y: Math.round((r.top - top) * 10) / 10 })).sort((a, b) => a.y - b.y);
 }
 const view = () => scroller.clientHeight - document.querySelector('.ag-header')!.getBoundingClientRect().height;
-/** Rows follow each other from edge to edge, where the grid says that they are. Chrome goes a pixel too far at the end of anything this high. */
+/** Rows follow each other from edge to edge, where the grid says that they are. */
 function whole(when: string): void {
   const all = seen(), { top, bottom } = api.getVerticalPixelRange();
   checks++;
-  if (all.length === 0 || all[0].y > 0.5 || all.at(-1)!.y + H < view() - 1.5) { bad.push(`${when}: a gap, with ${JSON.stringify(all)}`); return; }
+  if (all.length === 0 || all[0].y > 0.5 || all.at(-1)!.y + H < view() - 0.5) { bad.push(`${when}: a gap, with ${JSON.stringify(all)}`); return; }
   if (all.some((r, i) => i > 0 && (r.index !== all[i - 1].index + 1 || Math.abs(r.y - all[i - 1].y - H) > 0.6))) bad.push(`${when}: not in order, ${JSON.stringify(all)}`);
   if (Math.abs(all[0].index * H - top - all[0].y) > 1 || Math.abs(bottom - top - view()) > 1) bad.push(`${when}: from ${top} to ${bottom}, but with ${JSON.stringify(all[0])}`);
 }
@@ -34,7 +34,7 @@ Object.assign(globalThis, { ready: true, api, scroller, seen, whole, is, frame, 
     whole('at first');
     is('the first row', seen()[0], { index: 0, y: 0 });
     scroller.scrollTop = scroller.scrollHeight; await frame(); whole('at the end');
-    is('the last row ends where the view does', [seen().at(-1)!.index, Math.abs(seen().at(-1)!.y + H - view()) < 1.5], [N - 1, true]);
+    is('the last row ends where the view does', [seen().at(-1)!.index, Math.abs(seen().at(-1)!.y + H - view()) < 1], [N - 1, true]);
     scroller.scrollTop = 0; await frame(); whole('at the top again');
     is('the first row again', seen()[0], { index: 0, y: 0 });
     for (const part of [0.1, 0.5, 0.77]) {
@@ -46,7 +46,7 @@ Object.assign(globalThis, { ready: true, api, scroller, seen, whole, is, frame, 
     for (const [index, where] of [[N - 1, 'bottom'], [250_000, 'top'], [123_456, 'middle'], [400_001, 'bottom'], [7, 'top'], [N - 40, 'top'], [260_000, null]] as const) {
       api.ensureIndexVisible(index, where); await frame(); whole(`row ${index} ${where}`);
       const r = seen().find((x) => x.index === index), want = where === 'top' ? 0 : where === 'bottom' ? view() - H : where === 'middle' ? (view() - H) / 2 : null;
-      is(`row ${index} at the ${where}`, r !== undefined && (want === null || Math.abs(r.y - want) < 1.5), true);
+      is(`row ${index} at the ${where}`, r !== undefined && (want === null || Math.abs(r.y - want) < 1), true);
     }
     // by little steps the rows go exactly as far as the scrollbar, wherever that is
     for (const from of [200_000, 5100, 4950, N - 5100, N - 4950, N - 9]) for (const step of [130, -130]) {

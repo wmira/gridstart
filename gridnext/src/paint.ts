@@ -43,6 +43,8 @@ export abstract class Body {
   line: LineLook | null = null;
   /** Rows with their details open, when rows have some, and how far in the sign for these is. */
   details: { open: Set<string>; level: number } | null = null;
+  /** Where a line is among all rows of the grid, from 1 on, as screen readers count them. */
+  place = (line: number): number => line + 2;
   /** Draws cells as text that the page fills elsewhere. */
   flat = false;
 

@@ -1,8 +1,8 @@
 /**
  * How high the rows get in the page. Browsers stop at some height, Firefox at 17.9 million pixels and Chrome at 33.5, and
- * they only know to the pixel where a scrollbar is up to 16.7 million.
+ * from 8.4 million on they are off by a pixel or two in where they say that they scrolled to.
  */
-export const TALLEST = 16_000_000;
+export const TALLEST = 8_000_000;
 
 /** This much at both ends is as high as it is, so that scrolling there never needs anything put right. */
 const ENDS = 200_000;
