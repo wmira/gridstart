@@ -458,7 +458,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
       ask({ do: 'seen' });
       foot?.draw(frame);
       note.hidden = frame.total > 0;
-      root.setAttribute('aria-rowcount', String(frame.total));
+      root.setAttribute('aria-rowcount', String(frame.total + 1));
       if (frame.counts.picked !== pickedCount) { pickedCount = frame.counts.picked; options.picked?.(pickedCount); }
       if (state.select) head.draw(spot);
       sums();

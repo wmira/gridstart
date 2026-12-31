@@ -153,6 +153,8 @@ try {
   // the page fills the cells of rows without others in them, and nothing else is there
   is('a tree', await $(`t.tree('html')`), ['70', '*b', '*c', '*b', '*c']);
   is('a tree on a canvas', await $(`t.tree('canvas')`), ['70', '*b', '*c']);
+  // the titles are the first row
+  if (body === 'html') is('the last row is as far down as there are rows', await $(`(async () => { const all = document.querySelector('[role=grid][aria-rowcount]'), rows = Number(all.getAttribute('aria-rowcount')); await grid.scrollTo(rows - 2); await grid.settled(); return rows - Math.max(...[...all.querySelectorAll('.gn-line:not([hidden])')].map((e) => Number(e.getAttribute('aria-rowindex')))); })()`), 0);
   // one font or another rounds the other way
   is('texts line up', (await $('t.level()')).filter((off) => Math.abs(off) > 0.5), []);
   is('errors', tab.errors, []);
