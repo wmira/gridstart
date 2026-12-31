@@ -89,10 +89,7 @@ const cells = [...first.querySelectorAll('td')].map((td, i) => [td, second.query
 
 const asked = new URLSearchParams(location.search), name = asked.get('grid') === 'gridstart' ? 'gridstart' : 'gridnext';
 which.value = name;
-// browsers make nothing higher than 33 million pixels, and gridstart has all of its rows below each other
-const most = name === 'gridstart' ? 1_000_000 : Infinity;
-for (const o of many.options) o.disabled = Number(o.value) > most;
-if ([...many.options].some((o) => o.value === asked.get('rows') && !o.disabled)) many.value = asked.get('rows')!;
+if ([...many.options].some((o) => o.value === asked.get('rows'))) many.value = asked.get('rows')!;
 const runner = name === 'gridnext' ? gridnext() : gridstart();
 let loading: AbortController | null = null, loaded = 0;
 
@@ -101,7 +98,7 @@ const over = () => { location.search = String(new URLSearchParams({ grid: which.
 which.onchange = over;
 function hint(): void {
   const million = Number(many.value) / 1e6;
-  $('hint').textContent = `Loads ${million} million minutes of trading, about ${Math.round(million * 45)} MB, straight from Binance to your browser. The exchange allows so many questions a minute, so this takes at least ${Math.round(million * 30)} seconds.${name === 'gridstart' ? ' Browsers limit how far a page can scroll, so gridstart cannot show much more than a million rows; gridnext can.' : ''}`;
+  $('hint').textContent = `Loads ${million} million minutes of trading, about ${Math.round(million * 45)} MB, straight from Binance to your browser. The exchange allows so many questions a minute, so this takes at least ${Math.round(million * 30)} seconds.`;
 }
 many.onchange = () => { if (loaded > 0) over(); else hint(); };
 hint();
