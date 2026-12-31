@@ -57,7 +57,7 @@ const CSS = `
 .gn-marks,.gn-tick,.gn-waits{position:relative}
 .gn-value.gn-end{text-align:right}
 .gn-value.gn-own{padding:0;line-height:normal;user-select:text}
-.gn-own>.gn-cell{height:100%;padding-bottom:0;overflow:visible}
+.gn-own>.gn-cell{height:100%;padding-bottom:2px;overflow:visible}
 .gn-body [hidden]{display:none!important}
 .gn-value.gn-wrap{display:flex;align-items:center;white-space:normal;line-height:var(--gn-high)}
 .gn-lines{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--gn-most);overflow:hidden}

@@ -1,5 +1,5 @@
 /** The page that test/page.mjs clicks and types in. */
-import { createGrid, type Edited, type Grid } from '../src/index';
+import { COMPACT, createGrid, type Edited, type Grid } from '../src/index';
 
 const N = 5000, rows = Array.from({ length: N }, (_, i) => ({ id: `R${i}`, name: `Name ${i}`, side: i % 3 ? 'Buy' : 'Sell', price: i * 2, size: i % 50, up: i % 7 }));
 const edits: Edited[] = [], clicks: string[] = [];
@@ -62,6 +62,22 @@ Object.assign(globalThis, { ready: true, grid, edits, clicks, t: {
     small.destroy();
     el.remove();
     return got.filter(Boolean);
+  },
+  /** How many pixels the text of a cell the page fills is off from that of the cell next to it, for each height of rows. */
+  async level() {
+    const off: number[] = [];
+    for (const theme of [{ rowHeight: 24 }, {}, { rowHeight: 30 }, COMPACT]) {
+      const el = document.createElement('div');
+      el.style.cssText = 'width:900px;height:200px';
+      document.body.append(el);
+      const small = createGrid(el, { key: 'id', theme, worker: '/worker.js', columns: { id: 'text', n: { type: 'number', cell: (at, v) => { at.textContent = v; } } }, data: [{ id: 'a', n: 70 }] });
+      await small.settled();
+      const at = (column: string) => { const text = document.createRange(); text.selectNodeContents(document.createTreeWalker(el.querySelector(`[data-key=a] [data-column=${column}]`)!, NodeFilter.SHOW_TEXT).nextNode()!); return text.getBoundingClientRect().y; };
+      off.push(at('n') - at('id'));
+      small.destroy();
+      el.remove();
+    }
+    return off;
   },
   tick(on: boolean) {
     clearInterval(timer);

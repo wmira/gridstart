@@ -153,6 +153,8 @@ try {
   // the page fills the cells of rows without others in them, and nothing else is there
   is('a tree', await $(`t.tree('html')`), ['70', '*b', '*c', '*b', '*c']);
   is('a tree on a canvas', await $(`t.tree('canvas')`), ['70', '*b', '*c']);
+  // one font or another rounds the other way
+  is('texts line up', (await $('t.level()')).filter((off) => Math.abs(off) > 0.5), []);
   is('errors', tab.errors, []);
 } finally {
   await chrome.close();
