@@ -5,11 +5,13 @@
 import { isDetail } from '../../src/engine';
 import type { Columns, Side, Spot } from './columns';
 import { STUB, type Frame } from './core';
-import { make } from './layer';
+import { make, type Fill } from './layer';
 import { Body, STEPS, type Scene } from './paint';
 import type { Theme } from './theme';
 
-interface Value { el: HTMLElement; /** What changes in it: its text, or the box of a mark. */ text: Text | null; sign: Text | null; box: HTMLElement | null; mode: string; lane: number; column: number; x: number; width: number; back: string; color: string }
+interface Value { el: HTMLElement; /** What changes in it: its text, or the box of a mark. */ text: Text | null; sign: Text | null; box: HTMLElement | null; mode: string; lane: number; column: number; x: number; width: number; back: string; color: string;
+  /** What the page fills in it. As a page may only change what it once made there, it is always of the same column. */
+  own: { el: HTMLElement; column: number; key: string | null; value: any } | null }
 interface Row {
   /** Has everything in it looked at again. */
   stale: boolean;
@@ -26,6 +28,7 @@ interface Row {
 }
 
 const laneOf = (side: Side): number => (side === null ? 0 : side === 'left' ? 1 : 2);
+const holds = (row: Row, busy: Element | null): boolean => busy !== null && row.els.some((el) => el?.contains(busy));
 /** How far lines may be from where the counting starts, as positions get less exact far out. */
 const FAR = 1_000_000;
 
@@ -36,6 +39,12 @@ export class Rows extends Body {
   private readonly edges = [null, make('gn-edge'), make('gn-edge')];
   private readonly rows = new Map<number, Row>();
   private readonly pool: Row[] = [];
+  /** A row that is out of view while someone is busy in one of its cells. Its elements stay as they are, or that would end. */
+  private parked: Row | null = null;
+  /** Columns out of view of which a row still has a cell, for the same reason. */
+  private readonly late = new Set<number>();
+  /** Has the page fill the cells of some columns. */
+  fills: ReadonlyMap<number, Fill> = new Map();
   private shown: number[] = [];
   private places = '';
   private base = 0;
@@ -50,10 +59,18 @@ export class Rows extends Body {
     const high = Math.round((Number(/([\d.]+)px/.exec(theme.font)?.[1]) || 13) * 1.35);
     this.theme = theme;
     // those that wait to be used again as well
-    for (const list of [this.rows.values(), this.pool]) for (const row of list) { row.stale = true; for (const cell of row.spare) cell.column = -1; }
+    for (const row of this.all()) { row.stale = true; for (const cell of row.spare) cell.column = -1; }
     this.el.style.setProperty('--gn-high', `${high}px`);
     this.el.style.setProperty('--gn-most', String(Math.max(1, Math.floor((theme.rowHeight - 4) / high))));
   }
+
+  private *all(): Iterable<Row> { yield* this.rows.values(); yield* this.pool; if (this.parked) yield this.parked; }
+  /** Has the page fill its cells again, whatever they show. */
+  refill(): void { for (const row of this.all()) { row.stale = true; for (const list of [row.cells, row.spare]) for (const cell of list) if (cell?.own) cell.own.key = null; } }
+  /** What the page filled in a cell, while that is on screen. */
+  own(column: number, key: string): HTMLElement | undefined { for (const r of this.rows.values()) if (r.key === key) return r.cells[column]?.own?.el; return undefined; }
+  /** Where the focus is, if that is in here. */
+  private busy(): Element | null { const at = this.fills.size > 0 ? (this.el.getRootNode() as Document | ShadowRoot).activeElement : null; return at && this.el.contains(at) ? at : null; }
 
   /** The element of a cell, while it is on screen. */
   cell(column: number, key: string): HTMLElement | undefined { for (const r of this.rows.values()) if (r.key === key) return r.cells[column]?.el; return undefined; }
@@ -61,7 +78,7 @@ export class Rows extends Body {
   private style(el: HTMLElement, what: 'left' | 'width' | 'height' | 'transform', v: string): void { if (el.style[what] !== v) el.style[what] = v; }
 
   /** Where the parts are, which columns are in them, and how wide these are. */
-  private arrange(spot: Spot, height: number, bottom: number): void {
+  private arrange(spot: Spot, height: number, bottom: number, busy: Element | null): void {
     const { columns } = this, sides = [[spot.left, spot.right], [0, spot.left], [spot.right, spot.width]], { wide } = columns, widths = [wide.centre, wide.left, wide.right];
     this.style(this.el, 'width', `${spot.width}px`);
     this.style(this.el, 'height', `${height}px`);
@@ -76,13 +93,15 @@ export class Rows extends Body {
     const shown = columns.inView(spot).filter((c) => columns.at(c).side !== null || spot.right > spot.left), places = shown.map((c) => `${c}:${this.x(c, spot)}:${columns.at(c).width}`).join();
     if (places === this.places) return;
     this.places = places;
-    const now = new Set(shown), gone = this.shown.filter((c) => !now.has(c));
+    const now = new Set(shown), gone = [...new Set([...this.shown, ...this.late])].filter((c) => !now.has(c));
     this.shown = shown;
-    for (const list of [this.rows.values(), this.pool]) for (const row of list) {
+    this.late.clear();
+    for (const row of this.all()) {
       for (const c of gone) {
         const cell = row.cells[c];
         delete row.values[c];
         delete row.levels[c];
+        if (busy && cell?.el.contains(busy) && columns.shown.includes(c)) { this.late.add(c); this.put(cell, c, spot); continue; }
         if (cell) { delete row.cells[c]; row.spare.push(cell); if (row.stale) cell.column = -1; }
       }
       for (const c of shown) { const cell = row.cells[c]; if (cell) this.put(cell, c, spot); }
@@ -97,9 +116,10 @@ export class Rows extends Body {
   }
 
   draw({ frame, top, spot, height, now }: Scene): void {
-    const { columns, theme, rows, pool } = this, { rowHeight } = theme;
+    const { columns, theme, rows, pool } = this, { rowHeight } = theme, busy = this.busy();
     this.cells = this.blank = 0;
-    this.arrange(spot, height, (frame?.total ?? 0) * rowHeight - top);
+    if (this.parked && !holds(this.parked, busy)) { pool.push(this.parked); this.parked = null; }
+    this.arrange(spot, height, (frame?.total ?? 0) * rowHeight - top, busy);
     if (Math.abs(top - this.base) > FAR) { this.base = Math.floor(top / rowHeight) * rowHeight; for (const r of rows.values()) this.move(r); }
     this.runs.forEach((run, i) => this.style(run, 'transform', `translate(${i === 0 ? -spot.left0 : 0}px,${this.base - top}px)`));
 
@@ -111,7 +131,7 @@ export class Rows extends Body {
       const flashing = shown.some((c) => columns.at(c).flash);
       // the lists of values are not changed below, but others take their place
       if (flashing) for (const r of rows.values()) if (r.key !== null) before.set(r.key, r.values);
-      this.follow(frame, Math.max(from, frame.first), Math.min(to, frame.first + frame.lines.length));
+      this.follow(frame, Math.max(from, frame.first), Math.min(to, frame.first + frame.lines.length), busy);
       for (let line = from; line < to; line++) {
         if (!there(line)) { if (line < end && line < frame.total) this.blank++; continue; }
         this.line1(frame, line, slot, before, spot, now);
@@ -121,21 +141,24 @@ export class Rows extends Body {
   }
 
   /** Has elements go where their row went, so that only their place changes. The others are free for lines that have none. */
-  private follow(frame: Frame, from: number, to: number): void {
+  private follow(frame: Frame, from: number, to: number, busy: Element | null): void {
     const { rows, pool } = this;
-    let same = true;
-    for (const [line, row] of rows) if (line < from || line >= to || frame.lines[line - frame.first] !== row.id) { same = false; break; }
+    // the number of a row that is gone may go to another one, which must not get what someone types here
+    const other = (row: Row, line: number) => busy !== null && row.key !== frame.keys[line - frame.first] && holds(row, busy);
+    let same = this.parked === null;
+    for (const [line, row] of rows) if (line < from || line >= to || frame.lines[line - frame.first] !== row.id || other(row, line)) { same = false; break; }
     if (same) return;
-    const at = new Map<number, Row>();
-    for (const row of rows.values()) at.set(row.id, row);
-    const rest = new Set(rows.values());
+    const at = new Map<number, Row>(), rest = new Set(rows.values());
+    if (this.parked) rest.add(this.parked);
+    for (const row of [...rest].reverse()) at.set(row.id, row);
+    this.parked = null;
     rows.clear();
     for (let line = from; line < to; line++) {
       const row = at.get(frame.lines[line - frame.first]);
       // the lines of a row's details all have the same number
-      if (row !== undefined && rest.delete(row)) rows.set(line, row);
+      if (row !== undefined && !other(row, line) && rest.delete(row)) rows.set(line, row);
     }
-    for (const row of rest) pool.push(row);
+    for (const row of rest) if (holds(row, busy)) { this.parked = row; row.y = NaN; for (const el of row.els) if (el) el.style.transform = 'translate(-9999px,0)'; } else pool.push(row);
   }
 
   private move(row: Row): void { const y = row.line * this.theme.rowHeight - this.base; if (row.y === y) return; row.y = y; for (const el of row.els) if (el) el.style.transform = `translateY(${y}px)`; }
@@ -174,8 +197,8 @@ export class Rows extends Body {
       values[c] = v;
       if (was !== undefined && columns.at(c).flash) this.changed(c, key!, v, was[c], now);
       const level = detail ? 0 : this.level(c, key, now), cell = row.cells[c];
-      // an element is only made when there is something to show in it
-      if (cell === undefined ? v == null && level === 0 && !waits : !other && Object.is(v, old[c]) && level === (row.levels[c] ?? 0)) continue;
+      // an element is only made when there is something to show in it, or for the page to decide that
+      if (cell === undefined ? v == null && level === 0 && !waits && !(v === null && this.fills.has(c)) : !other && !(rowKey && cell.own) && Object.is(v, old[c]) && level === (row.levels[c] ?? 0)) continue;
       row.levels[c] = level;
       this.fill(row, c, v, level, kind, spot);
     }
@@ -184,15 +207,16 @@ export class Rows extends Body {
     for (const { el } of row.spare) if (!el.hidden) el.hidden = true;
   }
 
-  private take(row: Row, c: number, lane: number): Value {
-    const at = row.spare.findIndex((x) => x.lane === lane);
+  private take(row: Row, c: number, lane: number, own: boolean): Value {
+    const at = row.spare.findIndex((x) => x.lane === lane && (own ? x.own?.column === c : x.own === null));
     let cell: Value;
     if (at >= 0) cell = row.spare.splice(at, 1)[0];
     else {
       const el = make('gn-value');
       el.setAttribute('role', 'gridcell');
       row.els[lane]!.append(el);
-      cell = { el, text: null, sign: null, box: null, mode: '', lane, column: -1, x: NaN, width: NaN, back: '', color: '' };
+      cell = { el, text: null, sign: null, box: null, mode: '', lane, column: -1, x: NaN, width: NaN, back: '', color: '', own: null };
+      if (own) { cell.own = { el: make('gn-cell'), column: c, key: null, value: undefined }; el.append(cell.own.el); el.className = cell.mode = 'gn-value gn-own'; }
     }
     if (cell.column !== c) { cell.column = c; this.name(cell.el, c); }
     return (row.cells[c] = cell);
@@ -201,23 +225,33 @@ export class Rows extends Body {
   /** Has a cell show a value. */
   private fill(row: Row, c: number, v: any, level: number, kind: string, spot: Spot): void {
     const { theme } = this, column = this.columns.at(c), lane = laneOf(column.side), there = v !== undefined && v !== null, single = kind !== 'group', own = c !== this.group && c !== this.marks;
+    const page = v !== undefined && !this.flat && row.key !== null && (kind === 'row' || kind === 'leaf') ? this.fills.get(c) : undefined;
     let cell = row.cells[c];
-    if (cell && cell.lane !== lane) { row.spare.push(cell); cell.column = -1; cell = undefined; }
-    if (!cell) { cell = this.take(row, c, lane); cell.el.hidden = false; }
+    if (cell && (cell.lane !== lane || (cell.own !== null) !== (page !== undefined))) { row.spare.push(cell); cell.column = -1; cell = undefined; }
+    if (!cell) { cell = this.take(row, c, lane, page !== undefined); cell.el.hidden = false; }
     this.put(cell, c, spot);
     if (row.stale) this.name(cell.el, c);
     this.cells++;
 
-    const counted = column.count && !single && typeof v === 'number', elsewhere = column.html && !this.flat && kind === 'row';
-    const mode = kind === 'waits' && c !== this.marks ? 'waits' : !there || elsewhere ? 'text' : !own ? (c === this.marks ? 'marks' : 'group') : column.box && typeof v === 'boolean' ? 'tick' : column.wrap && !counted ? 'wrap' : 'text';
+    const counted = column.count && !single && typeof v === 'number';
+    const mode = kind === 'waits' && c !== this.marks ? 'waits' : !there ? 'text' : !own ? (c === this.marks ? 'marks' : 'group') : column.box && typeof v === 'boolean' ? 'tick' : column.wrap && !counted ? 'wrap' : 'text';
     const css = `gn-value${mode === 'text' && column.end ? ' gn-end' : mode === 'text' ? '' : ` gn-${mode}`}`;
-    if (cell.mode !== css) { this.shape(cell, mode); cell.el.className = cell.mode = css; }
+    if (!cell.own && cell.mode !== css) { this.shape(cell, mode); cell.el.className = cell.mode = css; }
 
     const plain = own && there && kind !== 'group' && kind !== 'leaf' ? column.back?.(v) : undefined, lit = level > 0 ? this.lit.get(`${c}|${row.key}`) : undefined;
     const back = lit ? `color-mix(in srgb,${lit.color} ${Math.round((level / STEPS) * 100)}%,${plain ?? 'transparent'})` : plain ?? '', color = own && there && single ? column.color?.(v) ?? '' : '';
     if (cell.back !== back) cell.el.style.backgroundColor = cell.back = back;
     if (cell.color !== color) cell.el.style.color = cell.color = color;
 
+    if (cell.own) {
+      const { own } = cell, { key } = row;
+      own.el.classList.toggle('gn-end', column.end);
+      if (own.key === key && Object.is(own.value, v)) return;
+      own.key = key;
+      own.value = v;
+      page!(own.el, v, key!);
+      return;
+    }
     if (mode === 'marks' || mode === 'tick') {
       const box = cell.box!, n = Number(v);
       box.className = `gn-box${n === 1 ? ' gn-yes' : n === 2 ? ' gn-half' : ''}`;
@@ -231,7 +265,7 @@ export class Rows extends Body {
       cell.el.style.paddingInlineStart = `${theme.padding + Number(deep) * 16}px`;
       if (cell.sign!.nodeValue !== sign) cell.sign!.nodeValue = sign;
       text = rest.join('|');
-    } else if (there && !elsewhere) text = counted ? v.toLocaleString('en') : column.format(v);
+    } else if (there) text = counted ? v.toLocaleString('en') : column.format(v);
     if (cell.text!.nodeValue !== text) cell.text!.nodeValue = text;
   }
   /** Makes what is in a cell of some kind. */

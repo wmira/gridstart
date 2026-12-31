@@ -34,7 +34,9 @@ Object.assign(globalThis, { ready: true, grid, edits, clicks, t: {
   /** Cells of the page that are not where they should be, or show something else than the data. */
   async wrong() {
     await grid.settled();
-    const cells = [...document.querySelectorAll<HTMLElement>('.gn-cell button')].filter((b) => b.getBoundingClientRect().x > -5000), keys = cells.map((b) => b.textContent!.split(':')[0]);
+    const view = document.querySelector('.gn-layer')!.getBoundingClientRect(), low = view.top + document.querySelector('.gn-scroll')!.clientHeight;
+    // those of which something can be seen: there may be one more row below, and one that someone is busy in is kept away
+    const cells = [...document.querySelectorAll<HTMLElement>('.gn-cell button')].filter((b) => { const r = b.parentElement!.getBoundingClientRect(); return r.width > 0 && r.right > view.left && r.left < view.right && r.bottom > view.top && r.top < low; }), keys = cells.map((b) => b.textContent!.split(':')[0]);
     const bad: string[] = [];
     // all at one moment: the next frame may have moved them
     cells.forEach((b, i) => {
@@ -46,6 +48,20 @@ Object.assign(globalThis, { ready: true, grid, edits, clicks, t: {
       cells.forEach((b, i) => { if (b.textContent !== `${keys[i]}: ${now[i]!.up}`) bad.push(`${b.textContent}, not ${now[i]!.up}`); });
     }
     return { cells: cells.length, bad };
+  },
+  /** What is in the last column of a tree: the page fills those of rows without others in them, and the grid writes the rest. */
+  async tree(body: 'html' | 'canvas') {
+    const el = document.createElement('div'), written: string[] = [], pen = CanvasRenderingContext2D.prototype, { fillText } = pen;
+    el.style.cssText = 'width:900px;height:200px';
+    document.body.append(el);
+    pen.fillText = function (text, ...at) { written.push(text); fillText.call(this, text, ...at); };
+    const small = createGrid(el, { key: 'id', body, tree: 'up', open: 9, worker: '/worker.js', columns: { id: 'text', up: 'text', n: { type: 'number', cell: (at, _, key) => { at.textContent = `*${key}`; } } }, data: [{ id: 'a', up: null, n: 70 }, { id: 'b', up: 'a', n: 71 }, { id: 'c', up: 'a', n: 72 }] });
+    await small.settled();
+    pen.fillText = fillText;
+    const got = [...(body === 'html' ? [...el.querySelectorAll('[data-column=n]')].map((c) => c.textContent!) : written.filter((x) => /^7\d$/.test(x))), ...[...el.querySelectorAll('.gn-cell')].map((c) => c.textContent!)];
+    small.destroy();
+    el.remove();
+    return got.filter(Boolean);
   },
   tick(on: boolean) {
     clearInterval(timer);

@@ -26,6 +26,8 @@ export interface Desk {
   readonly group: number; readonly marks: number; readonly clip: Clip;
   theme(): Theme;
   rule(column: number): EditRule;
+  /** What the page filled in a cell. */
+  filled(column: number, key: string): HTMLElement | undefined;
   frame(): Frame | null; place(): Place | null;
   /** Says how many messages there were with this one. */
   ask(m: Ask): number;
@@ -219,7 +221,7 @@ export class Hand {
       else if (here.group && !here.group.leaf) return;
       else if (rule?.editable && rule.kind === 'bool' && !rule.editor) this.flip();
       else if (!this.editor && !this.begin(false)) {
-        const inside = here.key === null ? undefined : d.layer.cell(this.column, here.key)?.querySelector<HTMLElement>('button,a[href],input,select,textarea,[tabindex]');
+        const inside = here.key === null ? undefined : d.filled(this.column, here.key)?.querySelector<HTMLElement>('button,a[href],input,select,textarea,[tabindex]');
         if (inside) inside.focus({ preventScroll: true }); else if (here.key === null || !d.detail(here.key)) return;
       }
     } else if (e.key === 'Delete' || e.key === 'Backspace') void d.clip.empty();

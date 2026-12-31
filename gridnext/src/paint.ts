@@ -175,7 +175,8 @@ export class Painter extends Body {
       const lit = this.lit.get(`${c}|${frame.keys[t.line - frame.first]}`);
       if (lit) { pen.globalAlpha = level / STEPS; pen.fillStyle = lit.color; pen.fillRect(x, t.y, column.width, rowHeight - 1); pen.globalAlpha = 1; }
     }
-    if (!there || (column.html && !this.flat && t.group === null)) return;
+    // the page fills those of rows, which the last ones in a tree are too
+    if (!there || (column.html && !this.flat && (t.group === null || (t.group.leaf && frame.keys[t.line - frame.first] !== null)))) return;
     this.cells++;
     const mid = t.y + rowHeight / 2;
     if (c === this.marks) {

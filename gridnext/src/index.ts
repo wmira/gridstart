@@ -254,7 +254,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   note.textContent = options.empty ?? 'No rows';
   note.hidden = true;
   const fills = new Map(given.flatMap((c, i): [number, Fill][] => (c.cell ? [[i, c.cell]] : [])));
-  const layer = new Layer(theme, columns, fills, options.detail ? options.detail.fill.bind(options.detail) : null);
+  const layer = new Layer(theme, columns, options.body === 'canvas' ? fills : new Map(), options.detail ? options.detail.fill.bind(options.detail) : null);
   space.style.minHeight = '100%';
   space.append(layer.root);
   scroller.append(space);
@@ -268,6 +268,9 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   stuck.classList.add('gn-stuck');
   lower.classList.add('gn-lower');
   for (const p of painters.slice(1)) p.flat = true;
+  if (painter instanceof Rows) painter.fills = fills;
+  /** What the page filled in a cell. */
+  const filled = (c: number, key: string) => (painter instanceof Rows ? painter.own(c, key) : layer.cell(c, key));
   const { opened } = layer;
   if (options.row) {
     const { uses, back, color } = options.row, look = (f: typeof back) => (f ? (get: (c: number) => any) => f((name) => get(names.indexOf(name))) : undefined);
@@ -279,7 +282,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     : (options.worker === undefined ? new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }) : new Worker(options.worker as string | URL, { type: 'module' })) as unknown as Source;
   let asked = 0, got: Extract<Answer, { frame: any }> | null = null, fresh = false, over = false, viewed = '', planned = 0, later = 0;
   let inWidth = 0, inHeight = 0, scale = 1, top = 0, left = 0, stale = true, spot: Spot = columns.spot(0, 0), sticky: number[] = [], pickedCount = 0;
-  const waiting: { asked: number; done(): void }[] = [], answers = new Map<number, { done(x: any): void; fail(e: Error): void }>();
+  const waiting: { asked: number; looked: boolean; done(): void }[] = [], answers = new Map<number, { done(x: any): void; fail(e: Error): void }>();
   let questions = 0;
   const ask = (m: Ask, move: Transferable[] = []): number => { if (!over) { if (m.do !== 'seen') asked++; source.postMessage(m, move); } return asked; };
   const query: Desk['query'] = (what, ...of) => new Promise((done, fail) => { const id = ++questions; answers.set(id, { done, fail }); ask({ do: 'ask', id, what, of }); });
@@ -436,7 +439,10 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
     const was = left;
     place1();
     if (was !== left) head.draw(spot, true);
+    // what is in view is only asked for here, also when it changed before someone began to wait
+    const before = asked;
     look();
+    for (const w of waiting) if (!w.looked) { w.looked = true; if (asked !== before) w.asked = asked; }
     const frame = got?.frame ?? null, now = performance.now();
     painter.draw({ frame, top, spot, height: bodyHeight(), scale, now });
     if (frame === null) return;
@@ -509,7 +515,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
   /** How many of the groups that a line is in stay above it. */
   const over1 = (line: number) => { const f = got?.frame; if (!f?.parents || options.sticky === false) return 0; let n = 0; for (let p = f.parents[line - f.first] ?? -1; p >= 0 && n < 20; n++) p = f.parents[p - f.first] ?? f.outer.find((o) => o.at === p)?.parent ?? -1; return line - f.first in f.parents ? n : state.group.length; };
   const desk: Desk = {
-    scroller, layer, columns, clip, group: GROUP, marks: MARKS, picks: state.select !== null,
+    scroller, layer, columns, clip, filled, group: GROUP, marks: MARKS, picks: state.select !== null,
     fills: options.fill ?? given.some((c) => c.edit),
     theme: () => theme, rule: (c) => rules[c] ?? never, frame: () => got?.frame ?? null, place: () => (got ? place() : null), ask, query, plan, write,
     reveal(line, column) {
@@ -586,7 +592,7 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
       pen.font = theme.font;
       const k = frame?.columns.indexOf(c) ?? -1;
       if (frame && (k >= 0 || c === GROUP)) for (let i = 0; i < frame.lines.length; i++) {
-        const g = frame.groups[i], v = c === GROUP ? null : valueOf(frame, i, c, k, isBool(c)), el = s.html && frame.keys[i] !== null ? layer.cell(c, frame.keys[i]!) : undefined;
+        const g = frame.groups[i], v = c === GROUP ? null : valueOf(frame, i, c, k, isBool(c)), el = s.html && frame.keys[i] !== null ? filled(c, frame.keys[i]!) : undefined;
         if (el) { const was = el.style.width; el.style.width = 'max-content'; wide = Math.max(wide, el.offsetWidth - 2 * padding); el.style.width = was; }
         else if (c === GROUP && g) wide = Math.max(wide, g.level * 16 + 16 + pen.measureText(`${g.key}  (${g.size.toLocaleString('en')})`).width);
         else if (v !== null && !s.html) wide = Math.max(wide, pen.measureText(s.format(v)).width);
@@ -959,10 +965,10 @@ export function createGrid(host: HTMLElement, { data: start, ...options }: Optio
       const { width, side: edge, html, format } = columns.at(c), y = (frame.first + i) * theme.rowHeight - top, box = scroller.getBoundingClientRect(), x = spot.x[c];
       if (y + theme.rowHeight <= sticky.length * theme.rowHeight || y >= bodyHeight() || x >= inWidth || (edge === null && (x + width <= spot.left || x >= spot.right))) return null;
       const v = c === GROUP ? frame.groups[i]?.key ?? null : valueOf(frame, i, c, k, isBool(c));
-      return { text: html ? layer.cell(c, key)?.textContent ?? '' : v === null ? '' : format(v), rect: new DOMRect(box.left + x, box.top + y, width, theme.rowHeight) };
+      return { text: html ? filled(c, key)?.textContent ?? '' : v === null ? '' : format(v), rect: new DOMRect(box.left + x, box.top + y, width, theme.rowHeight) };
     },
-    refresh() { layer.refill(); for (const p of painters) p.forget(); plan(); },
-    settled: () => new Promise((done) => { waiting.push({ asked, done }); plan(); }),
+    refresh() { if (painter instanceof Rows) painter.refill(); else layer.refill(); for (const p of painters) p.forget(); plan(); },
+    settled: () => new Promise((done) => { waiting.push({ asked, looked: false, done }); plan(); }),
     destroy() {
       if (over) return;
       hand.finish(false);

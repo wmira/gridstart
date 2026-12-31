@@ -99,6 +99,36 @@ try {
   await press('Escape');
   is('and Escape out of it', await $(`document.activeElement.matches('.gn-idle')`), true);
 
+  // someone is busy in a cell of the page, and it goes out of view
+  await $(`t.busy = [...document.querySelectorAll('.gn-cell button')].find((b) => b.textContent.startsWith('R11:')); t.busy.focus()`);
+  const busy = () => $(`(() => { const r = t.busy.getBoundingClientRect(), v = document.querySelector('.gn-layer').getBoundingClientRect(); return [document.activeElement === t.busy, t.busy.textContent, r.right > v.left && r.left < v.right && r.bottom > v.top && r.top < v.bottom]; })()`);
+  const scroll = async (what) => { await $(`Object.assign(document.querySelector('.gn-scroll'), ${JSON.stringify(what)})`); await sleep(50); await settle(); is(`other cells after ${JSON.stringify(what)}`, (await $('t.wrong()')).bad, []); };
+  is('busy in a cell', await busy(), [true, 'R11: 4', true]);
+  await scroll({ scrollTop: 60000 });
+  is('busy far below', await busy(), [true, 'R11: 4', false]);
+  await $('grid.update([{ id: "R11", up: 8 }])');
+  await scroll({ scrollTop: 0 });
+  is('busy and back', await busy(), [true, 'R11: 8', true]);
+  await $(`grid.set({ sort: '-price' })`); await settle();
+  is('busy and sorted to the end', await busy(), [true, 'R11: 8', false]);
+  await $(`grid.set({ sort: 'price' }); document.getElementById('grid').style.width = '420px'`); await sleep(50); await settle();
+  await scroll({ scrollLeft: 800 });
+  is('busy far to the side', await busy(), [true, 'R11: 8', false]);
+  await scroll({ scrollTop: 60000 }); await scroll({ scrollTop: 0 });
+  is('busy to the side, and its row was away', await busy(), [true, 'R11: 8', false]);
+  await scroll({ scrollLeft: 400 });
+  is('busy and back from the side', await busy(), [true, 'R11: 8', true]);
+  await scroll({ scrollLeft: 800 }); await $('t.busy.blur()'); await scroll({ scrollTop: 60000 }); await scroll({ scrollTop: 30000 }); await scroll({ scrollLeft: 400 });
+  await $(`document.getElementById('grid').style.width = '900px'; document.querySelector('.gn-scroll').scrollLeft = 0; grid.scrollTo(0)`); await sleep(50); await settle();
+  await $(`t.busy = [...document.querySelectorAll('.gn-cell button')].find((b) => b.textContent.startsWith('R11:')); t.busy.focus(); grid.remove(['R11']); grid.update([{ id: 'R9000', name: 'Name 11', side: 'Buy', price: 22, size: 11, up: 4 }])`); await settle();
+  is('its row is gone, and another has its number', await busy(), [true, 'R11: 8', false]);
+  is('the other has a cell of its own', await $(`grid.cell('R9000', 'up').text`), 'R9000: 4');
+  await $(`t.busy.blur(); grid.remove(['R9000']); grid.update([{ id: 'R11', name: 'Name 11', side: 'Buy', price: 22, size: 11, up: 4 }])`); await settle();
+  is('cells after all that', (await $('t.wrong()')).bad, []);
+
+  // `settled` waits for rows that only come into view with what was asked just before
+  is('settled after scrolling', await $(`(async () => { const out = []; for (const line of [4000, 10, 2500, 0]) { grid.scrollTo(line); await grid.settled(); out.push([...document.querySelectorAll('#grid .gn-line:not([hidden]) [data-column=name]')].filter((c) => c.textContent).length > 10); } return out; })()`), [true, true, true, true]);
+
   // while the rows move
   await on('R10', 'name', 2);
   await $('t.tick(true)');
@@ -119,6 +149,10 @@ try {
   is('a click opens a group', open, true);
   await press('Enter');
   is('Enter closes it', await $(`grid.cell('R0', 'id') !== null || grid.cell('R2', 'id') !== null`), false);
+
+  // the page fills the cells of rows without others in them, and nothing else is there
+  is('a tree', await $(`t.tree('html')`), ['70', '*b', '*c', '*b', '*c']);
+  is('a tree on a canvas', await $(`t.tree('canvas')`), ['70', '*b', '*c']);
   is('errors', tab.errors, []);
 } finally {
   await chrome.close();

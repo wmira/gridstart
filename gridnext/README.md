@@ -2,7 +2,7 @@
 
 A data grid with an API of its own, beside [gridstart](../README.md), which has AG Grid's. A worker keeps the rows,
 sorts, filters, groups and adds them up, and sends the page only what is on screen. The page shows that as HTML. So
-the page keeps most of its time for itself, however much the data moves. TypeScript, no dependencies, 73 KB gzipped for the page
+the page keeps most of its time for itself, however much the data moves. TypeScript, no dependencies, 74 KB gzipped for the page
 and 24 KB for the worker.
 
 **[Try the demo](https://wmira.github.io/gridstart/gridnext.html)**, with both grids next to each other on your own computer.
@@ -70,8 +70,9 @@ All of it stays right while rows change.
 closed), `format`, `color`, `back`, `wrap`, `flash`, `tip`, `total` and `totals`. Users can drag, resize, pin
 and hide them. `sort: false`, `filter: false` and `group: false` keep them from doing those by a column.
 
-`cell: (el, value, key) => { … }` fills an element for each cell in view, for buttons, bars or pictures. Those cells cost
-more than the others, as each is placed on its own.
+`cell: (el, value, key) => { … }` fills an element for each cell in view, for buttons, bars or pictures. The element is used
+again for other rows of the same column, so change what is in it instead of adding to it. It moves along with its row, and with the focus in it, it is kept
+while the row is out of view.
 
 Editing takes `edit: true`. `parse` reads what was typed, `check` says what is wrong with it, `choices` is a list to choose from, `long` a box with several
 lines, and `editor` one of yours. With `spread` a total can be edited too, and says how its rows share it: `ratio`, `even`, `add` or `set`.
@@ -82,8 +83,9 @@ Cells are HTML if you say nothing. Rows have their key in `data-key` and cells t
 for tests: `[data-key="AAPL"] [data-column="price"]`. Only rows and columns on screen have elements, and scrolling uses them again for
 others, so look them up each time. Colours that depend on the data are better in `row`, `color` and `back`.
 
-With `body: 'canvas'` they are drawn on a canvas. It looks and works the same, and scrolling takes the page less time, which shows on
-large screens. In exchange the cells are no elements. It is chosen when the grid is made.
+With `body: 'canvas'` they are drawn on a canvas. It looks and works nearly the same, and scrolling takes the page less time, which shows on
+large screens. In exchange the cells are no elements, but for those that `cell` fills. These are placed one by one over the canvas, which is slow
+with many of them, and do not take over the text colour of their row. It is chosen when the grid is made.
 
 ## Around it
 
@@ -148,7 +150,7 @@ text. The worker has to come from the page's own site.
 - A browser's own search only finds text in rows that are on screen, and none in rows on a canvas. `search` looks through all.
 - Headers, rows and cells are marked up for screen readers, and what is in the chosen cell is said to them, but no real screen reader has
   been tried. On a canvas, only the headers and the chosen cell are there for them.
-- With many `cell` columns on a 4K screen, fast scrolling falls below 60 fps.
+- With dozens of `cell` columns on a 4K screen, fast scrolling takes all of the page's time and may drop frames.
 - It has only been run in Chrome.
 
 ## Speed
