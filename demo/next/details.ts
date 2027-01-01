@@ -1,5 +1,6 @@
 import { createGrid } from 'gridnext';
 import type { Page } from '../examples/page';
+import { roboto } from './look';
 
 interface Item { id: string; part: string; fits: string; count: number; price: number }
 
@@ -27,7 +28,7 @@ export function start(host: HTMLElement, _page: Page) {
       total: { type: 'number', title: 'Total', flex: 1, min: 110, format: euros },
     },
     sort: '-ordered',
-    theme: { rowHeight: 34 },
+    theme: { ...roboto(), rowHeight: 34 },
     page: { size: 50, at: 0 },
     status: true,
     menu: true,
@@ -37,7 +38,7 @@ export function start(host: HTMLElement, _page: Page) {
         const box = document.createElement('div');
         box.className = 'order';
         el.append(box);
-        const inner = createGrid(box, { key: 'id', data: items.get(key)!, columns: { id: { hidden: true }, part: { title: 'Part', flex: 2, min: 130 }, fits: { title: 'Fits', flex: 1 }, count: { type: 'number', title: 'Count', flex: 1, min: 70 }, price: { type: 'number', title: 'Price', flex: 1, min: 80, format: euros } } });
+        const inner = createGrid(box, { key: 'id', theme: roboto(), data: items.get(key)!, columns: { id: { hidden: true }, part: { title: 'Part', flex: 2, min: 130 }, fits: { title: 'Fits', flex: 1 }, count: { type: 'number', title: 'Count', flex: 1, min: 70 }, price: { type: 'number', title: 'Price', flex: 1, min: 80, format: euros } } });
         return () => inner.destroy();
       },
     },

@@ -1,6 +1,7 @@
 import { createGrid, remote } from 'gridnext';
 import type { Page } from '../examples/page';
 import { CARRIERS, parcels, STATES } from '../warehouse';
+import { roboto } from './look';
 
 const whole = new Intl.NumberFormat('en');
 
@@ -21,6 +22,7 @@ export function start(host: HTMLElement, page: Page) {
   });
   const grid = createGrid(host, {
     key: 'id',
+    theme: roboto(),
     worker: rows,
     columns: {
       id: { title: 'Parcel', width: 140 },

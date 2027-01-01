@@ -1,5 +1,6 @@
 import { createGrid, type Column } from 'gridnext';
 import type { Page } from '../examples/page';
+import { roboto } from './look';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const LINES: [team: string, line: string, owner: string, perMonth: number][] = [
@@ -35,7 +36,7 @@ export function start(host: HTMLElement, page: Page) {
     menu: true,
     undo: 100,
     status: true,
-    theme: { rowHeight: 32 },
+    theme: { ...roboto(), rowHeight: 32 },
   });
   page.button('Undo', () => grid.undo());
   page.button('Redo', () => grid.redo());

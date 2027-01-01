@@ -1,5 +1,6 @@
 import { createGrid, type Column } from 'gridnext';
 import type { Page } from '../examples/page';
+import { roboto } from './look';
 
 const LEVELS = 400, VENUES = ['All venues', 'Alpha', 'Brava', 'Coral'];
 const whole = new Intl.NumberFormat('en');
@@ -32,7 +33,7 @@ export function start(host: HTMLElement, page: Page) {
       ...Object.fromEntries(VENUES.flatMap((_, v) => [[`bid${v}`, side('bid', v)], [`ask${v}`, side('ask', v)]])),
     },
     row: { uses: ['best'], back: (get) => (get('best') ? '#fdf3d6' : undefined) },
-    theme: { rowHeight: 24 },
+    theme: { ...roboto(), rowHeight: 24 },
   });
   // a line goes to the top, so this many stay above the middle
   const centre = () => grid.scrollTo(middle - 12);

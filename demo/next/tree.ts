@@ -1,5 +1,6 @@
 import { createGrid } from 'gridnext';
 import type { Page } from '../examples/page';
+import { roboto } from './look';
 
 /** The files of this project, put into the page when it is built. */
 interface File { path: string; lines: number; bytes: number }
@@ -10,6 +11,7 @@ const whole = new Intl.NumberFormat('en');
 export function start(host: HTMLElement, page: Page) {
   const grid = createGrid(host, {
     key: 'path',
+    theme: roboto(),
     data: FILES.map((f) => ({ ...f, kind: f.path.match(/\.(\w+)$/)?.[1] ?? null })),
     columns: {
       path: { hidden: true },

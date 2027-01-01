@@ -1,6 +1,7 @@
 import { createGrid, type Column } from 'gridnext';
 import { follow, type Pair } from '../binance';
 import type { Page } from '../examples/page';
+import { roboto } from './look';
 
 const short = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1, minimumFractionDigits: 1 });
 const amount = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 4 });
@@ -37,7 +38,7 @@ export function start(host: HTMLElement, page: Page) {
     menu: true,
     status: true,
     empty: 'No pairs',
-    theme: { rowHeight: 30 },
+    theme: { ...roboto(), rowHeight: 30 },
   });
 
   const row = (p: Pair) => ({ id: p.id, name: p.name, last: p.last, change: p.change, bid: p.bid, ask: p.ask, spread: p.ask > 0 ? ((p.ask - p.bid) / p.ask) * 100 : null, size: p.size, at: p.at, low: p.low, high: p.high, volume: p.volume, quote: p.quote });

@@ -2,15 +2,17 @@ import { COMPACT, createGrid, type ThemeChoice } from 'gridnext';
 import type { Page } from '../examples/page';
 import { changes, contracts } from '../market';
 import { follow } from './near';
+import { roboto } from './look';
 
 const whole = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
 const upOrDown = (v: number) => (v > 0 ? '#2f9461' : v < 0 ? '#d9484c' : undefined);
-const LOOKS: Record<string, ThemeChoice> = { light: 'light', dark: 'dark', compact: COMPACT };
+const LOOKS: Record<string, ThemeChoice> = { light: roboto(), dark: ['dark', roboto()], compact: [COMPACT, roboto(12)] };
 
 export function start(host: HTMLElement, page: Page) {
   const near = follow();
   const grid = createGrid(host, {
     key: 'id',
+    theme: roboto(),
     drawn: near.drawn,
     data: contracts(),
     columns: {

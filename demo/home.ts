@@ -1,6 +1,7 @@
 import { createGrid } from 'gridnext';
 import { changes, contracts } from './market';
 import { follow } from './next/near';
+import { roboto } from './next/look';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const host = $('grid'), hold = $<HTMLButtonElement>('hold'), said = $('said'), slider = $<HTMLInputElement>('rate'), many = $('many');
@@ -25,7 +26,7 @@ const grid = createGrid(host, {
     expiry: { title: 'Expiry', flex: 1, min: 90 },
   },
   sort: '-pnl',
-  theme: { font: '13px Roboto, system-ui, sans-serif', headFont: '600 13px Roboto, system-ui, sans-serif' },
+  theme: roboto(),
   menu: true,
 });
 

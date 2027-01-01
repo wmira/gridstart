@@ -44,6 +44,8 @@ export function coveragePage(grids, icon) {
 <title>Test coverage of gridstart and gridnext</title>
 <meta name="description" content="How much of the code of gridstart and gridnext their tests run, file by file.">
 ${icon}
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400..700&amp;display=swap">
 <link rel="stylesheet" href="demo.css">
 <link rel="stylesheet" href="coverage.css">
 <header>

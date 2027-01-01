@@ -1,6 +1,7 @@
 import { createGrid as createNext } from 'gridnext';
 import { createGrid as createStart, type ColDef } from 'gridstart';
 import { history, type Bars } from './history';
+import { roboto } from './next/look';
 
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
 const [host, note, load, test, which, many] = [$('grid'), $('note'), $<HTMLButtonElement>('load'), $<HTMLButtonElement>('test'), $<HTMLSelectElement>('which'), $<HTMLSelectElement>('rows')];
@@ -19,6 +20,7 @@ function gridnext(): Runner {
   const number = { type: 'number' as const, format: price };
   const grid = createNext(host, {
     key: 'id',
+    theme: roboto(),
     columns: {
       id: { hidden: true }, pair: { title: 'Pair', pin: 'left', width: 140 }, quote: { title: 'Quote', width: 90 }, time: { type: 'date', title: 'Minute (UTC)', width: 150, format: minute }, hour: { title: 'Hour', width: 80 },
       open: { ...number, title: 'Open' }, high: { ...number, title: 'High' }, low: { ...number, title: 'Low' }, close: { ...number, title: 'Close' },

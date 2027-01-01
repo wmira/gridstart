@@ -1,5 +1,6 @@
 import { createGrid } from 'gridnext';
 import type { Page } from '../examples/page';
+import { roboto } from './look';
 
 const PLACES: Record<string, string[]> = { Africa: ['Ghana', 'Kenya', 'Morocco'], Americas: ['Brazil', 'Canada', 'Mexico'], Asia: ['India', 'Japan', 'Philippines'], Europe: ['France', 'Norway', 'Poland'] };
 const REGIONS = Object.keys(PLACES), PRODUCTS = ['Backpacks', 'Boots', 'Lamps', 'Maps', 'Ropes', 'Stoves', 'Tents'], CHANNELS = ['Online', 'Partner', 'Shop'];
@@ -25,6 +26,7 @@ export function start(host: HTMLElement, page: Page) {
   let over = false;
   const grid = createGrid(host, {
     key: 'id',
+    theme: roboto(),
     columns: {
       id: { title: 'Sale' }, region: { title: 'Region' }, country: { title: 'Country' }, product: { title: 'Product' }, channel: { title: 'Channel' }, year: { title: 'Year' }, quarter: { title: 'Quarter' },
       units: { type: 'number', title: 'Units' },

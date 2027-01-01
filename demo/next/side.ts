@@ -2,6 +2,7 @@ import { createGrid as createNext, type Grid } from 'gridnext';
 import { createGrid as createStart, type GridApi } from 'gridstart';
 import type { Page } from '../examples/page';
 import { changes, contracts, type Contract } from '../market';
+import { roboto } from './look';
 
 const FIELDS = ['id', 'sector', 'desk', 'type', 'expiry', 'pnl', 'volume', 'position', 'last', 'strike'] as const;
 const NUMBERS = ['pnl', 'volume', 'position', 'last', 'strike'];
@@ -29,7 +30,7 @@ function gridnext(): Runner {
   let grid: Grid;
   return {
     load(host, data) {
-      grid = createNext(host, { key: 'id', data, columns: Object.fromEntries(FIELDS.map((f) => [f, { type: NUMBERS.includes(f) ? 'number' : 'text', total: TOTALS.includes(f) ? 'sum' : undefined }])) });
+      grid = createNext(host, { key: 'id', theme: roboto(), data, columns: Object.fromEntries(FIELDS.map((f) => [f, { type: NUMBERS.includes(f) ? 'number' : 'text', total: TOTALS.includes(f) ? 'sum' : undefined }])) });
     },
     sort: () => grid.set({ sort: '-pnl' }),
     group: () => grid.set({ group: ['sector', 'desk'] }),
